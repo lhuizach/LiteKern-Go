@@ -7,16 +7,14 @@
 #include "kernel/machine.h"
 #include "sdk/sfx.h"
 
-static int muted;
-static uint32_t rnd = 0x9e3779b9u;
+#define NOTIFY_BUZZ_MS 400
 
-void machine_ui_mute(int m)
-{
-    muted = m;
-}
+static uint32_t rnd = 0x9e3779b9u;
 
 void machine_ui_sound(int id)
 {
+    if (id == UI_NOTIFY)
+        machine_haptic(NOTIFY_BUZZ_MS);         /* (only buzzes in the Vibrate mode; keys buzz where they're pressed) */
     static int have = -1;
     if (have < 0)
         have = access("/dev/snd/pcmC0D2p", F_OK) == 0;
@@ -29,7 +27,7 @@ void machine_ui_sound(int id)
     rnd ^= rnd << 13;
     rnd ^= rnd >> 17;
     rnd ^= rnd << 5;
-    if (!have || muted || vol <= 0)
+    if (!have || machine_sound_mode() != MODE_SOUND || vol <= 0)
         return;
     switch (id) {
     case UI_TAP:     k86_sfx_shot(SFX_TAP, 0); break;

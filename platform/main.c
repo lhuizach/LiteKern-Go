@@ -171,12 +171,36 @@ static int sleep_ms(int busy)
     return 1000 - (int)(uptime_ms() % 1000);
 }
 
+#define CHARGER_MS 500
+
+/* Plugged in or pulled out with the screen off: it comes on (still locked; the lock screen turns it off again). */
+static void charger_tick(void)
+{
+    static uint32_t looked;
+    static int was = -1;
+    if (looked && uptime_ms() - looked < CHARGER_MS)
+        return;
+    looked = uptime_ms() | 1;
+    int now = machine_plugged();
+    if (now < 0 || now == was)
+        return;
+    if (was >= 0) {
+        kprintf("shell: charger %s\n", now ? "plugged in" : "unplugged");
+        if (!machine_screen_on()) {
+            machine_screen(1);
+            lockscreen_redraw();
+        }
+    }
+    was = now;
+}
+
 void idle_step(int busy)
 {
     struct key_event keys[8];
     struct mouse_event moves[16];
     desktop_tick();
     setup_tick();
+    charger_tick();
     lockscreen_tick();
     screensaver_poll();
     net_poll();

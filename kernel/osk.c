@@ -18,7 +18,7 @@
 #define REPEAT_MS 60
 #define DOUBLE_SHIFT_MS 350     /* Shift twice this quickly: caps lock */
 #define SLIDE_MS 180            /* up from the bottom edge, and back down */
-#define HAPTIC_MS 12            /* a light tap under each key */
+#define HAPTIC_MS 25            /* a light tap under each key (the Vibrate mode) */
 #define ACCENT_HOLD_MS 350      /* held this long, a letter offers its accents */
 #define ACCENT_W 84
 

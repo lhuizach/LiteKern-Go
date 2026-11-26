@@ -5392,7 +5392,6 @@ struct note {
 };
 static struct note notes[NOTE_MAX];     /* newest first */
 static int nnotes;
-static int dnd;                         /* Do not disturb: kept, but not in the status bar */
 
 static struct spring qs;                /* how far down the panel is: FX(px), 0 up */
 static int qs_moving;
@@ -5404,7 +5403,7 @@ static int qs_note = -1, qs_note_dx;
 
 static int qs_sl, qs_sl_from, qs_held = -1;     /* the slider held, its value then; the module held */
 
-enum { T_WIFI, T_DARK, T_DND, T_LOCK, T_AIR, T_BT, T_FLASH, T_TIMER, T_CALC, T_SHOT, QS_NTILES };
+enum { T_WIFI, T_DARK, T_SOUND, T_LOCK, T_AIR, T_BT, T_FLASH, T_TIMER, T_CALC, T_SHOT, QS_NTILES };
 
 static int notes_shown(void) { return nnotes < QS_NOTES ? nnotes : QS_NOTES; }
 
@@ -5437,7 +5436,7 @@ static struct gfx_rect qs_tile_rect(int i)
     int right = i == T_WIFI || i == T_LOCK, low = i == T_BT || i == T_LOCK;
     int inset = (QS_BLOCK - 2 * QS_ROUND) / 3;
     switch (i) {
-    case T_DND:   return (struct gfx_rect){ QS_SIDE, row3, QS_BLOCK, QS_CELL };
+    case T_SOUND: return (struct gfx_rect){ QS_SIDE, row3, QS_BLOCK, QS_CELL };
     case T_DARK:  return (struct gfx_rect){ QS_SIDE + QS_BLOCK + QS_GAP, row3, QS_BLOCK, QS_CELL };
     case T_FLASH: return (struct gfx_rect){ QS_SIDE, row4, QS_CELL, QS_CELL };
     case T_TIMER: return (struct gfx_rect){ QS_SIDE + QS_CELL + QS_GAP, row4, QS_CELL, QS_CELL };
@@ -5526,6 +5525,7 @@ void desktop_notify(const void *owner, const char *title, const char *body)
     note_copy(notes[0].title, title, sizeof(notes[0].title));
     note_copy(notes[0].body, body, sizeof(notes[0].body));
     kprintf("notify: %s: %s\n", a ? a->name : "?", notes[0].title);
+    machine_ui_sound(UI_NOTIFY);
     if (qs.t > 0)
         qs.t = FX(qs_h());                  /* the panel grows with it */
     damage_all();
@@ -5575,7 +5575,7 @@ static int tile_on(int i)
     switch (i) {
     case T_WIFI: return wifi_on();
     case T_DARK: return !theme_is_light();
-    case T_DND:  return dnd;
+    case T_SOUND: return machine_sound_mode() != MODE_SOUND;
     case T_AIR:  return machine_airplane();
     default:     return 0;
     }
@@ -5587,6 +5587,34 @@ static int tile_works(int i)
     if (i == T_BT || i == T_FLASH)
         return 0;
     return i != T_WIFI || net_shown.wifi != K86_NET_NONE;
+}
+
+static const char *const mode_name[MODE_COUNT] = { "Sound", "Vibrate", "Silent" };
+
+/* The mode's sign, r its half height: a speaker with waves, a shaking phone, a speaker struck out. */
+static void draw_mode_icon(int mode, int cx, int cy, int r, uint32_t c, uint32_t bg)
+{
+    int u = r >= 20 ? 5 : 3;
+    if (mode == MODE_VIBRATE) {
+        gfx_fill_round_rect(VS, VX(cx - r / 2), VY(cy - r), r, 2 * r, u, c);
+        gfx_fill_rect(VS, VX(cx - r / 2 + u), VY(cy - r + u), r - 2 * u, 2 * r - 3 * u, bg);
+        for (int side = -1; side <= 1; side += 2)
+            gfx_thick_line(VS, VX(cx + side * r), VY(cy - r / 2), VX(cx + side * r), VY(cy + r / 2), u, c);
+        return;
+    }
+    gfx_fill_rect(VS, VX(cx - r), VY(cy - r / 3), r / 2 + 1, 2 * (r / 3), c);
+    for (int i = 0; i <= r / 2; i++)        /* the cone, widening */
+        gfx_fill_rect(VS, VX(cx - r / 2 + i), VY(cy - r / 3 - i), 1, 2 * (r / 3 + i), c);
+    if (mode == MODE_SILENT) {
+        gfx_thick_line(VS, VX(cx + r / 4), VY(cy - r / 3), VX(cx + r), VY(cy + r / 3), u, c);
+        gfx_thick_line(VS, VX(cx + r), VY(cy - r / 3), VX(cx + r / 4), VY(cy + r / 3), u, c);
+        return;
+    }
+    for (int k = 1; k <= 2; k++) {
+        int x = cx + k * r * 2 / 5, h = k * r * 3 / 10;
+        gfx_thick_line(VS, VX(x), VY(cy - h), VX(x + r / 6), VY(cy), u - 1, c);
+        gfx_thick_line(VS, VX(x + r / 6), VY(cy), VX(x), VY(cy + h), u - 1, c);
+    }
 }
 
 static void show_toast(const char *text);
@@ -5603,7 +5631,8 @@ static void open_named(const char *name, struct gfx_rect from)
 
 static void tile_tap(int i)
 {
-    machine_ui_sound(UI_TAP);
+    if (i != T_SOUND)
+        machine_ui_sound(UI_TAP);           /* (the sound tile answers in the mode it changes to) */
     switch (i) {
     case T_AIR: {                           /* airplane mode: the radio off (Wi-Fi is all there is), back on when it ends */
         int on = !machine_airplane();
@@ -5640,11 +5669,16 @@ static void tile_tap(int i)
         settings_save();
         kprintf("qs: %s style\n", theme_is_light() ? "light" : "dark");
         break;
-    case T_DND:
-        dnd = !dnd;
-        machine_ui_mute(dnd);
-        kprintf("qs: do not disturb %s\n", dnd ? "on" : "off");
+    case T_SOUND: {                         /* Sound, Vibrate, Silent, round again */
+        int mode = (machine_sound_mode() + 1) % MODE_COUNT;
+        machine_set_sound_mode(mode);
+        if (mode == MODE_SOUND)
+            machine_ui_sound(UI_ON);
+        else
+            machine_haptic(200);            /* (Vibrate: the phone says so; Silent: nothing) */
+        kprintf("qs: sound mode %s\n", mode_name[mode]);
         break;
+    }
     case T_LOCK:
         qs_set(0, 1);
         shell_flush();
@@ -5703,9 +5737,8 @@ static void draw_tile_icon(int i, int cx, int cy, uint32_t c, uint32_t bg)
         gfx_fill_circle(VS, VX(cx), VY(cy), 22, c);
         gfx_fill_circle(VS, VX(cx + 12), VY(cy - 10), 18, bg);
         break;
-    case T_DND:                             /* a circle with a bar */
-        gfx_fill_circle(VS, VX(cx), VY(cy), 22, c);
-        gfx_fill_rect(VS, VX(cx - 12), VY(cy - 3), 24, 6, bg);
+    case T_SOUND:
+        draw_mode_icon(machine_sound_mode(), cx, cy, 22, c, bg);
         break;
     case T_LOCK:                            /* a padlock */
         gfx_fill_round_rect(VS, VX(cx - 18), VY(cy - 2), 36, 28, 4, c);
@@ -5843,9 +5876,8 @@ static void draw_qs_modules(void)
     /* Brightness (none on a phone without a backlight) and volume. */
     qs_slider(0, machine_shown.brightness);
     qs_slider(1, volume);
-    /* Do Not Disturb and Dark Mode. */
-    static const int wide[2] = { T_DND, T_DARK };
-    static const char *const wide_name[2] = { "Do Not Disturb", "Dark Mode" };
+    /* The sound mode and Dark Mode. */
+    static const int wide[2] = { T_SOUND, T_DARK };
     for (int k = 0; k < 2; k++) {
         int i = wide[k], on = tile_on(i);
         struct gfx_rect r = qs_tile_rect(i);
@@ -5853,8 +5885,10 @@ static void draw_qs_modules(void)
         gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, QS_MOD_R, bg);
         draw_tile_icon(i, r.x + 48, r.y + r.h / 2, fg, bg);
         int tx = r.x + 82, by = r.y + (r.h - text_height(TEXT_BOLD) - text_height(TEXT_SMALL)) / 2;
-        text_draw_fit(VS, VX(tx), VY(by), wide_name[k], r.w - 90, TEXT_BOLD, fg);
-        text_draw(VS, VX(tx), VY(by + text_height(TEXT_BOLD)), on ? "On" : "Off", TEXT_SMALL, on ? fg : t->fg_dim);
+        const char *name = i == T_SOUND ? mode_name[machine_sound_mode()] : "Dark Mode";
+        const char *state = i == T_SOUND ? "Tap to change" : on ? "On" : "Off";
+        text_draw_fit(VS, VX(tx), VY(by), name, r.w - 90, TEXT_BOLD, fg);
+        text_draw_fit(VS, VX(tx), VY(by + text_height(TEXT_BOLD)), state, r.w - 90, TEXT_SMALL, on ? fg : t->fg_dim);
     }
     /* The shortcuts. */
     static const int small[4] = { T_FLASH, T_TIMER, T_CALC, T_SHOT };
@@ -5960,13 +5994,12 @@ static void draw_qs(void)
 }
 
 /* The status bar's share: up to 4 notifying apps' icons after the time, a
- * dot for more; Do not disturb shows its own sign instead. */
+ * dot for more; before them, the sound mode's sign unless it's Sound. */
 static void draw_note_icons(int x, int cy, uint32_t bg)
 {
-    if (dnd) {
-        gfx_fill_circle(VS, VX(x + 14), VY(cy), 13, bar_fg);
-        gfx_fill_rect(VS, VX(x + 7), VY(cy - 2), 14, 4, bg);
-        return;
+    if (machine_sound_mode() != MODE_SOUND) {
+        draw_mode_icon(machine_sound_mode(), x + 14, cy, 13, bar_fg, bg);
+        x += 44;
     }
     const struct app *shown[4];
     int n = 0, more = 0;

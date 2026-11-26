@@ -46,6 +46,7 @@
 static int target;                  /* on the EeePC: the backlight and the clock are ours */
 static int zone = LKX_ZONE_DEFAULT;
 static int saved_airplane;              /* airplane mode: 1 on (kept in machine.txt) */
+static int sound_mode;                  /* MODE_* (kept in machine.txt) */
 static int saved_volume = 60;       /* the loudspeaker's level, 0-100 (apps read it from VOLUME_FILE) */
 #define VOLUME_FILE "/dev/shm/lkx-volume"
 static void write_volume_file(void);
@@ -161,6 +162,7 @@ static void save(void)
     n += snprintf(text + n, sizeof(text) - (size_t)n, "touchpad %d\n", plat_touchpad_speed);
     n += snprintf(text + n, sizeof(text) - (size_t)n, "volume %d\n", saved_volume);
     n += snprintf(text + n, sizeof(text) - (size_t)n, "airplane %d\n", saved_airplane);
+    n += snprintf(text + n, sizeof(text) - (size_t)n, "sound %d\n", sound_mode);
     settings_write_file(MACHINE_FILE, text, (uint32_t)n);
 }
 
@@ -184,6 +186,9 @@ static void load(void)
             saved_volume = v < 0 ? 0 : v > 100 ? 100 : v;
         } else if (!strncmp(l, "airplane ", 9)) {
             saved_airplane = atoi(l + 9) ? 1 : 0;
+        } else if (!strncmp(l, "sound ", 6)) {
+            int m = atoi(l + 6);
+            sound_mode = m < 0 || m >= MODE_COUNT ? MODE_SOUND : m;
         } else if (!strncmp(l, "touchpad ", 9)) {
             int t = atoi(l + 9);
             plat_touchpad_speed = t < 0 ? 0 : t > 100 ? 100 : t;
@@ -324,6 +329,9 @@ void machine_status(struct k86_machine *out)
 /* The vibrator: any input device with force feedback (the A5's pwm-vibrator). */
 void machine_haptic(int ms)
 {
+    if (sound_mode != MODE_VIBRATE)
+        return;
+    kdebugf("haptic: %d ms\n", ms);
     static int fd = -2, effect = -1;    /* -2: not looked for yet */
     if (fd == -2) {
         fd = -1;
@@ -360,6 +368,46 @@ void machine_haptic(int ms)
     play.value = 1;
     if (write(fd, &play, sizeof(play)) < 0)
         return;
+}
+
+int machine_sound_mode(void)
+{
+    return sound_mode;
+}
+
+void machine_set_sound_mode(int mode)
+{
+    sound_mode = mode < 0 || mode >= MODE_COUNT ? MODE_SOUND : mode;
+    save();
+}
+
+/* The charger: any supply that isn't the battery and says it's online, or a battery that says it's charging or full. */
+int machine_plugged(void)
+{
+    const char *dir = dir_of("LKX_POWER_SUPPLY", "/sys/class/power_supply");
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    int known = 0, in = 0;
+    while (d && (e = readdir(d))) {
+        char type[32], status[32];
+        if (e->d_name[0] == '.' || read_value(dir, e->d_name, "type", type, sizeof(type)))
+            continue;
+        if (!strcmp(type, "Battery")) {
+            if (!read_value(dir, e->d_name, "status", status, sizeof(status)) && strcmp(status, "Unknown")) {
+                known = 1;
+                in |= strcmp(status, "Discharging") != 0;
+            }
+        } else {
+            long online = read_long(dir, e->d_name, "online");
+            if (online >= 0) {
+                known = 1;
+                in |= online > 0;
+            }
+        }
+    }
+    if (d)
+        closedir(d);
+    return known ? in : -1;
 }
 
 /* The volume: told to the apps through a file in memory (sdk/audio.c reads it) at every change,

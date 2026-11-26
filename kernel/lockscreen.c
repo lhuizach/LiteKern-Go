@@ -1237,6 +1237,7 @@ static void pin_add(char c)
 static void pad_press(int k)
 {
     machine_ui_sound(UI_KEY);
+    machine_haptic(25);
     if (k == 9) {
         if (ls.pwlen)
             ls.pw[--ls.pwlen] = '\0';

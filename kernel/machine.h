@@ -27,12 +27,18 @@ int machine_airplane(void);
 void machine_set_airplane(int on);
 
 /* The shell's own sounds (platform/uisound.c): a small sound for a tap, lock, unlock, screenshot, volume change and so on.
- * Silent while the volume is 0 or machine_ui_mute(1) (do not disturb) is set. */
+ * Silent while the volume is 0 or the sound mode isn't Sound; in Vibrate, a notification buzzes instead. */
 enum { UI_TAP, UI_BACK, UI_LOCK, UI_UNLOCK, UI_SHUTTER, UI_BOOT, UI_NOTIFY, UI_VOLUME, UI_ON, UI_OFF,
        UI_KEY, UI_KEY_SPACE, UI_KEY_DEL };      /* the on-screen keyboard and the PIN pad */
 void machine_ui_sound(int id);
-void machine_ui_mute(int muted);
-/* LiteKern Go: a short buzz on the phone's vibrator; nothing on a machine without one. */
+/* The phone's sound mode (the control centre's tile), kept in machine.txt. Sound: the system's sounds. Vibrate: no
+ * system sounds; notifications and keys buzz. Silent: neither. Apps' own sounds (games, music) aren't touched. */
+enum { MODE_SOUND, MODE_VIBRATE, MODE_SILENT, MODE_COUNT };
+int machine_sound_mode(void);
+void machine_set_sound_mode(int mode);
+/* 1: on the charger, 0: not, -1: can't tell. */
+int machine_plugged(void);
+/* LiteKern Go: a short buzz on the phone's vibrator, only in the Vibrate mode; nothing on a machine without one. */
 void machine_haptic(int ms);
 int machine_set_timezone(int zone);
 int machine_set_touchpad(int speed);

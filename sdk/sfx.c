@@ -12,7 +12,10 @@
 #ifndef SFX_IN_SHELL
 #include "sdk/kern86.h"
 #else
-#include <stdio.h>
+#include <errno.h>
+#include <poll.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #endif
 
@@ -390,7 +393,105 @@ void k86_sfx_pump(void)
 }
 
 /* ---- fire and forget: for apps whose timer isn't always running ---- */
-static pid_t shot_child __attribute__((unused));
+#ifdef SFX_IN_SHELL
+/* The shell's sounds (every key of the keyboard among them) go to one helper process that stays: it mixes them, so
+ * keys typed quickly overlap and none is dropped, and no process is started for each one. It holds the speaker only
+ * while something sounds (and a moment after, for the next key): apps need it too. It ends when the shell does. */
+#define AHEAD 2400                      /* frames kept queued, about 50 ms: a key must be heard at once */
+#define HOLD (RATE / 2)                 /* this much quiet, then the speaker is let go */
+
+static int voices_live(void)
+{
+    for (int i = 0; i < VOICES; i++)
+        if (v[i].live)
+            return 1;
+    return 0;
+}
+
+static void server(int sock)
+{
+    int on = 0, quiet = 0;
+    for (;;) {
+        struct pollfd pf = { sock, POLLIN, 0 };
+        poll(&pf, 1, on ? 5 : -1);
+        unsigned char m[2];
+        ssize_t n;
+        while ((n = recv(sock, m, 2, MSG_DONTWAIT)) == 2) {
+            k86_sfx_play(m[0], m[1]);
+            quiet = 0;
+            if (!on)
+                on = !k86_audio_open(RATE);
+            if (!on)
+                memset(v, 0, sizeof(v));        /* an app has the speaker: dropped, not played late */
+        }
+        if (n == 0)
+            _exit(0);                           /* the shell has gone */
+        if (!on)
+            continue;
+        int space = k86_audio_space(), want = AHEAD - (k86_audio_buffer() - space);
+        if (want > space)
+            want = space;
+        int16_t buf[CHUNK * 2];
+        while (want > 0) {
+            int len = want < CHUNK ? want : CHUNK, live = voices_live();
+            render(buf, len);
+            if (k86_audio_write(buf, len) <= 0)
+                break;
+            want -= len;
+            quiet = live ? 0 : quiet + len;
+        }
+        k86_audio_start();
+        if (quiet >= HOLD) {
+            k86_audio_close();
+            on = 0;
+        }
+    }
+}
+
+/* In the shell SIGCHLD is the shell's own, so the helper forks once more and the first one is waited for at once. */
+static int server_start(void)
+{
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv))     /* (CLOEXEC: apps must not hold it open) */
+        return -1;
+    pid_t c = fork();
+    if (c < 0) {
+        close(sv[0]);
+        close(sv[1]);
+        return -1;
+    }
+    if (c > 0) {
+        close(sv[1]);
+        waitpid(c, 0, 0);
+        return sv[0];
+    }
+    if (fork() != 0)
+        _exit(0);
+    for (int fd = 3; fd < 1024; fd++)           /* none of the shell's: the screen, the apps' pipes */
+        if (fd != sv[1])
+            close(fd);
+    prctl(PR_SET_NAME, "lkx-sfx");
+    memset(v, 0, sizeof(v));
+    music = -1;
+    server(sv[1]);
+    _exit(0);
+}
+
+void k86_sfx_shot(int id, int semis)
+{
+    static int sock = -1;
+    unsigned char m[2] = { (unsigned char)id, (unsigned char)semis };
+    for (int tries = 0; tries < 2; tries++) {
+        if (sock < 0 && (sock = server_start()) < 0)
+            return;
+        if (send(sock, m, 2, MSG_DONTWAIT | MSG_NOSIGNAL) == 2 || errno == EAGAIN)
+            return;
+        close(sock);                            /* the helper died: another */
+        sock = -1;
+    }
+}
+#else
+static pid_t shot_child;
 
 /* What the helper does: make the sound, play it to the end, go. */
 static void shot_play(int id, int semis)
@@ -424,39 +525,6 @@ static void shot_play(int id, int semis)
     _exit(0);
 }
 
-#ifdef SFX_IN_SHELL
-/* In the shell SIGCHLD is the shell's own, so the helper forks once more and the first one is waited for at once.
- * One sound at a time: asked while one plays, it is dropped. */
-#define SHOT_PID "/dev/shm/lkx-sfx.pid"
-
-void k86_sfx_shot(int id, int semis)
-{
-    FILE *f = fopen(SHOT_PID, "r");
-    if (f) {
-        int p = 0;
-        if (fscanf(f, "%d", &p) == 1 && p > 1 && kill((pid_t)p, 0) == 0) {
-            fclose(f);
-            return;
-        }
-        fclose(f);
-    }
-    pid_t c = fork();
-    if (c < 0)
-        return;
-    if (c > 0) {
-        waitpid(c, 0, 0);
-        return;
-    }
-    if (fork() != 0)
-        _exit(0);
-    f = fopen(SHOT_PID, "w");
-    if (f) {
-        fprintf(f, "%d\n", (int)getpid());
-        fclose(f);
-    }
-    shot_play(id, semis);
-}
-#else
 void k86_sfx_shot(int id, int semis)
 {
     static int ignoring;
