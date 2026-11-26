@@ -18,7 +18,6 @@
 #define REPEAT_MS 60
 #define DOUBLE_SHIFT_MS 350     /* Shift twice this quickly: caps lock */
 #define SLIDE_MS 180            /* up from the bottom edge, and back down */
-#define HAPTIC_MS 25            /* a light tap under each key (the Vibrate mode) */
 #define ACCENT_HOLD_MS 350      /* held this long, a letter offers its accents */
 #define ACCENT_W 84
 
@@ -259,7 +258,7 @@ int osk_pointer(int x, int y, uint8_t buttons)
         pick = x < a.x ? 0 : pick >= n ? n - 1 : pick;
         if (pick != alt_pick) {
             alt_pick = pick;
-            machine_haptic(HAPTIC_MS);
+            machine_haptic(HAPTIC_KEY_MS);
             shell_damage(a);
         }
         if (up || !(buttons & MOUSE_LEFT))
@@ -274,7 +273,7 @@ int osk_pointer(int x, int y, uint8_t buttons)
     if (down) {
         if (!on)
             return 1;
-        machine_haptic(HAPTIC_MS);
+        machine_haptic(HAPTIC_KEY_MS);
         held_row = r;
         held_col = c;
         held_ms = uptime_ms();
@@ -339,7 +338,7 @@ void osk_tick(void)
                 alt_forms = accents[i].forms;
                 alt_key = k;
                 alt_pick = 0;
-                machine_haptic(HAPTIC_MS * 2);
+                machine_haptic(HAPTIC_KEY_MS * 2);
                 shell_damage((struct gfx_rect){ 0, top() - PREVIEW_H, S()->w, OSK_H + PREVIEW_H });
                 shell_flush();
             }

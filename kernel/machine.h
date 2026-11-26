@@ -38,6 +38,7 @@ int machine_sound_mode(void);
 void machine_set_sound_mode(int mode);
 /* 1: on the charger, 0: not, -1: can't tell. */
 int machine_plugged(void);
+#define HAPTIC_KEY_MS 40                /* one key's tap */
 /* LiteKern Go: a short buzz on the phone's vibrator, only in the Vibrate mode; nothing on a machine without one. */
 void machine_haptic(int ms);
 int machine_set_timezone(int zone);

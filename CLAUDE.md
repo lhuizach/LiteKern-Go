@@ -140,7 +140,7 @@ His list, from the owner, 7 Nov 2026. Games are our own originals with our own n
 - Typing sound: the shell's one-process-per-sound player dropped keys typed quickly (heard once for about 3 taps). Now one helper (`lkx-sfx`, in `sdk/sfx.c` under `SFX_IN_SHELL`) stays, takes sound ids over a socket and mixes them (about 50 ms queued; it lets go of the speaker after 0.5 s of quiet). Apps' `k86_sfx_shot` is unchanged.
 - Charger: plugging in or unplugging with the screen off turns it on (`charger_tick` in `platform/main.c`, `machine_plugged`; test on the PC with `LKX_POWER_SUPPLY`).
 - Sound modes replace Do Not Disturb: the control centre tile cycles Sound, Vibrate, Silent (`sound` line in `machine.txt`). Sound: system sounds, no buzzing. Vibrate: keys and notifications buzz, no system sounds. Silent: neither. Apps' own sounds (games, music) are not touched. Notifications now chime (before, nothing played `UI_NOTIFY`, so the Clock alarm was silent).
-- Tested on the PC only (the sound helper against a pretend speaker). Not on the phone yet: the new helper's timing, whether the vibration motor works at all (`machine_haptic`, 25 ms for keys may be too short), and what the A5's power supplies report.
+- On the phone (owner, 26 Nov 2026): it all works. The key buzz was then made stronger (40 ms, full strength; not yet felt on the phone).
 
 ## Next steps (checkpoint, 19 Nov 2026)
 

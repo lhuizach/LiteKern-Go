@@ -357,7 +357,7 @@ void machine_haptic(int ms)
     e.type = FF_RUMBLE;
     e.id = (short)effect;
     e.replay.length = (unsigned short)ms;
-    e.u.rumble.strong_magnitude = 0xc000;
+    e.u.rumble.strong_magnitude = 0xffff;          /* full: the keys' pulses are short */
     if (ioctl(fd, EVIOCSFF, &e) < 0)
         return;
     effect = e.id;
