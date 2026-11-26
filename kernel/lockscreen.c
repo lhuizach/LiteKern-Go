@@ -1098,6 +1098,14 @@ static void unlock(void)
     desktop_cover(0);                       /* the desktop draws itself again */
 }
 
+void lockscreen_wallpaper_changed(void)
+{
+    if (!ls.active)
+        return;
+    make_background();
+    draw_all();
+}
+
 void lockscreen_redraw(void)
 {
     if (ls.active)

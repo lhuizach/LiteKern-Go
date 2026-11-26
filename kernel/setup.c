@@ -28,8 +28,12 @@
 #define RISE 46                                 /* how far a word rises as it comes in */
 #define BLUR_R 22                               /* each of three box blurs */
 #define MASK_MAX (720 * 420)
+#define WALLS 8                                 /* the wallpaper page: two rows of four */
+#define WALL_W 150
+#define WALL_H 266                              /* the screen's shape */
 
-enum { P_HELLO, P_WIFI, P_ZONE, P_PRIVACY, P_NAME, P_PIN, P_LOOK, P_DONE, P_COUNT };
+enum { P_HELLO, P_WIFI, P_ZONE, P_PRIVACY, P_NAME, P_PIN, P_LOOK, P_WALL, P_DONE, P_COUNT };
+static uint32_t wall_px[WALLS][WALL_W * WALL_H];        /* each wallpaper as the screen shows it, small */
 static const char *const words[] = { "hello", "bonjour", "hola", "ciao", "hallo", "hej", "ola", "salut" };
 #define NWORDS ((int)(sizeof(words) / sizeof(words[0])))
 
@@ -51,6 +55,11 @@ static struct {
     struct gfx_rect rows[8], rescan, back, field, showbtn;
     struct { struct gfx_rect r; char c; } keys[48];
     int nkeys;
+    /* wallpaper */
+    char walls[WALLS][32];
+    int nwalls;
+    struct gfx_rect wall[WALLS];
+    struct gfx_surface full;                    /* a wallpaper drawn whole, to be shrunk */
     /* time zone */
     int zone, zscroll, zlast_y, zmoved;
     /* the first run only: your name and a PIN */
@@ -236,6 +245,35 @@ static void mock(struct gfx_surface *s, struct gfx_rect r, int light, int select
     gfx_fill_round_rect(s, r.x + 16, r.y + r.h - 70, r.w - 32, 52, 22, tile);         /* the dock */
     for (int i = 0; i < 4; i++)
         gfx_fill_round_rect(s, r.x + 30 + i * (r.w - 60) / 4 + 6, r.y + r.h - 62, (r.w - 60) / 4 - 12, 36, 10, i == 0 ? ac : bg);
+}
+
+/* --- the wallpapers: each one drawn as the screen would show it (in the chosen style), then shrunk ------------ */
+
+static void make_walls(void)
+{
+    uint32_t t0 = uptime_ms();
+    su.nwalls = wallpaper_list(su.walls, WALLS);
+    for (int i = 0; i < su.nwalls; i++) {
+        struct gfx_surface small = { wall_px[i], WALL_W, WALL_H, WALL_W };
+        if (buffer(&su.full) || wallpaper_render(su.walls[i], &su.full))
+            gfx_fill_rect(&small, 0, 0, WALL_W, WALL_H, theme_get()->desktop_bg);
+        else
+            wallpaper_scale_cover(su.full.px, su.full.w, su.full.h, su.full.stride, &small);
+    }
+    kprintf("setup: %d wallpaper previews in %u ms\n", su.nwalls, uptime_ms() - t0);
+}
+
+/* One preview at r, its corners rounded: what's under them stays. */
+static void wall_blit(struct gfx_surface *s, struct gfx_rect r, int i)
+{
+    const int rad = 20;
+    for (int y = 0; y < WALL_H; y++)
+        for (int x = 0; x < WALL_W; x++) {
+            int dx = x < rad ? rad - x : x >= WALL_W - rad ? x - (WALL_W - rad - 1) : 0;
+            int dy = y < rad ? rad - y : y >= WALL_H - rad ? y - (WALL_H - rad - 1) : 0;
+            if (dx * dx + dy * dy <= rad * rad)
+                s->px[(r.y + y) * s->stride + r.x + x] = wall_px[i][y * WALL_W + x];
+        }
 }
 
 /* --- Wi-Fi: the list, the password and the keyboard for it ---------------------------------------------------- */
@@ -524,7 +562,7 @@ static void draw_page(struct gfx_surface *s, int page)
     }
     if (page == P_LOOK) {
         draw_chrome(s, page);
-        centred(s, 190, "Choose your look", TEXT_HEADING, WHITE);
+        centred(s, 190, "Choose your theme", TEXT_HEADING, WHITE);
         centred(s, 246, "You can change it later in Settings", TEXT_SMALL, 0xc8c8c8u);
         int cw = (w - 3 * 56) / 2, ch = cw * 14 / 10;
         for (int i = 0; i < 2; i++) {
@@ -543,6 +581,26 @@ static void draw_page(struct gfx_surface *s, int page)
             if (i == su.accent)
                 gfx_fill_circle(s, su.dot[i].x + d / 2, y + d / 2, d / 2 + 6, WHITE);
             gfx_fill_circle(s, su.dot[i].x + d / 2, y + d / 2, d / 2, c);
+        }
+        button(s, su.btn, "Continue", 235);
+        return;
+    }
+    if (page == P_WALL) {
+        draw_chrome(s, page);
+        centred(s, 190, "Pick a wallpaper", TEXT_HEADING, WHITE);
+        centred(s, 246, "You can change it later in Settings", TEXT_SMALL, 0xc8c8c8u);
+        int gap = (w - 4 * WALL_W) / 5;
+        for (int i = 0; i < su.nwalls; i++) {
+            struct gfx_rect r = { gap + (i % 4) * (WALL_W + gap), 330 + (i / 4) * (WALL_H + 76), WALL_W, WALL_H };
+            su.wall[i] = r;
+            if (!strcmp(wallpaper_current(), su.walls[i]))
+                gfx_fill_round_rect(s, r.x - 8, r.y - 8, r.w + 16, r.h + 16, 28, t->accent_bg);
+            wall_blit(s, r, i);
+            char name[32];
+            memcpy(name, su.walls[i], sizeof(name));
+            if (name[0] >= 'a' && name[0] <= 'z')
+                name[0] = (char)(name[0] - 32);
+            text_draw(s, r.x + (r.w - text_width(name, TEXT_SMALL)) / 2, r.y + r.h + 18, name, TEXT_SMALL, WHITE);
         }
         button(s, su.btn, "Continue", 235);
         return;
@@ -594,6 +652,11 @@ static void go(int page)
     }
     if (page == P_PIN)
         su.pin_len = 0;
+    if (page == P_WALL) {
+        wallpaper_refresh();                    /* its light or dark variant */
+        make_bg();
+        make_walls();
+    }
     draw_page(&su.page_pic, page);
 }
 
@@ -616,7 +679,8 @@ static void apply_account(void)
 static void finish(void)
 {
     apply_account();
-    kprintf("setup: done (%s, accent %s)\n", su.light ? "light" : "dark", theme_accent(su.accent, 0));
+    kprintf("setup: done (%s, accent %s, wallpaper %s)\n", su.light ? "light" : "dark", theme_accent(su.accent, 0),
+            wallpaper_current()[0] ? wallpaper_current() : "none");
     su.active = 0;
     wallpaper_refresh();
     desktop_cover(0);
@@ -624,7 +688,7 @@ static void finish(void)
     wm_theme_changed();
     settings_save();
     if (lockscreen_active())
-        lockscreen_redraw();                    /* it was waiting underneath (the login at boot): show it */
+        lockscreen_wallpaper_changed();         /* it was waiting underneath (the login at boot): show it, as chosen */
     plat_setup_finished();
 }
 
@@ -906,6 +970,19 @@ static void tap(int x, int y)
                 return;
             }
         }
+        if (inside(su.btn, x, y))
+            go(P_WALL);
+        return;
+    }
+    if (su.page == P_WALL) {
+        for (int i = 0; i < su.nwalls; i++)
+            if (inside(su.wall[i], x, y)) {
+                if (strcmp(wallpaper_current(), su.walls[i]) && !wallpaper_set(su.walls[i])) {
+                    make_bg();                  /* the setup's own background changes with it */
+                    show_now(P_WALL);
+                }
+                return;
+            }
         if (inside(su.btn, x, y))
             go(P_DONE);
         return;

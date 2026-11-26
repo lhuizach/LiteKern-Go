@@ -55,6 +55,8 @@ void lockscreen_tick(void);
 
 /* The screen saver ended over it: draw it again. */
 void lockscreen_redraw(void);
+/* The desktop's wallpaper or the style changed under a locked screen: its background made again, and drawn. */
+void lockscreen_wallpaper_changed(void);
 
 const struct lock_settings *lockscreen_settings(void);
 /* Change them (Settings, or settings.txt at boot). A wallpaper it can't
