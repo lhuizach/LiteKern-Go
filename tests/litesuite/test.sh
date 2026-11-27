@@ -10,3 +10,12 @@ gcc -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all 
     tests/litesuite/test.c apps/litesuite/doc.c apps/litesuite/buf.c kernel/text.c build/gen/uifont.c \
     -o build-linux/litesuite-test/test
 build-linux/litesuite-test/test
+# Word documents: reading and laying out the samples, then thousands of damaged copies
+python3 tests/litesuite/make-docx.py build-linux/litesuite-test/docx
+gcc -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -ffunction-sections -Wl,--gc-sections -DLKX_LINUX -Iplatform/include -I. \
+    -Iapps/litesuite -Ibuild -Ibuild/gen \
+    tests/litesuite/docx_test.c apps/litesuite/docx.c apps/litesuite/zip.c apps/litesuite/xml.c apps/litesuite/page.c \
+    apps/litesuite/image.c kernel/gfx.c kernel/text.c kernel/inflate.c build/gen/uifont.c build/gen/docfont.c \
+    -o build-linux/litesuite-test/docx_test
+build-linux/litesuite-test/docx_test build-linux/litesuite-test/docx

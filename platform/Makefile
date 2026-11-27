@@ -46,6 +46,7 @@ APP_DIRS := $(wildcard apps/*) $(EXTRA_APPS)    # EXTRA_APPS: the tests' misbeha
 APP_SDK  := $(LBUILD)/sdk/sdk.o $(LBUILD)/sdk/audio.o $(LBUILD)/sdk/sfx.o $(LBUILD)/platform/libk86.o \
             $(patsubst %,$(LBUILD)/kernel/%.o,gfx widget theme text inflate) $(LBUILD)/gen/uifont.o
 APP_LIBS_camera := -pthread -lm      # the preview uses all four cores
+APP_EXTRA_litesuite := $(LBUILD)/gen/docfont.o
 APP_BINS := $(foreach p,$(APP_DIRS),$(LBUILD)/apps/$(notdir $(p))/$(notdir $(p)))
 ifneq ($(SELFTEST),)
 CFLAGS += -DLKX_SELFTEST_$(shell echo $(SELFTEST) | tr a-z A-Z)
@@ -65,7 +66,7 @@ $(LBUILD)/apps/$(notdir $(1))/%.o: $(1)/%.c | kernel-build
 	@mkdir -p $$(dir $$@)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $$@ $$<
 
-$(LBUILD)/apps/$(notdir $(1))/$(notdir $(1)): $(patsubst $(1)/%.c,$(LBUILD)/apps/$(notdir $(1))/%.o,$(wildcard $(1)/*.c)) $(APP_SDK)
+$(LBUILD)/apps/$(notdir $(1))/$(notdir $(1)): $(patsubst $(1)/%.c,$(LBUILD)/apps/$(notdir $(1))/%.o,$(wildcard $(1)/*.c)) $(APP_SDK) $$(APP_EXTRA_$(notdir $(1)))
 	$(CC) $(LDFLAGS) -o $$@ $$^ $(APP_LIBS_$(notdir $(1)))
 endef
 $(foreach p,$(APP_DIRS),$(eval $(call APP_RULE,$(p))))

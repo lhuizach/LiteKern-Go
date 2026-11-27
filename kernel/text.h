@@ -75,6 +75,9 @@ struct text_face {
     int more;                           /* 1: the TEXT_MORE glyphs follow Latin-1 */
 };
 
+/* The glyph a face draws for a byte of text. */
+const struct text_glyph *text_glyph_of(const struct text_face *f, char c);
+
 /* Generated (build/gen/uifont.c). */
 extern const struct text_face text_faces[TEXT_FACES];
 

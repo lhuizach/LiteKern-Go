@@ -56,7 +56,7 @@ RAMDISK_ARGS := $(foreach p,$(APP_PATHS),apps/$(notdir $(p))/kerns.json=$(p)/ker
                 fonts/clock.lkxf=$(BUILD)/gen/fonts/clock.lkxf \
                 $(foreach f,$(CLOCK_FONTS),fonts/clock-$(f).lkxf=$(BUILD)/gen/fonts/clock-$(f).lkxf)
 
-GENERATED := $(BUILD)/gen/defaults.h $(BUILD)/gen/cursors.c $(BUILD)/gen/uifont.c \
+GENERATED := $(BUILD)/gen/defaults.h $(BUILD)/gen/cursors.c $(BUILD)/gen/uifont.c $(BUILD)/gen/docfont.c \
              $(BUILD)/gen/splash.c $(BUILD)/gen/icons.c
 
 .PHONY: all test test-fat test-image test-users check-tools clean FORCE
@@ -81,6 +81,11 @@ $(BUILD)/gen/cursors.c: $(CURSOR_ASSETS) tools/cursors2c.py tools/lkx_png.py
 $(BUILD)/gen/uifont.c: assets/fonts/ui-font.json assets/fonts/ui-font.png tools/font2c.py tools/lkx_png.py
 	@mkdir -p $(dir $@)
 	python3 tools/font2c.py $< $@
+
+# LiteSuite's faces for documents.
+$(BUILD)/gen/docfont.c: assets/fonts/doc-font.json assets/fonts/doc-font.png tools/font2c.py tools/lkx_png.py
+	@mkdir -p $(dir $@)
+	python3 tools/font2c.py $< $@ doc_faces
 
 # The lock screen's big clock: one face, read from the ramdisk when it first locks.
 $(BUILD)/gen/fonts/clock.lkxf: assets/fonts/clock-font.json assets/fonts/clock-font.png tools/font2c.py tools/lkx_png.py

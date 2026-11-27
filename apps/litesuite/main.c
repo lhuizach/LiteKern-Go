@@ -1,5 +1,6 @@
-/* LiteSuite: LiteKern Go's app for documents (docs/LITESUITE-PLAN.md). Phase 1:
- * plain text (.txt, .md, .csv and anything else that is text).
+/* LiteSuite: LiteKern Go's app for documents (docs/LITESUITE-PLAN.md): plain
+ * text (.txt, .md, .csv and anything else that is text), and Word documents
+ * (.docx), which are only read for now (docx.c, page.c).
  *
  * Home lists the files opened lately, with New and "Open from Files". A file
  * opens to read; Edit gives a cursor and the keyboard. Files opens documents
@@ -14,6 +15,8 @@
  * anything written in a document. */
 #include "buf.h"
 #include "doc.h"
+#include "docx.h"
+#include "page.h"
 #include "kernel/errno.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -38,13 +41,14 @@
 #define GLIDE_MS 16
 #define TOAST_MS 3500
 #define SIZE_LIMIT (10u * 1024 * 1024)
+#define WORD_LIMIT (30u * 1024 * 1024)  /* a Word file: mostly its pictures */
 #define INBOX "/extras/inbox"
 #define STATE_FILE "litesuite.dat"
 #define MAX_RECENT 7
 #define MAX_MADE 100
 #define ROW_H 104
 
-enum page { P_HOME, P_DOC, P_CANT };
+enum page { P_HOME, P_DOC, P_WORD, P_CANT };
 enum { B_NONE, B_BACK, B_ACTION, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_ROW /* + n */ };
 enum sheet { NO_SHEET, ASK_SAVE };
 enum after { AFTER_NOTHING, AFTER_VIEW, AFTER_OPEN };
@@ -65,6 +69,8 @@ static struct {
     struct buf buf;
     int untitled;                       /* new, never saved: no place yet */
     int from_files;                     /* Back returns there */
+    struct docx *word;                  /* P_WORD: the Word document, and as it's laid out */
+    struct page_layout *layout;
 } doc;
 static int editing, keyboard;
 static size_t cursor;
@@ -246,6 +252,8 @@ static void tidy_name(const char *from, char *to)
     to[n] = 0;
 }
 
+static int ext_is(const char *name, const char *ext);
+
 static void import_inbox(void)
 {
     const char *inbox = getenv("LKX_DOC_INBOX") ? getenv("LKX_DOC_INBOX") : INBOX;
@@ -261,7 +269,9 @@ static void import_inbox(void)
         snprintf(from, sizeof(from), "%s/%s", inbox, e->d_name);
         if (e->d_name[0] == '.' || stat(from, &st) || !S_ISREG(st.st_mode))
             continue;
-        if ((uint64_t)st.st_size > SIZE_LIMIT || documents_folder(docs, sizeof(docs))) {
+        size_t n = strlen(e->d_name);
+        int a_word_file = n > 5 && ext_is(e->d_name + n - 5, "docx") ? 1 : 0;
+        if ((uint64_t)st.st_size > (a_word_file ? WORD_LIMIT : SIZE_LIMIT) || documents_folder(docs, sizeof(docs))) {
             failed++;
             continue;
         }
@@ -326,6 +336,10 @@ static int view_bottom(void)
 
 static int scroll_max(void)
 {
+    if (page == P_WORD) {
+        int m = page_height(doc.layout) - (canvas.h - BAR_H);
+        return m > 0 ? m : 0;
+    }
     if (page != P_DOC)
         return 0;
     /* while editing, the last line can be brought up from the very bottom */
@@ -371,8 +385,6 @@ static int ext_is(const char *name, const char *ext)
 /* Why a kind of file can't be opened yet, or NULL if it may be text. */
 static const char *not_yet(const char *name)
 {
-    if (ext_is(name, "docx"))
-        return "LiteSuite can't open Word documents yet.";
     if (ext_is(name, "xlsx"))
         return "LiteSuite can't open spreadsheets yet.";
     if (ext_is(name, "pptx"))
@@ -388,6 +400,10 @@ static void close_doc(void)
 {
     if (page == P_DOC)
         buf_free(&doc.buf);
+    page_free(doc.layout);
+    docx_close(doc.word);
+    if (page == P_WORD)
+        page = P_HOME;
     memset(&doc, 0, sizeof(doc));
     editing = keyboard = 0;
     cursor = 0;
@@ -409,6 +425,56 @@ static void cant(const char *name, const char *why)
     k86_logf("litesuite: can't open %s: %s", name, why);
 }
 
+/* Reading and laying out a big document takes a while: a system call now and
+ * then tells the watchdog we haven't stopped. */
+static void still_here(void)
+{
+    k86_uptime_ms();
+}
+
+static void open_word(const struct place *p)
+{
+    k86_loading(1);
+    draw();
+    uint32_t t0 = k86_uptime_ms();
+    const char *why = 0;
+    struct docx *word = 0;
+    struct page_layout *layout = 0;
+    uint8_t *bytes = malloc(WORD_LIMIT + 1);
+    int n = bytes ? k86_read(p->vol, p->dir, p->name, bytes, WORD_LIMIT + 1) : -ENOMEM;
+    if (n == -ENOENT) {
+        why = "It isn't there any more.";
+        for (int i = 0; i < nrecent; i++)
+            if (same_place(&recent[i], p))
+                forget_recent(i);
+    } else if (n < 0) {
+        why = n == -ENOMEM ? "There isn't enough memory." : disk_why(n);
+    } else if ((uint32_t)n > WORD_LIMIT) {
+        why = "It's too big: LiteSuite opens Word documents up to 30 MB.";
+    } else {
+        uint8_t *fits = realloc(bytes, (size_t)n + 1);
+        word = docx_open(fits ? fits : bytes, (size_t)n, &why);     /* the bytes are its now */
+        bytes = 0;
+        if (word && !(layout = page_make(word, canvas.w, still_here)))
+            why = "There isn't enough memory.";
+    }
+    free(bytes);
+    k86_loading(0);
+    if (!layout) {
+        docx_close(word);
+        cant(p->name, why);
+        return;
+    }
+    doc.at = *p;
+    doc.word = word;
+    doc.layout = layout;
+    page = P_WORD;
+    list_add(recent, &nrecent, MAX_RECENT, p);
+    state_save();
+    k86_logf("litesuite: open %s (%d bytes, %d blocks, %d px, %u ms)", p->name, n, word->nblocks, page_height(layout),
+             (unsigned)(k86_uptime_ms() - t0));
+}
+
 static void open_place(const struct place *at, int from_files)
 {
     struct place p = *at;               /* it may be in the recent list, which changes */
@@ -419,6 +485,10 @@ static void open_place(const struct place *at, int from_files)
     const char *why = not_yet(p.name);
     if (why) {
         cant(p.name, why);
+        return;
+    }
+    if (ext_is(p.name, "docx")) {
+        open_word(&p);
         return;
     }
     k86_loading(1);
@@ -743,12 +813,17 @@ static void bar_draw(void)
              editing && on ? t->accent_fg : on ? t->fg : t->fg_dim);
         right = button_rect(B_ACTION).x - 16;
         snprintf(title, sizeof(title), "%s%s", dirty ? TEXT_BULLET " " : "", doc.at.name);
+    } else if (page == P_WORD) {
+        right -= text_width("Read only", TEXT_SMALL);
+        text_draw(&canvas, right, (BAR_H - text_height(TEXT_SMALL)) / 2, "Read only", TEXT_SMALL, t->fg_dim);
+        right -= 16;
+        snprintf(title, sizeof(title), "%s", doc.at.name);
     } else {
         snprintf(title, sizeof(title), "%s", page == P_CANT ? cant_name : "LiteSuite");
     }
     enum text_style st = page == P_HOME || text_width(title, TEXT_HEADING) <= right - x ? TEXT_HEADING : TEXT_BOLD;
     text_draw_fit(&canvas, x, (BAR_H - text_height(st)) / 2, title, right - x, st, t->fg);
-    if (page == P_DOC)
+    if (page == P_DOC || page == P_WORD)
         gfx_fill_rect(&canvas, 0, BAR_H - 1, canvas.w, 1, t->border);
 }
 
@@ -813,6 +888,18 @@ static void line_draw(size_t l, int y, uint32_t colour)
         text_draw_n(&canvas, (run_x + 32) >> 6, y, run, n, TEXT_BODY, colour);
 }
 
+/* A bar at the right showing where we are in a long document. */
+static void thumb_draw(int bottom, int total, uint32_t colour)
+{
+    int room = bottom - BAR_H, m = scroll_max();
+    if (m <= 0)
+        return;
+    int thumb = (int)((long)room * room / (total > room ? total : room + 1));
+    if (thumb < 40)
+        thumb = 40;
+    gfx_fill_round_rect(&canvas, canvas.w - 10, BAR_H + (int)((long)(room - thumb) * scroll / m), 5, thumb, 2, colour);
+}
+
 static void doc_draw(void)
 {
     const struct theme *t = T();
@@ -833,14 +920,7 @@ static void doc_draw(void)
     } else if (!doc.buf.len) {
         paragraph(BAR_H + 200, "This file is empty. Tap Edit to write in it.", t->fg_dim);
     }
-    int total = (int)doc.buf.nlines * lh + PAD_TOP, room = bottom - BAR_H, m = scroll_max();
-    if (m > 0) {                                /* where we are in it */
-        int thumb = (int)((long)room * room / (total > room ? total : room + 1));
-        if (thumb < 40)
-            thumb = 40;
-        gfx_fill_round_rect(&canvas, canvas.w - 10, BAR_H + (int)((long)(room - thumb) * scroll / m), 5, thumb, 2,
-                            gfx_mix(t->fg, t->view_bg, 90));
-    }
+    thumb_draw(bottom, (int)doc.buf.nlines * lh + PAD_TOP, gfx_mix(t->fg, t->view_bg, 90));
     if (editing) {
         int y = canvas.h - TOOL_H;
         gfx_fill_rect(&canvas, 0, y, canvas.w, TOOL_H, t->headerbar_bg);
@@ -854,6 +934,15 @@ static void doc_draw(void)
     }
 }
 
+/* A Word document: on white paper, whatever the theme, as it was written to look. */
+static void word_draw(void)
+{
+    struct gfx_surface paper = gfx_sub(&canvas, (struct gfx_rect){ 0, BAR_H, canvas.w, canvas.h - BAR_H });
+    gfx_fill_rect(&paper, 0, 0, paper.w, paper.h, PAGE_PAPER);
+    page_draw(doc.layout, &paper, scroll);
+    thumb_draw(canvas.h, page_height(doc.layout), 0xa0a0a0u);
+}
+
 static void draw(void)
 {
     const struct theme *t = T();
@@ -862,6 +951,8 @@ static void draw(void)
         home_draw();
     else if (page == P_DOC)
         doc_draw();
+    else if (page == P_WORD)
+        word_draw();
     else
         paragraph(BAR_H + 300, cant_why, t->fg_dim);
     bar_draw();                                 /* after the text, which scrolls under it */
@@ -1106,7 +1197,7 @@ static int pointer(const struct k86_event *ev)
                 draw();
             }
         }
-        if (dragged && page == P_DOC) {
+        if (dragged && (page == P_DOC || page == P_WORD)) {
             uint32_t dt = ev->time_ms - last_move ? ev->time_ms - last_move : 1;
             vel = (last_y - p.y) * 256 * GLIDE_MS / (int)dt;
             last_y = p.y;
@@ -1120,7 +1211,7 @@ static int pointer(const struct k86_event *ev)
     int id = held, end = 0;
     held = B_NONE;
     if (dragged) {
-        glide = page == P_DOC && ev->time_ms - last_move < 80 && abs(vel) > 256;
+        glide = (page == P_DOC || page == P_WORD) && ev->time_ms - last_move < 80 && abs(vel) > 256;
     } else if (id) {
         if (inside(button_rect(id), p.x, p.y))
             end = press_button(id);
@@ -1159,6 +1250,19 @@ static int key(const struct key_event *k)
         if (!end)
             draw();
         return end;
+    }
+    if (page == P_WORD) {
+        int by = k->key == KEY_UP || k->key == KEY_DOWN ? 120 : canvas.h - BAR_H - 80;
+        if (k->key == KEY_UP || k->key == KEY_PAGEUP)
+            scroll_to(scroll - by);
+        else if (k->key == KEY_DOWN || k->key == KEY_PAGEDOWN)
+            scroll_to(scroll + by);
+        else if (k->key == KEY_HOME)
+            scroll_to(0);
+        else if (k->key == KEY_END)
+            scroll_to(scroll_max());
+        draw();
+        return 0;
     }
     if (page != P_DOC)
         return 0;
@@ -1305,6 +1409,16 @@ int main(void)
             int wider = ev.x != canvas.w;
             canvas.w = ev.x;
             canvas.h = ev.y;
+            if (page == P_WORD) {
+                if (wider) {
+                    struct page_layout *again = page_make(doc.word, canvas.w, still_here);
+                    if (again) {
+                        page_free(doc.layout);
+                        doc.layout = again;
+                    }
+                }
+                scroll_to(scroll);
+            }
             if (page == P_DOC) {
                 if (wider)
                     buf_rewrap(&doc.buf, text_width_px());

@@ -8,6 +8,11 @@ Usage: python tools/font-rasterize.py FONT.ttf assets/fonts
                  WIDTH 0: the font's own; SIZE: px, 180 unless given; 255 px is the most a
                  glyph can be, so about 330 at most)
 
+--doc makes LiteSuite's faces for documents (doc-font.png/.json) from the
+upright and italic fonts: regular, bold, italic and bold italic, each at one
+large size that the app shrinks to the size a document asks for.
+       python tools/font-rasterize.py --doc UPRIGHT.ttf ITALIC.ttf assets/fonts
+
 Needs Pillow (FreeType), so it's run by hand, not by the build: the output
 (ui-font.png, a grayscale atlas, and ui-font.json, its metrics) is
 committed, and tools/font2c.py turns it into C at build time with only the
@@ -48,6 +53,8 @@ CHARS += [chr(c) for c in range(0xA0, 0x100)]
 MISSING = "\u25a1"
 MORE = ["\u0153", "\u0152", "\u0178", "\u20ac", "\u2019", "\u2018", "\u201c", "\u201d", "\u2013", "\u2014", "\u2022",
         MISSING]
+DOC_SIZE = 64                   # apps/litesuite/page.c's largest text
+DOC_FACES = [("regular", 400, 0), ("bold", 700, 0), ("italic", 400, 1), ("bolditalic", 700, 1)]
 CLOCK_FACE = ("clock", 180, 700)        # bold (the user asked, 2026-10-09); 180 px on the phone
 CLOCK_CHARS = set("0123456789: AMP")
 
@@ -74,23 +81,30 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--clock")]
     named = [a[8:].split(":") for a in sys.argv[1:] if a.startswith("--clock=")]
     clock = bool(named) or "--clock" in sys.argv
+    doc = "--doc" in args
+    if doc:
+        args.remove("--doc")
     clock_face = CLOCK_FACE
     width = None
     if named:
         size = int(named[0][3]) if len(named[0]) > 3 else CLOCK_FACE[1]
         clock_face = (named[0][0], size, int(named[0][1]))
         width = int(named[0][2]) if len(named[0]) > 2 and int(named[0][2]) else None
-    if len(args) != 2:
-        sys.exit("usage: font-rasterize.py [--clock] FONT.ttf OUT_DIR")
-    path, out = args
-    base = f"clock-{named[0][0]}" if named else "clock-font" if clock else "ui-font"
+    if len(args) != (3 if doc else 2):
+        sys.exit("usage: font-rasterize.py [--clock] FONT.ttf OUT_DIR | --doc UPRIGHT.ttf ITALIC.ttf OUT_DIR")
+    path, out = args[0], args[-1]
+    base = f"clock-{named[0][0]}" if named else "clock-font" if clock else "doc-font" if doc else "ui-font"
     os.makedirs(out, exist_ok=True)
     meta = {"version": 1, "source": os.path.basename(path), "extra": EXTRA, "faces": []}
     if not clock:
         meta["more"] = MORE
     rows = []                   # (face index, char, mask)
-    for name, size, weight in [clock_face] if clock else FACES:
-        f = face(path, size, weight, width)
+    if doc:
+        wanted = [(n, DOC_SIZE, w, args[1] if slanted else path) for n, w, slanted in DOC_FACES]
+    else:
+        wanted = [(n, s, w, path) for n, s, w in ([clock_face] if clock else FACES)]
+    for name, size, weight, from_file in wanted:
+        f = face(from_file, size, weight, width)
         ascent, descent = f.getmetrics()
         info = {"name": name, "size": size, "weight": weight, "ascent": ascent,
                 "descent": descent, "glyphs": []}

@@ -1,6 +1,6 @@
 #include "kernel/text.h"
 
-static const struct text_glyph *glyph(const struct text_face *f, char c)
+const struct text_glyph *text_glyph_of(const struct text_face *f, char c)
 {
     unsigned char u = (unsigned char)c;
     if (u >= 0x80 + TEXT_EXTRA && u < 0x80 + TEXT_EXTRA + TEXT_MORE && f->more)
@@ -109,7 +109,7 @@ int text_draw_face(struct gfx_surface *s, int x, int y, const char *str, const s
 {
     int pen64 = x * 64;
     for (int i = 0; str[i]; i++) {
-        const struct text_glyph *g = glyph(f, str[i]);
+        const struct text_glyph *g = text_glyph_of(f, str[i]);
         if (g->w)
             draw_glyph(s, (pen64 + 32) >> 6, y, f, g, colour);
         pen64 += g->adv64;
@@ -121,7 +121,7 @@ int text_width_face(const char *str, const struct text_face *f)
 {
     int pen64 = 0;
     for (int i = 0; str[i]; i++)
-        pen64 += glyph(f, str[i])->adv64;
+        pen64 += text_glyph_of(f, str[i])->adv64;
     return (pen64 + 32) >> 6;
 }
 
@@ -131,7 +131,7 @@ int text_draw_n(struct gfx_surface *s, int x, int y, const char *str, int n, enu
     const struct text_face *f = &text_faces[st];
     int pen64 = x * 64;
     for (int i = 0; i < n && str[i]; i++) {
-        const struct text_glyph *g = glyph(f, str[i]);
+        const struct text_glyph *g = text_glyph_of(f, str[i]);
         if (g->w)
             draw_glyph(s, (pen64 + 32) >> 6, y, f, g, colour);
         pen64 += g->adv64;
@@ -150,7 +150,7 @@ int text_width_n(const char *str, int n, enum text_style st)
     const struct text_face *f = &text_faces[st];
     int w64 = 0;
     for (int i = 0; i < n && str[i]; i++)
-        w64 += glyph(f, str[i])->adv64;
+        w64 += text_glyph_of(f, str[i])->adv64;
     return (w64 + 32) >> 6;
 }
 
@@ -161,7 +161,7 @@ int text_width(const char *str, enum text_style st)
 
 int text_advance64(char c, enum text_style st)
 {
-    return glyph(&text_faces[st], c)->adv64;
+    return text_glyph_of(&text_faces[st], c)->adv64;
 }
 
 int text_height(enum text_style st)
@@ -174,7 +174,7 @@ int text_index_at(const char *str, enum text_style st, int x)
     const struct text_face *f = &text_faces[st];
     int pen64 = 0, i = 0;
     for (; str[i]; i++) {
-        int adv = glyph(f, str[i])->adv64;
+        int adv = text_glyph_of(f, str[i])->adv64;
         if (x * 64 < pen64 + adv / 2)
             return i;
         pen64 += adv;

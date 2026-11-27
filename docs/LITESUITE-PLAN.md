@@ -1,6 +1,6 @@
 # LiteSuite plan
 
-One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are built and checked on the PC and written to the phone (27 Nov 2026), not yet tried there; phases 2 to 6 are not started.
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is built and checked on the PC only. Phases 3 to 6 are not started.
 
 ## What it covers
 
@@ -105,6 +105,15 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - A 10 MB text file (260,000 screen lines) opens in about 0.3 s on the PC. Not measured on the phone.
 - Unsaved changes are lost if the phone is turned off or runs flat while editing: there is no autosave. Closing the app keeps them as "Name (unsaved).txt".
 - Getting a file back to the PC isn't built (`push-doc.sh` only sends).
+
+## What phase 2 does
+
+- `zip.c`, `xml.c` (our own), `docx.c` (the document: styles and what they're based on, lists and their numbers, tables with merged cells, footnotes, text boxes, tracked changes shown as accepted), `page.c` (layout and drawing).
+- It's shown as one long page the width of the screen on white paper, not as Word's A4 pages, so line and page breaks differ from the PC. A page break the writer put in is a thin line.
+- Fonts: LiteKern's own, whatever the document asked for (`assets/fonts/doc-font.*`: regular, bold, italic, bold italic, shrunk to the size wanted; sizes are held to 20 to 64 px).
+- Not shown, each with a grey block saying so: charts, diagrams, drawings, equations, EMF/WMF pictures, tables inside table cells. **Not shown and not said:** headers, footers, page numbers, comments, columns, text wrapping around pictures.
+- Limits: 30 MB a file; a very long one is cut off with a note (2 million characters).
+- Tests: `bash tests/litesuite/test.sh` reads samples made by `tests/litesuite/make-docx.py` and 7,500 damaged copies, with the compiler's memory checks. **No file made by Word itself has been tried yet.**
 
 ## Testing
 

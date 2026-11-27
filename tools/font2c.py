@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """LiteKern X - build step: the GUI font atlas -> C (kernel/text.h).
 
-Usage: python3 tools/font2c.py assets/fonts/ui-font.json OUT.c
+Usage: python3 tools/font2c.py assets/fonts/ui-font.json OUT.c [ARRAY]
+                (ARRAY: the faces' array, if not the GUI's text_faces)
        python3 tools/font2c.py --bin assets/fonts/clock-font.json OUT.lkxf
                 (its one face as a file the kernel loads: see kernel/lockscreen.c)
 
@@ -20,7 +21,7 @@ from lkx_png import read_rgba  # noqa: E402
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--bin":
         return write_bin(sys.argv[2], sys.argv[3])
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit("usage: font2c.py FONT.json OUT.c | --bin FONT.json OUT.lkxf")
     meta = json.load(open(sys.argv[1], encoding="utf-8"))
     png = sys.argv[1][:-5] + ".png"
@@ -41,7 +42,8 @@ def main():
         out.append(f"static const struct text_glyph glyphs_{fi}[{len(glyphs)}] = {{\n" + "\n".join(glyphs) + "\n};")
         faces.append(f'    {{ "{face["name"]}", {face["size"]}, {face["ascent"]}, {face["descent"]}, '
                      f'glyphs_{fi}, cov_{fi}, {int("more" in meta)} }},')
-    out.append("const struct text_face text_faces[TEXT_FACES] = {\n" + "\n".join(faces) + "\n};")
+    array = f"{sys.argv[3]}[{len(faces)}]" if len(sys.argv) == 4 else "text_faces[TEXT_FACES]"
+    out.append(f"const struct text_face {array} = {{\n" + "\n".join(faces) + "\n};")
     with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")
     print(f"font2c: {len(faces)} faces -> {sys.argv[2]}")
