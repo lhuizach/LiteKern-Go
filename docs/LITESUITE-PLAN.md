@@ -1,6 +1,6 @@
 # LiteSuite plan
 
-One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is built and checked on the PC only. Phases 4 to 6 are not started.
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is checked on the PC and written to the phone (27 Nov 2026), not yet tried there by the owner. Phases 4 to 6 are not started.
 
 ## What it covers
 
