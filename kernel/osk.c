@@ -66,10 +66,11 @@ static int shift;               /* 0 off, 1 for the next letter, 2 caps lock */
 static uint32_t shift_ms;       /* when Shift was last tapped */
 static int held_row = -1, held_col = -1;    /* the key under the finger */
 static uint32_t held_ms, repeat_at;
-/* Holding a letter: its accented forms, as Latin-1 bytes (kernel/text.h). */
+/* Holding a letter: its accented forms, as the font's bytes (kernel/text.h): Latin-1,
+ * plus \x84 (oe) on o and \x87 (the euro sign) on e. */
 static const struct { char letter; const char *forms; } accents[] = {
-    { 'e', "\xe9\xe8\xea\xeb" }, { 'a', "\xe0\xe2\xe4\xe1\xe6" }, { 'c', "\xe7" },
-    { 'i', "\xee\xef\xed" }, { 'o', "\xf4\xf6\xf3\xf2" }, { 'u', "\xf9\xfb\xfc\xfa" },
+    { 'e', "\xe9\xe8\xea\xeb\x87" }, { 'a', "\xe0\xe2\xe4\xe1\xe6" }, { 'c', "\xe7" },
+    { 'i', "\xee\xef\xed" }, { 'o', "\xf4\x84\xf6\xf3\xf2" }, { 'u', "\xf9\xfb\xfc\xfa" },
     { 'n', "\xf1" }, { 'y', "\xff" }, { 's', "\xdf" },
 };
 static const char *alt_forms;   /* the choices showing; NULL none */
@@ -215,10 +216,15 @@ static void press(const struct key *k)
     }
 }
 
-/* Latin-1's capitals sit 0x20 below its small letters; these have none. */
+/* Latin-1's capitals sit 0x20 below its small letters; these have none. The oe's
+ * capital is its own byte, and the euro sign stays as it is. */
 static uint8_t shifted(uint8_t b)
 {
-    return shift && b != 0xdf && b != 0xff ? (uint8_t)(b - 0x20) : b;
+    if (!shift)
+        return b;
+    if (b == (uint8_t)TEXT_OE[0])
+        return (uint8_t)TEXT_OE_CAP[0];
+    return b >= 0xe0 && b != 0xff ? (uint8_t)(b - 0x20) : b;
 }
 
 static struct gfx_rect alt_rect(void)

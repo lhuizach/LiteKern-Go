@@ -1,0 +1,1328 @@
+/* LiteSuite: LiteKern Go's app for documents (docs/LITESUITE-PLAN.md). Phase 1:
+ * plain text (.txt, .md, .csv and anything else that is text).
+ *
+ * Home lists the files opened lately, with New and "Open from Files". A file
+ * opens to read; Edit gives a cursor and the keyboard. Files opens documents
+ * here (k86_take_open), and Back from one of those returns to it.
+ *
+ * Never damage a file: the first save of a file LiteSuite didn't make goes to
+ * a copy, "Name (edited).txt". Closing the app with changes writes them to
+ * "Name (unsaved).txt". Files pushed from a PC (tools/push-doc.sh) wait in
+ * /extras/inbox and are moved into Documents.
+ *
+ * Log lines ("user: litesuite: ...") are for the tests; they never carry
+ * anything written in a document. */
+#include "buf.h"
+#include "doc.h"
+#include "kernel/errno.h"
+#include "kernel/text.h"
+#include "kernel/theme.h"
+#include "kernel/widget.h"
+#include "sdk/kern86.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define T() theme_get()
+#define BAR_H 96                        /* our own bar along the top, like Files' */
+#define BAR_D 72
+#define TOOL_H 96                       /* the editor's tools, above the keyboard */
+#define MARGIN 28
+#define LINE_GAP 8
+#define PAD_TOP 16                      /* above the first line */
+#define TAP_SLOP 24
+#define GLIDE_MS 16
+#define TOAST_MS 3500
+#define SIZE_LIMIT (10u * 1024 * 1024)
+#define INBOX "/extras/inbox"
+#define STATE_FILE "litesuite.dat"
+#define MAX_RECENT 7
+#define MAX_MADE 100
+#define ROW_H 104
+
+enum page { P_HOME, P_DOC, P_CANT };
+enum { B_NONE, B_BACK, B_ACTION, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_ROW /* + n */ };
+enum sheet { NO_SHEET, ASK_SAVE };
+enum after { AFTER_NOTHING, AFTER_VIEW, AFTER_OPEN };
+
+struct place {
+    int vol;
+    char dir[K86_PATH_MAX];
+    char name[K86_NAME_MAX];
+};
+
+static struct k86_window win;
+static struct gfx_surface canvas;
+static enum page page = P_HOME;
+
+static struct {
+    struct place at;
+    struct doc_format format;
+    struct buf buf;
+    int untitled;                       /* new, never saved: no place yet */
+    int from_files;                     /* Back returns there */
+} doc;
+static int editing, keyboard;
+static size_t cursor;
+static int want_x = -1;                 /* up and down keep to this */
+
+static char cant_name[K86_NAME_MAX], cant_why[128];
+
+static struct place recent[MAX_RECENT], made[MAX_MADE];
+static int nrecent, nmade;
+static int home_vol;
+static char home_dir[K86_PATH_MAX] = "/";
+
+static enum sheet sheet;
+static enum after after;
+static struct k86_open_request next_open;
+static int naming;                      /* the "Save as" dialog */
+static struct wg_dialog dialog;
+
+static char toast[160];
+static uint32_t toast_until;
+
+static int scroll, vel, glide, pressed, dragged, press_x, press_y, press_scroll, last_y;
+static uint32_t last_move;
+static int held;                        /* the button under the finger */
+
+static void draw(void);
+
+/* --- the files on the disk ------------------------------------------------------------ */
+
+static void join(char *out, size_t room, const char *dir, const char *name)
+{
+    snprintf(out, room, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", name);
+}
+
+static int exists(int vol, const char *dir, const char *name)
+{
+    char nothing;
+    return k86_read(vol, dir, name, &nothing, 0) != -ENOENT;
+}
+
+/* A copy's name that nothing has yet. */
+static int free_copy_name(int vol, const char *dir, const char *name, const char *tag, char *out)
+{
+    for (int n = 1; n < 100; n++) {
+        doc_copy_name(name, tag, n, out, K86_NAME_MAX);
+        if (!exists(vol, dir, out))
+            return 0;
+    }
+    return -EEXIST;
+}
+
+static int documents_folder(char *out, size_t room)
+{
+    int err = k86_create(home_vol, home_dir, "Documents", 1);
+    join(out, room, home_dir, "Documents");
+    return err == -EEXIST ? 0 : err < 0 ? err : 0;
+}
+
+static const char *disk_why(int err)
+{
+    return err == -ENOSPC ? "The disk is full." : err == -EROFS ? "This disk is read-only."
+         : err == -EACCES ? "You aren't allowed to change that." : "The disk reported an error.";
+}
+
+/* --- what's remembered: recent files, and the ones LiteSuite made ---------------------- */
+
+static int same_place(const struct place *a, const struct place *b)
+{
+    return a->vol == b->vol && !strcmp(a->dir, b->dir) && !strcmp(a->name, b->name);
+}
+
+static void list_add(struct place *list, int *n, int max, const struct place *p)
+{
+    int i = 0;
+    while (i < *n && !same_place(&list[i], p))
+        i++;
+    if (i == *n && *n < max)
+        (*n)++;
+    if (i >= *n)
+        i = *n - 1;
+    memmove(list + 1, list, (size_t)i * sizeof(*list));
+    list[0] = *p;                       /* the newest first */
+}
+
+static void state_save(void)
+{
+    static char out[(MAX_RECENT + MAX_MADE) * (K86_PATH_MAX + K86_NAME_MAX + 16)];
+    size_t n = 0;
+    for (int i = 0; i < nrecent + nmade; i++) {
+        const struct place *p = i < nrecent ? &recent[i] : &made[i - nrecent];
+        n += (size_t)snprintf(out + n, sizeof(out) - n, "%c\t%d\t%s\t%s\n", i < nrecent ? 'R' : 'M', p->vol, p->dir,
+                              p->name);
+    }
+    k86_write(home_vol, home_dir, STATE_FILE, out, (uint32_t)n);
+}
+
+static void state_load(void)
+{
+    static char in[(MAX_RECENT + MAX_MADE) * (K86_PATH_MAX + K86_NAME_MAX + 16)];
+    int n = k86_read(home_vol, home_dir, STATE_FILE, in, sizeof(in) - 1);
+    if (n <= 0)
+        return;
+    in[n] = 0;
+    for (char *line = in, *end; (end = strchr(line, '\n')); line = end + 1) {
+        *end = 0;
+        char *vol = strchr(line, '\t'), *dir = vol ? strchr(vol + 1, '\t') : 0, *name = dir ? strchr(dir + 1, '\t') : 0;
+        if (!name)
+            continue;
+        *dir = *name = 0;
+        struct place p = { .vol = atoi(vol + 1) };
+        snprintf(p.dir, sizeof(p.dir), "%.*s", (int)sizeof(p.dir) - 1, dir + 1);
+        snprintf(p.name, sizeof(p.name), "%.*s", (int)sizeof(p.name) - 1, name + 1);
+        if (line[0] == 'R' && nrecent < MAX_RECENT)
+            recent[nrecent++] = p;
+        else if (line[0] == 'M' && nmade < MAX_MADE)
+            made[nmade++] = p;
+    }
+}
+
+static void forget_recent(int i)
+{
+    memmove(recent + i, recent + i + 1, (size_t)(--nrecent - i) * sizeof(*recent));
+    state_save();
+}
+
+/* --- files from a PC ------------------------------------------------------------------ */
+
+static void say(const char *text)
+{
+    snprintf(toast, sizeof(toast), "%s", text);
+    toast_until = k86_uptime_ms() + TOAST_MS;
+}
+
+/* The phone's disk takes plain ASCII names only (kernel/fat32.c, fat_bad_name), so a name
+ * loses its accents; the text inside a file keeps every one. Adds c at to[n]. */
+static int plain_char(uint32_t c, char *to, int n)
+{
+    /* U+00C0 .. U+00FF without their accents; '_' where there's no plain letter */
+    static const char latin[] = "AAAAAA_CEEEEIIIIDNOOOOOxOUUUUY__aaaaaa_ceeeeiiiidnooooo_ouuuuy_y";
+    const char *two = c == 0x153 ? "oe" : c == 0x152 ? "OE" : c == 0xe6 ? "ae" : c == 0xc6 ? "AE" :
+                      c == 0xdf ? "ss" : 0;
+    if (two) {
+        to[n++] = two[0];
+        to[n++] = two[1];
+    } else if (c == 0x2018 || c == 0x2019) {
+        to[n++] = '\'';
+    } else if (c == 0x2013 || c == 0x2014) {
+        to[n++] = '-';
+    } else if (c >= 0xc0 && c <= 0xff) {
+        to[n++] = latin[c - 0xc0];
+    } else if (c >= 32 && c < 127) {
+        to[n++] = (char)c;
+    } else {
+        to[n++] = '_';
+    }
+    return n;
+}
+
+/* A Linux file name (UTF-8) as one the phone's disk takes. */
+static void tidy_name(const char *from, char *to)
+{
+    int n = 0, len = (int)strlen(from);
+    for (int i = 0; i < len && n < K86_NAME_MAX - 16;) {
+        uint32_t cp;
+        i += text_utf8_next(from + i, len - i, &cp);
+        n = plain_char(cp, to, n);
+        if (strchr("\\/:*?\"<>|", to[n - 1]))
+            to[n - 1] = '_';
+    }
+    while (n && (to[n - 1] == ' ' || to[n - 1] == '.'))
+        n--;
+    int from_start = 0;
+    while (to[from_start] == ' ' && from_start < n)
+        from_start++;
+    memmove(to, to + from_start, (size_t)(n - from_start));
+    n -= from_start;
+    if (!n)
+        to[n++] = '_';
+    to[n] = 0;
+}
+
+static void import_inbox(void)
+{
+    const char *inbox = getenv("LKX_DOC_INBOX") ? getenv("LKX_DOC_INBOX") : INBOX;
+    DIR *d = opendir(inbox);
+    int added = 0, failed = 0;
+    if (!d)
+        return;
+    char docs[K86_PATH_MAX];
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        char from[1024];
+        struct stat st;
+        snprintf(from, sizeof(from), "%s/%s", inbox, e->d_name);
+        if (e->d_name[0] == '.' || stat(from, &st) || !S_ISREG(st.st_mode))
+            continue;
+        if ((uint64_t)st.st_size > SIZE_LIMIT || documents_folder(docs, sizeof(docs))) {
+            failed++;
+            continue;
+        }
+        struct place p = { .vol = home_vol };
+        snprintf(p.dir, sizeof(p.dir), "%s", docs);
+        tidy_name(e->d_name, p.name);
+        if (exists(p.vol, p.dir, p.name)) {
+            char wanted[K86_NAME_MAX];
+            snprintf(wanted, sizeof(wanted), "%s", p.name);
+            if (free_copy_name(p.vol, p.dir, wanted, "new", p.name)) {
+                failed++;
+                continue;
+            }
+        }
+        FILE *f = fopen(from, "rb");
+        char *data = malloc((size_t)st.st_size + 1);
+        int ok = f && data && fread(data, 1, (size_t)st.st_size, f) == (size_t)st.st_size &&
+                 k86_write(p.vol, p.dir, p.name, data, (uint32_t)st.st_size) >= 0;
+        if (f)
+            fclose(f);
+        free(data);
+        if (!ok) {
+            failed++;
+            continue;                   /* it stays in the inbox */
+        }
+        unlink(from);
+        list_add(recent, &nrecent, MAX_RECENT, &p);
+        k86_logf("litesuite: from the PC: %s", p.name);
+        added++;
+    }
+    closedir(d);
+    if (added)
+        state_save();
+    if (failed)
+        say("Some files from the PC couldn't be added.");
+    else if (added)
+        say(added == 1 ? "A new file from the PC is in Documents." : "New files from the PC are in Documents.");
+}
+
+/* --- the layout ----------------------------------------------------------------------- */
+
+static int line_h(void)
+{
+    return text_height(TEXT_BODY) + LINE_GAP;
+}
+
+static int advance(uint32_t c)
+{
+    int byte = text_byte(c);
+    return text_advance64(byte < 0 ? TEXT_MISSING[0] : (char)byte, TEXT_BODY);
+}
+
+static int text_width_px(void)
+{
+    return canvas.w - 2 * MARGIN - 8;
+}
+
+static int view_bottom(void)
+{
+    return canvas.h - (editing ? TOOL_H : 0);
+}
+
+static int scroll_max(void)
+{
+    if (page != P_DOC)
+        return 0;
+    /* while editing, the last line can be brought up from the very bottom */
+    int m = (int)doc.buf.nlines * line_h() + PAD_TOP + (editing ? line_h() * 2 : 24) - (view_bottom() - BAR_H);
+    return m > 0 ? m : 0;
+}
+
+static void scroll_to(int y)
+{
+    int m = scroll_max();
+    scroll = y < 0 ? 0 : y > m ? m : y;
+    if (scroll == 0 || scroll == m)
+        vel = 0;
+}
+
+static void show_cursor(void)
+{
+    int lh = line_h(), y = PAD_TOP + (int)buf_line_of(&doc.buf, cursor) * lh, room = view_bottom() - BAR_H;
+    if (y - 8 < scroll)
+        scroll_to(y - PAD_TOP);
+    else if (y + lh + 8 > scroll + room)
+        scroll_to(y + lh + 8 - room);
+    else
+        scroll_to(scroll);
+}
+
+/* --- opening and saving --------------------------------------------------------------- */
+
+static const char *ext_of(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    return dot ? dot + 1 : "";
+}
+
+static int ext_is(const char *name, const char *ext)
+{
+    const char *e = ext_of(name);
+    while (*e && *ext && (*e | 32) == *ext)
+        e++, ext++;
+    return !*e && !*ext;
+}
+
+/* Why a kind of file can't be opened yet, or NULL if it may be text. */
+static const char *not_yet(const char *name)
+{
+    if (ext_is(name, "docx"))
+        return "LiteSuite can't open Word documents yet.";
+    if (ext_is(name, "xlsx"))
+        return "LiteSuite can't open spreadsheets yet.";
+    if (ext_is(name, "pptx"))
+        return "LiteSuite can't open slides yet.";
+    if (ext_is(name, "pdf"))
+        return "LiteSuite can't open PDFs yet.";
+    if (ext_is(name, "doc") || ext_is(name, "xls") || ext_is(name, "ppt"))
+        return "LiteSuite can't open old Office files. Save it as a newer one on a PC.";
+    return 0;
+}
+
+static void close_doc(void)
+{
+    if (page == P_DOC)
+        buf_free(&doc.buf);
+    memset(&doc, 0, sizeof(doc));
+    editing = keyboard = 0;
+    cursor = 0;
+}
+
+static void go_home(void)
+{
+    close_doc();
+    page = P_HOME;
+    scroll = glide = 0;
+    import_inbox();
+}
+
+static void cant(const char *name, const char *why)
+{
+    snprintf(cant_name, sizeof(cant_name), "%s", name);
+    snprintf(cant_why, sizeof(cant_why), "%s", why);
+    page = P_CANT;
+    k86_logf("litesuite: can't open %s: %s", name, why);
+}
+
+static void open_place(const struct place *at, int from_files)
+{
+    struct place p = *at;               /* it may be in the recent list, which changes */
+    close_doc();
+    page = P_HOME;
+    scroll = glide = 0;
+    doc.from_files = from_files;
+    const char *why = not_yet(p.name);
+    if (why) {
+        cant(p.name, why);
+        return;
+    }
+    k86_loading(1);
+    draw();
+    uint32_t t0 = k86_uptime_ms(), *text = 0;
+    size_t count = 0;
+    uint8_t *bytes = malloc(SIZE_LIMIT + 1);
+    int n = bytes ? k86_read(p.vol, p.dir, p.name, bytes, SIZE_LIMIT + 1) : -ENOMEM;
+    struct doc_format format = { 0, 0 };
+    if (n == -ENOENT) {
+        why = "It isn't there any more.";
+        for (int i = 0; i < nrecent; i++)
+            if (same_place(&recent[i], &p))
+                forget_recent(i);
+    } else if (n < 0) {
+        why = n == -ENOMEM ? "There isn't enough memory." : disk_why(n);
+    } else if ((uint32_t)n > SIZE_LIMIT) {
+        why = "It's too big: LiteSuite opens files up to 10 MB.";
+    } else {
+        int err = doc_decode(bytes, (size_t)n, &text, &count, &format);
+        if (err)
+            why = err == DOC_NOT_TEXT ? "This isn't a text file." : "There isn't enough memory.";
+    }
+    free(bytes);
+    if (!why && buf_init(&doc.buf, text, count, text_width_px(), advance))
+        why = "There isn't enough memory.";
+    free(text);
+    k86_loading(0);
+    if (why) {
+        cant(p.name, why);
+        return;
+    }
+    doc.at = p;
+    doc.format = format;
+    page = P_DOC;
+    list_add(recent, &nrecent, MAX_RECENT, &p);
+    state_save();
+    k86_logf("litesuite: open %s (%d bytes, %u lines, %u ms)%s", p.name, n, (unsigned)doc.buf.nlines,
+             (unsigned)(k86_uptime_ms() - t0), format.crlf ? " crlf" : "");
+}
+
+static void new_doc(void)
+{
+    close_doc();
+    if (buf_init(&doc.buf, 0, 0, text_width_px(), advance)) {
+        say("There isn't enough memory.");
+        return;
+    }
+    page = P_DOC;
+    doc.untitled = 1;
+    doc.format = (struct doc_format){ DOC_UTF8, 0 };
+    doc.at.vol = home_vol;
+    snprintf(doc.at.name, sizeof(doc.at.name), "Untitled.txt");
+    editing = keyboard = 1;
+    scroll = glide = 0;
+    k86_log("litesuite: new file");
+}
+
+/* The text to a place. 0 or the disk's error. */
+static int write_to(const struct place *p, struct doc_format *format)
+{
+    size_t len = 0;
+    uint8_t *bytes = doc_encode(buf_text(&doc.buf), doc.buf.len, format, &len);
+    int err = !bytes ? -ENOMEM : len > 32u * 1024 * 1024 ? -ENOSPC : k86_write(p->vol, p->dir, p->name, bytes,
+                                                                                (uint32_t)len);
+    free(bytes);
+    return err < 0 ? err : 0;
+}
+
+/* Is this a file we may write over? Ones we made, and copies. */
+static int ours(const struct place *p)
+{
+    for (int i = 0; i < nmade; i++)
+        if (same_place(&made[i], p))
+            return 1;
+    return strstr(p->name, " (edited") != 0;
+}
+
+static void ask_name(const char *name, const char *wrong)
+{
+    wg_dialog_init(&dialog, "Save as", wrong ? wrong : "It will be in Documents.", "Save", WG_BUTTON_SUGGESTED, 1);
+    if (wrong)
+        wg_dialog_set_body(&dialog, wrong, 1);
+    wg_entry_set(&dialog.entry, name);
+    dialog.entry.focused = 1;
+    naming = 1;
+}
+
+/* What was waiting for the save (or for the changes to be thrown away). */
+static void carry_on(void)
+{
+    enum after a = after;
+    after = AFTER_NOTHING;
+    if (a == AFTER_VIEW) {
+        editing = keyboard = 0;
+        scroll_to(scroll);
+    } else if (a == AFTER_OPEN) {
+        struct place p = { .vol = next_open.volume };
+        snprintf(p.dir, sizeof(p.dir), "%s", next_open.dir);
+        snprintf(p.name, sizeof(p.name), "%s", next_open.name);
+        open_place(&p, 1);
+    }
+}
+
+/* 1 when it's on the disk; 0 if it failed, or a name is being asked for first. */
+static int save(void)
+{
+    if (doc.untitled) {
+        ask_name("", 0);
+        return 0;
+    }
+    struct place to = doc.at;
+    int copy = !ours(&doc.at);
+    int err = copy ? free_copy_name(to.vol, to.dir, doc.at.name, "edited", to.name) : 0;
+    struct doc_format format = doc.format;
+    if (!err)
+        err = write_to(&to, &format);
+    if (err) {
+        say(err == -ENOMEM ? "Not saved: there isn't enough memory." : disk_why(err));
+        k86_logf("litesuite: save failed (%d)", err);
+        after = AFTER_NOTHING;
+        return 0;
+    }
+    int new_encoding = format.encoding != doc.format.encoding;
+    doc.format = format;
+    doc.at = to;
+    buf_saved(&doc.buf);
+    list_add(made, &nmade, MAX_MADE, &to);
+    list_add(recent, &nrecent, MAX_RECENT, &to);
+    state_save();
+    char text[160];
+    snprintf(text, sizeof(text), copy ? "Saved as a copy: %s" : new_encoding ? "Saved (now as UTF-8)" : "Saved", to.name);
+    say(text);
+    k86_logf("litesuite: saved %s%s", to.name, copy ? " (a copy)" : "");
+    return 1;
+}
+
+static void save_as_named(void)
+{
+    char name[K86_NAME_MAX], docs[K86_PATH_MAX], typed[WG_TEXT_MAX];
+    snprintf(typed, sizeof(typed), "%s", dialog.entry.text);    /* asking again clears the box */
+    int n = 0;
+    for (int i = 0; typed[i] && n < K86_NAME_MAX - 6; i++)
+        n = plain_char(text_codepoint((uint8_t)typed[i]), name, n);
+    int first = 0;
+    while (first < n && name[first] == ' ')
+        first++;
+    memmove(name, name + first, (size_t)(n - first));
+    n -= first;
+    while (n && (name[n - 1] == ' ' || name[n - 1] == '.'))
+        n--;
+    name[n] = 0;
+    if (strpbrk(name, "\\/:*?\"<>|")) {
+        ask_name(typed, "A name can't have that character.");
+        return;
+    }
+    if (!n || name[0] == '.') {
+        ask_name(typed, "Give it a name.");
+        return;
+    }
+    if (!strchr(name, '.'))
+        strcat(name, ".txt");
+    int err = documents_folder(docs, sizeof(docs));
+    if (!err && exists(home_vol, docs, name)) {
+        ask_name(typed, "There's a file with that name already.");
+        return;
+    }
+    struct place to = { .vol = home_vol };
+    snprintf(to.dir, sizeof(to.dir), "%s", docs);
+    snprintf(to.name, sizeof(to.name), "%s", name);
+    if (!err)
+        err = write_to(&to, &doc.format);
+    if (err) {
+        ask_name(typed, disk_why(err));
+        return;
+    }
+    naming = 0;
+    doc.untitled = 0;
+    doc.at = to;
+    buf_saved(&doc.buf);
+    list_add(made, &nmade, MAX_MADE, &to);
+    list_add(recent, &nrecent, MAX_RECENT, &to);
+    state_save();
+    say("Saved in Documents");
+    k86_logf("litesuite: saved %s (new)", name);
+    carry_on();
+}
+
+/* The app is being closed with changes: keep them, beside the file, without touching it. */
+static void rescue(void)
+{
+    if (page != P_DOC || !buf_dirty(&doc.buf) || !doc.buf.len)
+        return;
+    struct place to = doc.at;
+    if (doc.untitled && documents_folder(to.dir, sizeof(to.dir)))
+        return;
+    if (free_copy_name(to.vol, to.dir, doc.at.name, "unsaved", to.name))
+        return;
+    struct doc_format format = doc.format;
+    if (write_to(&to, &format))
+        return;
+    list_add(made, &nmade, MAX_MADE, &to);
+    list_add(recent, &nrecent, MAX_RECENT, &to);
+    state_save();
+    k86_logf("litesuite: kept unsaved changes as %s", to.name);
+}
+
+/* --- buttons -------------------------------------------------------------------------- */
+
+static int inside(struct gfx_rect r, int x, int y)
+{
+    return r.w && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+static const char *action_label(void)
+{
+    return editing ? "Save" : "Edit";
+}
+
+/* Where a button is now; empty if it isn't showing. */
+static struct gfx_rect button_rect(int id)
+{
+    struct gfx_rect none = { 0, 0, 0, 0 };
+    if (id == B_BACK && page != P_HOME)
+        return (struct gfx_rect){ MARGIN - 12, (BAR_H - BAR_D) / 2, BAR_D, BAR_D };
+    if (id == B_ACTION && page == P_DOC) {
+        int w = text_width(action_label(), TEXT_BOLD) + 64;
+        return (struct gfx_rect){ canvas.w - MARGIN + 12 - w, (BAR_H - BAR_D) / 2, w, BAR_D };
+    }
+    if (page == P_HOME && (id == B_NEW || id == B_FILES))
+        return (struct gfx_rect){ MARGIN, BAR_H + 16 + (id == B_FILES ? T()->row_h + 20 : 0), canvas.w - 2 * MARGIN,
+                                  T()->row_h };
+    if (page == P_HOME && id >= B_ROW && id < B_ROW + nrecent) {
+        struct gfx_rect r = { 0, BAR_H + 2 * T()->row_h + 124 + (id - B_ROW) * ROW_H, canvas.w, ROW_H };
+        return r.y + r.h <= canvas.h ? r : none;
+    }
+    if (page == P_DOC && editing && id >= B_UNDO && id <= B_RIGHT) {
+        int w = (canvas.w - 2 * MARGIN - 3 * 12) / 4;
+        return (struct gfx_rect){ MARGIN + (id - B_UNDO) * (w + 12), canvas.h - TOOL_H + 12, w, TOOL_H - 24 };
+    }
+    return none;
+}
+
+static int button_at(int x, int y)
+{
+    for (int id = B_BACK; id < B_ROW + MAX_RECENT; id++)
+        if (inside(button_rect(id), x, y))
+            return id;
+    return B_NONE;
+}
+
+/* The sheet asking what to do with changes: Save, Discard, Cancel. */
+static struct gfx_rect sheet_rect(void)
+{
+    int h = 28 + text_height(TEXT_BOLD) + 16 + 3 * T()->row_h + 24;
+    return (struct gfx_rect){ 0, canvas.h - h, canvas.w, h };
+}
+
+static struct gfx_rect sheet_item(int k)
+{
+    struct gfx_rect r = sheet_rect();
+    return (struct gfx_rect){ MARGIN, r.y + 28 + text_height(TEXT_BOLD) + 16 + k * T()->row_h, canvas.w - 2 * MARGIN,
+                              T()->row_h };
+}
+
+/* --- drawing -------------------------------------------------------------------------- */
+
+/* Centred, wrapped at spaces. */
+static void paragraph(int y, const char *text, uint32_t colour)
+{
+    int room = canvas.w - 4 * MARGIN;
+    while (*text) {
+        int n = 0, cut = 0;
+        while (text[n] && text_width_n(text, n + 1, TEXT_BODY) <= room) {
+            n++;
+            if (!text[n] || text[n] == ' ')
+                cut = n;
+        }
+        if (!cut)
+            cut = n ? n : 1;
+        text_draw_n(&canvas, (canvas.w - text_width_n(text, cut, TEXT_BODY)) / 2, y, text, cut, TEXT_BODY, colour);
+        text += cut;
+        while (*text == ' ')
+            text++;
+        y += line_h();
+    }
+}
+
+static void chevron(struct gfx_rect b, int way, uint32_t colour)
+{
+    int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    gfx_thick_line(&canvas, cx - 6 * way, cy - 12, cx + 6 * way, cy, 5, colour);
+    gfx_thick_line(&canvas, cx + 6 * way, cy, cx - 6 * way, cy + 12, 5, colour);
+}
+
+static void pill(int id, const char *label, uint32_t bg, uint32_t fg)
+{
+    struct gfx_rect b = button_rect(id);
+    if (!b.w)
+        return;
+    gfx_fill_round_rect(&canvas, b.x, b.y, b.w, b.h, b.h / 2, held == id ? gfx_mix(bg, fg, 220) : bg);
+    if (label)
+        text_draw(&canvas, b.x + (b.w - text_width(label, TEXT_BOLD)) / 2, b.y + (b.h - text_height(TEXT_BOLD)) / 2,
+                  label, TEXT_BOLD, fg);
+}
+
+static void bar_draw(void)
+{
+    const struct theme *t = T();
+    char title[K86_NAME_MAX + 8];
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, BAR_H, t->window_bg);
+    int x = MARGIN, right = canvas.w - MARGIN;
+    if (page != P_HOME) {
+        struct gfx_rect b = button_rect(B_BACK);
+        pill(B_BACK, 0, t->button_bg, t->fg);
+        chevron(b, -1, t->fg);
+        x = b.x + b.w + 20;
+    }
+    if (page == P_DOC) {
+        int dirty = buf_dirty(&doc.buf), on = !editing || dirty || doc.untitled;
+        pill(B_ACTION, action_label(), editing && on ? t->accent_bg : t->button_bg,
+             editing && on ? t->accent_fg : on ? t->fg : t->fg_dim);
+        right = button_rect(B_ACTION).x - 16;
+        snprintf(title, sizeof(title), "%s%s", dirty ? TEXT_BULLET " " : "", doc.at.name);
+    } else {
+        snprintf(title, sizeof(title), "%s", page == P_CANT ? cant_name : "LiteSuite");
+    }
+    enum text_style st = page == P_HOME || text_width(title, TEXT_HEADING) <= right - x ? TEXT_HEADING : TEXT_BOLD;
+    text_draw_fit(&canvas, x, (BAR_H - text_height(st)) / 2, title, right - x, st, t->fg);
+    if (page == P_DOC)
+        gfx_fill_rect(&canvas, 0, BAR_H - 1, canvas.w, 1, t->border);
+}
+
+static void home_draw(void)
+{
+    const struct theme *t = T();
+    pill(B_NEW, "New text file", t->accent_bg, t->accent_fg);
+    pill(B_FILES, "Open from Files", t->button_bg, t->fg);
+    int y = BAR_H + 2 * t->row_h + 72;
+    if (!nrecent) {
+        paragraph(y + 60, "Files you open show up here. You can also tap a document in Files.", t->fg_dim);
+        return;
+    }
+    text_draw(&canvas, MARGIN, y, "Recent", TEXT_BOLD, t->fg_dim);
+    for (int i = 0; i < nrecent; i++) {
+        struct gfx_rect r = button_rect(B_ROW + i);
+        if (!r.w)
+            break;
+        if (held == B_ROW + i)
+            gfx_fill_rect(&canvas, r.x, r.y, r.w, r.h, t->button_bg);
+        char kind[5] = { 0 };
+        for (int k = 0; k < 4 && ext_of(recent[i].name)[k]; k++) {
+            char c = ext_of(recent[i].name)[k];
+            kind[k] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+        }
+        gfx_fill_round_rect(&canvas, MARGIN, r.y + 16, 72, 72, 14, t->button_bg);
+        text_draw(&canvas, MARGIN + 36 - text_width(kind, TEXT_SMALL) / 2, r.y + 52 - text_height(TEXT_SMALL) / 2, kind,
+                  TEXT_SMALL, t->accent);
+        int tx = MARGIN + 96;
+        text_draw_fit(&canvas, tx, r.y + 18, recent[i].name, canvas.w - tx - MARGIN, TEXT_BOLD, t->fg);
+        text_draw_fit(&canvas, tx, r.y + 18 + text_height(TEXT_BOLD), recent[i].dir, canvas.w - tx - MARGIN, TEXT_SMALL,
+                      t->fg_dim);
+    }
+}
+
+/* One screen line of the document. Drawn in runs, so tabs and unseen characters can be stepped over. */
+static void line_draw(size_t l, int y, uint32_t colour)
+{
+    size_t i = doc.buf.line[l], end = l + 1 < doc.buf.nlines ? doc.buf.line[l + 1] : doc.buf.len;
+    char run[128];
+    int n = 0, pen = MARGIN * 64, run_x = pen;
+    for (; i < end && pen < canvas.w * 64; i++) {
+        uint32_t c = buf_at(&doc.buf, i);
+        int hidden = c == '\n' || c == '\r', tab = c == '\t';
+        if (n && (tab || hidden || n == (int)sizeof(run))) {
+            text_draw_n(&canvas, (run_x + 32) >> 6, y, run, n, TEXT_BODY, colour);
+            n = 0;
+        }
+        if (hidden)
+            continue;
+        if (tab) {
+            pen += 4 * advance(' ');
+            continue;
+        }
+        if (!n)
+            run_x = pen;
+        int byte = text_byte(c);
+        run[n++] = byte < 0 ? TEXT_MISSING[0] : (char)byte;
+        pen += advance(c);
+    }
+    if (n)
+        text_draw_n(&canvas, (run_x + 32) >> 6, y, run, n, TEXT_BODY, colour);
+}
+
+static void doc_draw(void)
+{
+    const struct theme *t = T();
+    int bottom = view_bottom(), lh = line_h(), top = BAR_H + PAD_TOP - scroll;
+    long first = (BAR_H - top) / lh - 1;
+    for (size_t l = first > 0 ? (size_t)first : 0; l < doc.buf.nlines; l++) {
+        int y = top + (int)l * lh;
+        if (y >= bottom)
+            break;
+        line_draw(l, y + LINE_GAP / 2, t->fg);
+    }
+    if (editing) {
+        size_t l = buf_line_of(&doc.buf, cursor);
+        int x = MARGIN + buf_x_of(&doc.buf, cursor), y = top + (int)l * lh;
+        if (x > canvas.w - 6)
+            x = canvas.w - 6;
+        gfx_fill_rect(&canvas, x, y + 4, 3, lh - 8, t->accent);
+    } else if (!doc.buf.len) {
+        paragraph(BAR_H + 200, "This file is empty. Tap Edit to write in it.", t->fg_dim);
+    }
+    int total = (int)doc.buf.nlines * lh + PAD_TOP, room = bottom - BAR_H, m = scroll_max();
+    if (m > 0) {                                /* where we are in it */
+        int thumb = (int)((long)room * room / (total > room ? total : room + 1));
+        if (thumb < 40)
+            thumb = 40;
+        gfx_fill_round_rect(&canvas, canvas.w - 10, BAR_H + (int)((long)(room - thumb) * scroll / m), 5, thumb, 2,
+                            gfx_mix(t->fg, t->view_bg, 90));
+    }
+    if (editing) {
+        int y = canvas.h - TOOL_H;
+        gfx_fill_rect(&canvas, 0, y, canvas.w, TOOL_H, t->headerbar_bg);
+        gfx_fill_rect(&canvas, 0, y, canvas.w, 1, t->headerbar_border);
+        pill(B_UNDO, "Undo", t->button_bg, doc.buf.nundo ? t->fg : t->fg_dim);
+        pill(B_REDO, "Redo", t->button_bg, doc.buf.nredo ? t->fg : t->fg_dim);
+        pill(B_LEFT, 0, t->button_bg, t->fg);
+        chevron(button_rect(B_LEFT), -1, t->fg);
+        pill(B_RIGHT, 0, t->button_bg, t->fg);
+        chevron(button_rect(B_RIGHT), 1, t->fg);
+    }
+}
+
+static void draw(void)
+{
+    const struct theme *t = T();
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, page == P_DOC ? t->view_bg : t->window_bg);
+    if (page == P_HOME)
+        home_draw();
+    else if (page == P_DOC)
+        doc_draw();
+    else
+        paragraph(BAR_H + 300, cant_why, t->fg_dim);
+    bar_draw();                                 /* after the text, which scrolls under it */
+    if (toast[0]) {
+        int w = text_width(toast, TEXT_SMALL) + 48;
+        if (w > canvas.w - 2 * MARGIN)
+            w = canvas.w - 2 * MARGIN;
+        int y = (page == P_DOC ? view_bottom() : canvas.h) - 76;
+        gfx_fill_round_rect(&canvas, (canvas.w - w) / 2, y, w, 56, 28, t->dialog_bg);
+        text_draw_fit(&canvas, (canvas.w - w) / 2 + 24, y + (56 - text_height(TEXT_SMALL)) / 2, toast, w - 48,
+                      TEXT_SMALL, t->fg);
+    }
+    if (sheet == ASK_SAVE) {
+        gfx_darken(&canvas, 0, 0, canvas.w, canvas.h, 120);
+        struct gfx_rect r = sheet_rect();
+        gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h + 32, 32, t->dialog_bg);
+        text_draw(&canvas, MARGIN, r.y + 28, "Save your changes?", TEXT_BOLD, t->fg);
+        static const char *const labels[3] = { "Save", "Discard changes", "Cancel" };
+        for (int k = 0; k < 3; k++) {
+            struct gfx_rect it = sheet_item(k);
+            text_draw(&canvas, it.x, it.y + (it.h - text_height(TEXT_BODY)) / 2, labels[k], TEXT_BODY,
+                      k == 1 ? t->destructive : k == 0 ? t->accent : t->fg);
+        }
+    }
+    if (naming) {
+        wg_dialog_layout(&dialog, canvas.w, canvas.h);
+        wg_dialog_show(&canvas, &dialog);
+    }
+    k86_present(0, 0, canvas.w, canvas.h);
+}
+
+/* --- editing -------------------------------------------------------------------------- */
+
+static void edit(size_t pos, size_t ndel, const uint32_t *ins, size_t nins)
+{
+    if (doc.buf.len - ndel + nins > SIZE_LIMIT) {
+        say("That's as big as LiteSuite goes.");
+        return;
+    }
+    if (buf_replace(&doc.buf, pos, ndel, ins, nins)) {
+        say("There isn't enough memory.");
+        return;
+    }
+    cursor = pos + nins;
+    want_x = -1;
+    toast[0] = 0;
+    show_cursor();
+}
+
+static void move_to(size_t pos)
+{
+    cursor = pos;
+    want_x = -1;
+    show_cursor();
+}
+
+static void move_lines(int by)
+{
+    long l = (long)buf_line_of(&doc.buf, cursor);
+    int x = want_x >= 0 ? want_x : buf_x_of(&doc.buf, cursor);
+    l += by;
+    if (l < 0)
+        l = 0;
+    if (l >= (long)doc.buf.nlines)
+        l = (long)doc.buf.nlines - 1;
+    move_to(buf_pos_at(&doc.buf, (size_t)l, x));
+    want_x = x;
+}
+
+static void history(long to)
+{
+    if (to >= 0)
+        move_to((size_t)to);
+}
+
+/* --- going back ----------------------------------------------------------------------- */
+
+static void ask_about_changes(enum after a)
+{
+    after = a;
+    sheet = ASK_SAVE;
+}
+
+static int unsaved(void)
+{
+    return page == P_DOC && buf_dirty(&doc.buf);
+}
+
+/* 1 if the app should now end. */
+static int leave_doc(int started_for_it)
+{
+    if (doc.from_files) {
+        k86_log("litesuite: back to Files");
+        k86_app_open("Files");
+        go_home();
+        return started_for_it;
+    }
+    go_home();
+    return 0;
+}
+
+static int started_by_files;            /* we were opened for a file: Back from it closes us */
+
+/* The bar's arrow. */
+static int go_back(void)
+{
+    if (page == P_DOC && editing) {
+        if (unsaved()) {
+            ask_about_changes(AFTER_VIEW);
+        } else if (doc.untitled) {
+            go_home();
+        } else {
+            editing = keyboard = 0;
+            scroll_to(scroll);
+        }
+        return 0;
+    }
+    if (page != P_HOME)
+        return leave_doc(started_by_files);
+    return 0;
+}
+
+static void sheet_choice(int k)
+{
+    sheet = NO_SHEET;
+    if (k == 0) {
+        if (save())
+            carry_on();
+    } else if (k == 1) {
+        enum after a = after;
+        k86_log("litesuite: changes discarded");
+        buf_saved(&doc.buf);                    /* nothing to keep */
+        if (a == AFTER_VIEW) {
+            after = AFTER_NOTHING;
+            if (doc.untitled) {
+                go_home();
+            } else {
+                struct place p = doc.at;
+                int from_files = doc.from_files, at = scroll;
+                open_place(&p, from_files);     /* as it is on the disk */
+                scroll_to(at);
+            }
+        } else {
+            carry_on();
+        }
+    } else {
+        after = AFTER_NOTHING;
+    }
+}
+
+static int press_button(int id)
+{
+    if (id == B_BACK)
+        return go_back();
+    if (id == B_ACTION) {
+        if (!editing) {
+            editing = keyboard = 1;
+            /* the cursor starts where you're reading, not off the screen */
+            size_t l = (size_t)((scroll + line_h() - 1) / line_h());
+            cursor = buf_pos_at(&doc.buf, l, 100000);
+            want_x = -1;
+        } else if (unsaved() || doc.untitled) {
+            save();
+        }
+    } else if (id == B_NEW) {
+        started_by_files = 0;
+        new_doc();
+    } else if (id == B_FILES) {
+        k86_app_open("Files");
+    } else if (id >= B_ROW && id < B_ROW + nrecent) {
+        started_by_files = 0;
+        open_place(&recent[id - B_ROW], 0);
+    } else if (id == B_UNDO) {
+        history(buf_undo(&doc.buf));
+    } else if (id == B_REDO) {
+        history(buf_redo(&doc.buf));
+    } else if (id == B_LEFT && cursor > 0) {
+        move_to(cursor - 1);
+    } else if (id == B_RIGHT && cursor < doc.buf.len) {
+        move_to(cursor + 1);
+    }
+    return 0;
+}
+
+/* --- input ---------------------------------------------------------------------------- */
+
+static void dialog_choice(int chosen)
+{
+    if (chosen == WG_DIALOG_NONE)
+        return;
+    if (chosen == 0) {
+        naming = 0;
+        after = AFTER_NOTHING;
+    } else {
+        save_as_named();
+    }
+}
+
+static int pointer(const struct k86_event *ev)
+{
+    struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
+    if (naming) {
+        dialog_choice(wg_dialog_pointer(&dialog, &p));
+        draw();
+        return 0;
+    }
+    if (sheet != NO_SHEET) {
+        if (p.up) {
+            struct gfx_rect r = sheet_rect();
+            int chosen = !inside(r, p.x, p.y) ? 2 : -1;
+            for (int k = 0; k < 3; k++)
+                if (inside(sheet_item(k), p.x, p.y))
+                    chosen = k;
+            if (chosen >= 0) {
+                sheet_choice(chosen);
+                draw();
+            }
+        }
+        return 0;
+    }
+    if (p.down) {
+        glide = 0;
+        held = button_at(p.x, p.y);
+        pressed = 1;
+        dragged = 0;
+        press_x = p.x;
+        press_y = last_y = p.y;
+        press_scroll = scroll;
+        vel = 0;
+        last_move = ev->time_ms;
+        if (held)
+            draw();
+        return 0;
+    }
+    if (!pressed)
+        return 0;
+    if (p.held) {
+        if (!dragged && (abs(p.y - press_y) > TAP_SLOP || abs(p.x - press_x) > 3 * TAP_SLOP)) {
+            dragged = 1;
+            if (held) {
+                held = B_NONE;
+                draw();
+            }
+        }
+        if (dragged && page == P_DOC) {
+            uint32_t dt = ev->time_ms - last_move ? ev->time_ms - last_move : 1;
+            vel = (last_y - p.y) * 256 * GLIDE_MS / (int)dt;
+            last_y = p.y;
+            last_move = ev->time_ms;
+            scroll_to(press_scroll + press_y - p.y);
+            draw();
+        }
+        return 0;
+    }
+    pressed = 0;
+    int id = held, end = 0;
+    held = B_NONE;
+    if (dragged) {
+        glide = page == P_DOC && ev->time_ms - last_move < 80 && abs(vel) > 256;
+    } else if (id) {
+        if (inside(button_rect(id), p.x, p.y))
+            end = press_button(id);
+    } else if (page == P_DOC && editing && p.y >= BAR_H && p.y < view_bottom()) {
+        int l = (p.y - BAR_H - PAD_TOP + scroll) / line_h();
+        cursor = buf_pos_at(&doc.buf, l > 0 ? (size_t)l : 0, p.x - MARGIN);
+        want_x = -1;
+        keyboard = 1;
+    }
+    if (!end)
+        draw();
+    return end;
+}
+
+static int key(const struct key_event *k)
+{
+    if (!k->pressed)
+        return 0;
+    if (naming) {
+        dialog_choice(wg_dialog_key(&dialog, k));
+        draw();
+        return 0;
+    }
+    if (sheet != NO_SHEET) {
+        if (k->key == KEY_ESC)
+            sheet_choice(2);
+        draw();
+        return 0;
+    }
+    if (k->key == KEY_ESC) {                    /* the phone's Back: the keyboard first */
+        int end = 0;
+        if (page == P_DOC && editing && keyboard)
+            keyboard = 0;
+        else
+            end = go_back();
+        if (!end)
+            draw();
+        return end;
+    }
+    if (page != P_DOC)
+        return 0;
+    int rows = (view_bottom() - BAR_H) / line_h() - 1;
+    if (!editing) {
+        if (k->key == KEY_UP || k->key == KEY_DOWN)
+            scroll_to(scroll + (k->key == KEY_UP ? -line_h() : line_h()));
+        else if (k->key == KEY_PAGEUP || k->key == KEY_PAGEDOWN)
+            scroll_to(scroll + (k->key == KEY_PAGEUP ? -rows : rows) * line_h());
+        draw();
+        return 0;
+    }
+    uint32_t c = 0;
+    if (k->key == KEY_ENTER) {
+        c = '\n';
+    } else if (k->key == KEY_TAB) {
+        c = '\t';
+    } else if (k->key == KEY_BACKSPACE) {
+        if (cursor)
+            edit(cursor - 1, 1, 0, 0);
+    } else if (k->key == KEY_DELETE) {
+        if (cursor < doc.buf.len) {
+            edit(cursor, 1, 0, 0);
+        }
+    } else if (k->key == KEY_LEFT) {
+        if (cursor)
+            move_to(cursor - 1);
+    } else if (k->key == KEY_RIGHT) {
+        if (cursor < doc.buf.len)
+            move_to(cursor + 1);
+    } else if (k->key == KEY_UP || k->key == KEY_DOWN) {
+        move_lines(k->key == KEY_UP ? -1 : 1);
+    } else if (k->key == KEY_PAGEUP || k->key == KEY_PAGEDOWN) {
+        move_lines(k->key == KEY_PAGEUP ? -rows : rows);
+    } else if (k->key == KEY_HOME) {
+        move_to(doc.buf.line[buf_line_of(&doc.buf, cursor)]);
+    } else if (k->key == KEY_END) {
+        move_to(buf_line_last(&doc.buf, buf_line_of(&doc.buf, cursor)));
+    } else if (text_typable(k->ascii) && !(k->mods & (MOD_CTRL | MOD_ALT))) {
+        c = text_codepoint(k->ascii);
+    }
+    if (c)
+        edit(cursor, 0, &c, 1);
+    draw();
+    return 0;
+}
+
+/* A file from another app (Files). 1 if there was one. */
+static int take_file(void)
+{
+    struct k86_open_request r;
+    if (k86_take_open(&r))
+        return 0;
+    next_open = r;
+    naming = 0;
+    after = AFTER_OPEN;
+    if (unsaved()) {
+        struct place p = { .vol = r.volume };
+        snprintf(p.dir, sizeof(p.dir), "%s", r.dir);
+        snprintf(p.name, sizeof(p.name), "%s", r.name);
+        if (!doc.untitled && same_place(&p, &doc.at)) {
+            after = AFTER_NOTHING;              /* the one being edited: stay as we are */
+            doc.from_files = 1;
+        } else {
+            sheet = ASK_SAVE;
+        }
+    } else {
+        sheet = NO_SHEET;
+        carry_on();
+    }
+    return 1;
+}
+
+static void timer(void)
+{
+    uint32_t now = k86_uptime_ms();
+    int redraw = 0;
+    if (glide) {
+        scroll_to(scroll + vel / 256);
+        vel = vel * 15 / 16;
+        if (abs(vel) < 200)
+            glide = 0;
+        redraw = 1;
+    }
+    if (toast[0] && (int32_t)(now - toast_until) >= 0) {
+        toast[0] = 0;
+        redraw = 1;
+    }
+    if (redraw)
+        draw();
+}
+
+static void timer_follow(void)
+{
+    static uint32_t was;
+    uint32_t want = glide ? GLIDE_MS : toast[0] ? 250 : 0;
+    if (want != was) {
+        was = want;
+        k86_timer_set(want);
+    }
+}
+
+int main(void)
+{
+    if (k86_window_open(&win))
+        return 1;
+    canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar: we draw our own */
+    char home[K86_PATH_MAX];
+    home_vol = k86_home(home);
+    if (home_vol >= 0)
+        snprintf(home_dir, sizeof(home_dir), "%s", home);
+    else
+        home_vol = 0;
+    state_load();
+    import_inbox();
+    started_by_files = take_file();
+    draw();
+    k86_log("litesuite: ready");
+
+    for (;;) {
+        struct k86_event ev;
+        int typing = naming || (page == P_DOC && editing && keyboard && sheet == NO_SHEET);
+        k86_back_wanted(page != P_HOME || naming || sheet != NO_SHEET);
+        k86_keyboard_wanted(typing);
+        timer_follow();
+        if (k86_wait_event(&ev))
+            return 1;
+        int end = 0;
+        switch (ev.type) {
+        case K86_EVENT_POINTER: end = pointer(&ev); break;
+        case K86_EVENT_KEY:     end = key(&ev.key); break;
+        case K86_EVENT_TIMER:   timer(); break;
+        case K86_EVENT_SCROLL:
+            scroll_to(scroll + ev.id * 120);
+            draw();
+            break;
+        case K86_EVENT_OPEN:
+            if (take_file())
+                draw();
+            break;
+        case K86_EVENT_THEME:   draw(); break;
+        case K86_EVENT_RESIZE: {
+            int wider = ev.x != canvas.w;
+            canvas.w = ev.x;
+            canvas.h = ev.y;
+            if (page == P_DOC) {
+                if (wider)
+                    buf_rewrap(&doc.buf, text_width_px());
+                if (editing && keyboard)
+                    show_cursor();
+                else
+                    scroll_to(scroll);
+            }
+            draw();
+            break;
+        }
+        case K86_EVENT_CLOSE:
+            rescue();
+            return 0;
+        default:
+            break;
+        }
+        if (end)
+            return 0;
+    }
+}

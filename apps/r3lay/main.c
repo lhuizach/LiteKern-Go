@@ -915,7 +915,7 @@ static void key(const struct key_event *k)
         if (k->key == KEY_BACKSPACE) {
             if (n)
                 bio_draft[n - 1] = 0;
-        } else if (((k->ascii >= 32 && k->ascii < 127) || k->ascii >= 0xa0) && n < BIO_MAX - 1) {
+        } else if (text_typable(k->ascii) && n < BIO_MAX - 1) {
             bio_draft[n] = (char)k->ascii;
             bio_draft[n + 1] = 0;
         }
@@ -927,7 +927,7 @@ static void key(const struct key_event *k)
             if (draft_len)
                 draft[--draft_len] = 0;
             draw();
-        } else if (((k->ascii >= 32 && k->ascii < 127) || k->ascii >= 0xa0) && draft_len < TEXT_MAX - 1) {
+        } else if (text_typable(k->ascii) && draft_len < TEXT_MAX - 1) {
             draft[draft_len++] = (char)k->ascii;
             draft[draft_len] = 0;
             draw();

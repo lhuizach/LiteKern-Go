@@ -64,6 +64,11 @@ void desktop_refresh(void);
 /* LiteKern Go: open an app by name at the next tick (an app's request: it's
  * waiting on the call, and opening animates). -1 if there's no such app. */
 int desktop_open_later(const char *name);
+/* SYS_OPEN_WITH: the same, with a file for it. SYS_TAKE_OPEN: app `owner`'s waiting file
+ * into *out, once. Both: 0, or -1 (no such app; nothing waiting). */
+struct k86_open_request;
+int desktop_open_with(const char *name, const struct k86_open_request *r);
+int desktop_take_open(const void *owner, struct k86_open_request *out);
 void desktop_notify(const void *owner, const char *title, const char *body);
 /* The notifications, newest first, for the lock screen (titles only). */
 int desktop_note_count(void);

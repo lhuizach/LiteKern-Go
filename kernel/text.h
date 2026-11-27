@@ -5,8 +5,9 @@
  * Each style is one size and weight. Text is drawn with its line box's top
  * at y: the box is text_height() tall, and the glyphs are blended into the
  * surface by their coverage (straight alpha over whatever is there). Printable
- * ASCII, a few symbols as the bytes below, and Latin-1 (0xA0-0xFF) as its own bytes,
- * for accents; other bytes draw as '?'. Text here isn't UTF-8. */
+ * ASCII, a few symbols and the French letters Latin-1 lacks as the bytes below, and
+ * Latin-1 (0xA0-0xFF) as its own bytes, for accents; other bytes draw as '?'. Text
+ * here isn't UTF-8: text_byte() and text_utf8_next() convert. */
 #ifndef LKX_TEXT_H
 #define LKX_TEXT_H
 
@@ -18,6 +19,37 @@
 #define TEXT_DIVIDE   "\x82"     /* U+00F7 */
 #define TEXT_ELLIPSIS "\x83"     /* U+2026 */
 #define TEXT_EXTRA    4
+/* What French and word processors need beyond Latin-1. In a font's glyph table these
+ * come after Latin-1, and only the GUI's own faces have them (not the clocks'). */
+#define TEXT_OE       "\x84"     /* U+0153 */
+#define TEXT_OE_CAP   "\x85"     /* U+0152 */
+#define TEXT_Y_CAP    "\x86"     /* U+0178 */
+#define TEXT_EURO     "\x87"     /* U+20AC */
+#define TEXT_RSQUO    "\x88"     /* U+2019, the apostrophe word processors write */
+#define TEXT_LSQUO    "\x89"     /* U+2018 */
+#define TEXT_LDQUO    "\x8a"     /* U+201C */
+#define TEXT_RDQUO    "\x8b"     /* U+201D */
+#define TEXT_EN_DASH  "\x8c"     /* U+2013 */
+#define TEXT_EM_DASH  "\x8d"     /* U+2014 */
+#define TEXT_BULLET   "\x8e"     /* U+2022 */
+#define TEXT_MISSING  "\x8f"     /* an empty box: a character the font can't show */
+#define TEXT_MORE     12         /* 0x84 .. 0x8f */
+
+/* A byte that is a character (for text typed on the keyboard). */
+static inline int text_typable(uint8_t c)
+{
+    return (c >= 32 && c < 127) || (c >= 0x80 && c < 0x84 + TEXT_MORE - 1) || c >= 0xa0;
+}
+
+/* The byte that draws Unicode character cp, or -1 if the font has none. */
+int text_byte(uint32_t cp);
+/* The Unicode character a byte stands for (U+FFFD for a byte that is none). */
+uint32_t text_codepoint(uint8_t byte);
+/* One character of UTF-8: returns the bytes it took (at least 1) and sets *cp,
+ * to U+FFFD with 1 taken if they aren't valid UTF-8. len must be above 0. */
+int text_utf8_next(const char *s, int len, uint32_t *cp);
+/* cp as UTF-8 into out (room for 4); returns the bytes written. */
+int text_utf8_put(uint32_t cp, char *out);
 
 enum text_style {
     TEXT_BODY,          /* 30 px regular: most text */
@@ -40,6 +72,7 @@ struct text_face {
     int size, ascent, descent;
     const struct text_glyph *glyphs;    /* for ' ' .. '~', then the TEXT_EXTRA symbols */
     const uint8_t *cov;
+    int more;                           /* 1: the TEXT_MORE glyphs follow Latin-1 */
 };
 
 /* Generated (build/gen/uifont.c). */
@@ -64,6 +97,8 @@ int text_draw_fit(struct gfx_surface *s, int x, int y, const char *str, int max_
 int text_width(const char *str, enum text_style st);
 int text_width_n(const char *str, int n, enum text_style st);
 int text_height(enum text_style st);        /* the line box */
+/* One character's width in 1/64 px, to lay text out without rounding at each step. */
+int text_advance64(char c, enum text_style st);
 /* The character boundary (0..strlen) nearest to x pixels into the text. */
 int text_index_at(const char *str, enum text_style st, int x);
 

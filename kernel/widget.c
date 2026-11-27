@@ -469,6 +469,10 @@ enum wg_list_result wg_list_key(struct wg_list *l, const struct key_event *k)
 static void entry_follow_cursor(struct wg_entry *e)
 {
     int room = e->r.w - 22;
+    if (room <= 0) {                    /* not laid out yet: text set now shows from its start */
+        e->scroll = 0;
+        return;
+    }
     if (e->cursor < e->scroll)
         e->scroll = e->cursor;
     while (e->scroll < e->cursor &&
@@ -545,7 +549,7 @@ enum wg_entry_result wg_entry_key(struct wg_entry *e, const struct key_event *k)
         e->len--;
         break;
     default:
-        if (k->ascii < 0x20 || (k->ascii > 0x7e && k->ascii < 0xa0) || (k->mods & (MOD_CTRL | MOD_ALT)) ||
+        if (!text_typable(k->ascii) || (k->mods & (MOD_CTRL | MOD_ALT)) ||
             e->len == WG_TEXT_MAX - 1)
             return WG_ENTRY_NONE;
         for (int i = e->len; i >= e->cursor; i--)

@@ -132,6 +132,8 @@ struct k86_header {
 #define K86_EVENT_SCROLL    8   /* x, y in the canvas (the pointer); id: notches, > 0 down
                                  * (the content moves up), < 0 up */
 
+#define K86_EVENT_OPEN      9   /* a file is waiting: SYS_TAKE_OPEN */
+
 struct k86_event {
     int32_t type;
     int32_t x, y;
@@ -139,6 +141,13 @@ struct k86_event {
     int32_t id;
     uint32_t time_ms;
     struct key_event key;
+};
+
+/* A file, as SYS_FS_READ names it. */
+struct k86_open_request {
+    int32_t volume;
+    char dir[K86_PATH_MAX];
+    char name[K86_NAME_MAX];
 };
 
 struct k86_volume {
@@ -306,6 +315,13 @@ struct k86_dirent {
 /* LiteKern Go: ebx: 1 = the app is waiting on something: the shell draws the loading ring
  * (kernel/loader.h) over the middle of its window, until ebx 0 or the app ends. */
 #define SYS_LOADING         49
+/* LiteKern Go: open a file in another app. SYS_OPEN_WITH: ebx: the app's name, ecx: const
+ * struct k86_open_request *. The app opens, or comes to the front, once the call has
+ * returned, and gets K86_EVENT_OPEN. -ENOENT if there's no such app. SYS_TAKE_OPEN: ebx:
+ * struct k86_open_request * out: the file waiting for the caller, once (an app asks at its
+ * start and on K86_EVENT_OPEN). -ENOENT if there is none. */
+#define SYS_OPEN_WITH       50
+#define SYS_TAKE_OPEN       51
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
 #define K86_TASK_SELF       2   /* ... it's the one asking */

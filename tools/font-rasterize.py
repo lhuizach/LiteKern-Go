@@ -42,6 +42,12 @@ EXTRA = ["−", "×", "÷", "…"]     # minus, times, divide, ellipsis
 CHARS += EXTRA
 # Then Latin-1, for accents: 0xA0-0xFF, reached in C as those same bytes.
 CHARS += [chr(c) for c in range(0xA0, 0x100)]
+# Then, for the GUI's faces only, what French needs beyond Latin-1, reached in C as
+# 0x84 and up (TEXT_OE etc.). The last one, a box for a character the font can't
+# show, is drawn here and not taken from the font.
+MISSING = "\u25a1"
+MORE = ["\u0153", "\u0152", "\u0178", "\u20ac", "\u2019", "\u2018", "\u201c", "\u201d", "\u2013", "\u2014", "\u2022",
+        MISSING]
 CLOCK_FACE = ("clock", 180, 700)        # bold (the user asked, 2026-10-09); 180 px on the phone
 CLOCK_CHARS = set("0123456789: AMP")
 
@@ -80,17 +86,28 @@ def main():
     base = f"clock-{named[0][0]}" if named else "clock-font" if clock else "ui-font"
     os.makedirs(out, exist_ok=True)
     meta = {"version": 1, "source": os.path.basename(path), "extra": EXTRA, "faces": []}
+    if not clock:
+        meta["more"] = MORE
     rows = []                   # (face index, char, mask)
     for name, size, weight in [clock_face] if clock else FACES:
         f = face(path, size, weight, width)
         ascent, descent = f.getmetrics()
         info = {"name": name, "size": size, "weight": weight, "ascent": ascent,
                 "descent": descent, "glyphs": []}
-        for ch in CHARS[:99] if clock else CHARS:     # the clock's: no Latin-1
+        for ch in CHARS[:99] if clock else CHARS + MORE:     # the clock's: no Latin-1
             only = set(os.environ["LKX_FONT_CHARS"]) if os.environ.get("LKX_FONT_CHARS") else None   # the setup's hello: its letters
             if clock and ch not in (only or (CLOCK_CHARS - set("AMP") if named else CLOCK_CHARS)):
                 info["glyphs"].append({"c": ord(ch), "w": 0, "h": 0, "xoff": 0, "yoff": 0, "adv64": 0})
                 rows.append((len(meta["faces"]), ch, None))
+                continue
+            if ch == MISSING and not clock:
+                w, h = round(size * 0.46), round(size * 0.66)
+                img = Image.new("L", (w, h), 255)
+                line = max(2, size // 15)
+                img.paste(0, (line, line, w - line, h - line))
+                info["glyphs"].append({"c": ord(ch), "w": w, "h": h, "xoff": 2, "yoff": ascent - h,
+                                       "adv64": (w + 4) * 64})
+                rows.append((len(meta["faces"]), ch, img))
                 continue
             mask, (xoff, yoff) = f.getmask2(ch, mode="L")
             w, h = mask.size

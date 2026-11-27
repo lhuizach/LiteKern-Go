@@ -675,9 +675,11 @@ check "the widget is kept across a restart" \
     '!crashed|PANIC'
 
 # Home edit: the widget (Date, kept from the test before) selected and made wider by the dot on its right side.
-path; go 360 200; add press:1 sleep:2.6 release sleep:0.3
-go 360 820; click; add sleep:0.5
-go 366 819; add sleep:0.2 press:1 sleep:0.2; go 320 819; add sleep:0.1; go 250 819; add sleep:0.3 release sleep:0.8   # the left dot (Melon Knife moved the Date widget one cell right: no room on its right)
+# The first page has no two free cells side by side (LiteSuite took one), so it's on the second: swipe there.
+path; go 600 560; add sleep:0.2 press:1 sleep:0.1; go 450 560; add sleep:0.05; go 300 560; add sleep:0.05; go 150 560; add sleep:0.1 release sleep:1.2
+go 360 200; add press:1 sleep:2.6 release sleep:0.3
+go 240 423; click; add sleep:0.5
+go 354 423; add sleep:0.2 press:1 sleep:0.2; go 400 423; add sleep:0.1; go 470 423; add sleep:0.3 release sleep:0.8
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "home edit: a widget is selected and a dot on its frame makes it wider" \
     '^shell: home widget: Date is 3x1$' \

@@ -8,6 +8,7 @@
 /* Cutting a long list of ids short is fine here: a poll just misses a group. */
 #pragma GCC diagnostic ignored "-Wformat-truncation"
 #include "r3lay.h"
+#include "kernel/text.h"
 #include "http.h"
 #include "json.h"
 #include "sdk/kern86.h"
@@ -67,40 +68,19 @@ void show_text(const char *s, char *out, int room)
     const unsigned char *p = (const unsigned char *)s;
     int n = 0;
     while (*p && n < room - 2) {
-        unsigned c = *p;
-        int len = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-        unsigned code = c;
-        if (len == 2)
-            code = (c & 31u) << 6 | (p[1] & 63u);
-        else if (len == 3)
-            code = (c & 15u) << 12 | (p[1] & 63u) << 6 | (p[2] & 63u);
-        else if (len == 4)
-            code = 0x10000;                 /* emoji and the like */
-        for (int i = 1; i < len; i++)
-            if (!p[i])
-                goto done;                  /* cut short */
-        p += len;
+        uint32_t code;
+        int len = 1;
+        while (len < 4 && p[len])
+            len++;
+        p += text_utf8_next((const char *)p, len, &code);
+        int byte = text_byte(code);             /* -1: an emoji and the like, left out */
         if (code == '\n')
             out[n++] = '\n';
         else if (code == '\t')
             out[n++] = ' ';
-        else if (code >= 32 && code < 127)
-            out[n++] = (char)code;
-        else if (code >= 0xa0 && code <= 0xff)
-            out[n++] = (char)code;                  /* our font's Latin-1 */
-        else if ((code == 0x153 || code == 0x152) && n < room - 3) {
-            out[n++] = code == 0x153 ? 'o' : 'O';
-            out[n++] = 'e';
-        } else if (code == 0x2013 || code == 0x2014)
-            out[n++] = '-';
-        else if (code == 0x2018 || code == 0x2019)
-            out[n++] = '\'';
-        else if (code == 0x201c || code == 0x201d)
-            out[n++] = '"';
-        else if (code == 0x2026)
-            out[n++] = (char)0x83;
+        else if (byte >= 0)
+            out[n++] = (char)byte;
     }
-done:
     while (n && out[n - 1] == ' ')
         n--;
     out[n] = 0;
@@ -1001,19 +981,17 @@ static void post_msg(struct msg *m)
     free(quoted);
 }
 
-/* What the keyboard types is Latin-1 (kernel/text.h); the server's text is UTF-8. */
-static char *to_utf8(const char *latin)
+/* What the keyboard types is the font's bytes (kernel/text.h); the server's text is UTF-8. */
+static char *to_utf8(const char *typed)
 {
-    char *out = malloc(strlen(latin) * 2 + 1), *o = out;
+    char *out = malloc(strlen(typed) * 3 + 1), *o = out;
     if (!out)
         return 0;
-    for (const unsigned char *p = (const unsigned char *)latin; *p; p++) {
-        if (*p < 0x80) {
+    for (const unsigned char *p = (const unsigned char *)typed; *p; p++) {
+        if (*p < 0x80)
             *o++ = (char)*p;
-        } else {
-            *o++ = (char)(0xc0 | *p >> 6);
-            *o++ = (char)(0x80 | (*p & 63));
-        }
+        else
+            o += text_utf8_put(text_codepoint(*p), o);
     }
     *o = 0;
     return out;

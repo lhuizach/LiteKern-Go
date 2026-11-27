@@ -134,7 +134,7 @@ static int load_clock_face(int n)
             return -EINVAL;
     }
     clock_faces[n] = (struct text_face){ "clock", (int)le(d + 4, 2), (int)le(d + 6, 2), (int)le(d + 8, 2),
-                                         clock_glyphs[n], cov };
+                                         clock_glyphs[n], cov, 0 };
     return 0;
 }
 

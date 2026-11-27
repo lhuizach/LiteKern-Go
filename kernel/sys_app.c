@@ -691,6 +691,24 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
             return err;
         return desktop_open_later(name) ? -ENOENT : 0;
     }
+    case SYS_OPEN_WITH: {
+        static struct k86_open_request r;   /* copied in: the app can't change it afterwards */
+        char name[64];
+        int err = user_string(name, a1, sizeof(name));
+        if (err)
+            return err;
+        if (user_check(a2, sizeof(r), 0))
+            return -EFAULT;
+        memcpy(&r, (const void *)a2, sizeof(r));
+        r.dir[sizeof(r.dir) - 1] = r.name[sizeof(r.name) - 1] = '\0';
+        return desktop_open_with(name, &r) ? -ENOENT : 0;
+    }
+    case SYS_TAKE_OPEN:
+        if (!lkx_window())
+            return -EINVAL;
+        if (user_check(a1, sizeof(struct k86_open_request), 1))
+            return -EFAULT;
+        return desktop_take_open(wm_owner(lkx_window()), (struct k86_open_request *)a1) ? -ENOENT : 0;
     case SYS_NOTIFY: {
         char title[K86_NOTE_TITLE], body[K86_NOTE_BODY];
         int err;

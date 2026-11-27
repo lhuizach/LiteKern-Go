@@ -561,6 +561,11 @@ void wm_present(void)
     shell_flush();
 }
 
+void wm_post_open(struct wm_window *w)
+{
+    push(w, (struct wm_event){ .type = WM_EVENT_OPEN });
+}
+
 void wm_theme_changed(void)
 {
     for (int i = 0; i < nz; i++) {

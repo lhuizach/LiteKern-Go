@@ -61,6 +61,7 @@ enum wm_event_type {
                              * redraw (the content surface already has the new size) */
     WM_EVENT_SCROLL = 8,    /* x, y (content coordinates), id: wheel notches, > 0 down.
                              * (7 is the apps' timer event, kernel/kern86_abi.h) */
+    WM_EVENT_OPEN,          /* a file is waiting for the app (SYS_TAKE_OPEN) */
 };
 
 struct wm_event {
@@ -142,6 +143,7 @@ int wm_has_event(const struct wm_window *w);
 void wm_request_close(struct wm_window *w);
 /* The theme changed: every window redraws its frame and is told. */
 void wm_theme_changed(void);
+void wm_post_open(struct wm_window *w);
 
 /* State. */
 enum wm_state { WM_NORMAL, WM_MAXIMISED, WM_MINIMISED };

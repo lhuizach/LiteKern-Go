@@ -1,6 +1,6 @@
 # LiteSuite plan
 
-One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Nothing in it is built yet.
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are built and checked on the PC (27 Nov 2026), not yet on the phone; phases 2 to 6 are not started.
 
 ## What it covers
 
@@ -24,7 +24,7 @@ These weren't answered, so the order assumes them:
 
 ## Rules for the whole app
 
-1. **Never damage a file.** LiteSuite changes only what the user edited. The first save of a file it didn't create goes to a copy (`Name (edited).docx`); after that it saves to the copy. A save is written to a temporary file, then renamed over the target, so a flat battery can't leave half a file.
+1. **Never damage a file.** LiteSuite changes only what the user edited. The first save of a file it didn't create goes to a copy (`Name (edited).docx`); after that it saves to the copy. The disk code (`fat_write`) already writes the new contents apart and only then points the file at them, so a flat battery can't leave half a file.
 2. **Never lose a character.** Text is held as Unicode (UTF-8) inside the app and converted only to draw it. A character the font can't show is drawn as a placeholder box, but is saved exactly as it was.
 3. **Say what isn't shown.** If a document has something LiteSuite can't display (a chart, a text box), it shows a labelled grey block there, and saving keeps the original.
 4. **Stay small.** 2 GB of RAM: set a size limit per type (to be measured; start at 10 MB), and say so when a file is over it.
@@ -98,6 +98,13 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 ### 6. Slides
 
 - One slide per screen, swipe between them: text boxes and pictures roughly in place. No animations, no exact layout.
+
+## What phase 1 found
+
+- **File names are plain ASCII only** on the phone's disk (`fat_bad_name` in `kernel/fat32.c`). LiteSuite takes the accents off names ("œuvres à lire" becomes "oeuvres a lire"); the text inside keeps every character. Accented names would need the disk code to handle Unicode long names.
+- A 10 MB text file (260,000 screen lines) opens in about 0.3 s on the PC. Not measured on the phone.
+- Unsaved changes are lost if the phone is turned off or runs flat while editing: there is no autosave. Closing the app keeps them as "Name (unsaved).txt".
+- Getting a file back to the PC isn't built (`push-doc.sh` only sends).
 
 ## Testing
 

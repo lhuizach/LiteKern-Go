@@ -40,7 +40,7 @@ def main():
         out.append(f"static const uint8_t cov_{fi}[{max(len(cov), 1)}] = {{\n{body or '    0'}\n}};")
         out.append(f"static const struct text_glyph glyphs_{fi}[{len(glyphs)}] = {{\n" + "\n".join(glyphs) + "\n};")
         faces.append(f'    {{ "{face["name"]}", {face["size"]}, {face["ascent"]}, {face["descent"]}, '
-                     f'glyphs_{fi}, cov_{fi} }},')
+                     f'glyphs_{fi}, cov_{fi}, {int("more" in meta)} }},')
     out.append("const struct text_face text_faces[TEXT_FACES] = {\n" + "\n".join(faces) + "\n};")
     with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")

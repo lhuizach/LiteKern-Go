@@ -1,0 +1,12 @@
+{
+  "name": "LiteSuite",
+  "icon": "litesuite",
+  "bare": 1,
+  "entry": "litesuite.lkx",
+  "version": "1.0",
+  "order": 134,
+  "width": 720,
+  "height": 1224,
+  "min_width": 360,
+  "min_height": 600
+}

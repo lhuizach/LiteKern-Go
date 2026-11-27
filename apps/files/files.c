@@ -10,12 +10,11 @@
  * Unsupported partitions are listed but won't open; read-only ones can't be
  * changed.
  *
- * Text files (up to 64 KB) open in a simple viewer: wrapped lines, dragged
- * (or the arrow keys and Page Up/Down) to scroll. Pictures (PNG, JPEG, BMP:
- * picture.c) open fitted to the screen; a swipe sideways (or Left/Right)
- * goes to the folder's next or previous one, and the buttons under it make
- * it the wallpaper or the lock screen's. Other files say they can't be
- * shown yet.
+ * Pictures (PNG, JPEG, BMP: picture.c) open fitted to the screen; a swipe
+ * sideways (or Left/Right) goes to the folder's next or previous one, and the
+ * buttons under it make it the wallpaper or the lock screen's. Documents
+ * (text files, whatever their name) open in LiteSuite. Other files say they
+ * can't be shown yet.
  *
  * Everything goes through sdk/kern86.h: the window is a canvas it draws with
  * the kernel's widgets, and the disks are reached by path. Actions are
@@ -73,24 +72,16 @@ static int sheet = -1;                  /* the item, or -1: no sheet */
 static int sheet_appear = 256;          /* 0..256 while it slides up (wg_animate) */
 static int sheet_pressed = -1;
 
-/* A finger on a viewer: where it went down (dragging text, swiping pictures). */
-static int view_y0, view_x0, view_top0, view_held;
+/* A finger on a picture: where it went down (a swipe turns to the next one). */
+static int view_x0, view_held;
 
 enum action { NONE, NEW_FILE, NEW_FOLDER, RENAME, DELETE };
 static struct wg_dialog dialog;
 static enum action dialog_for;
 static char dialog_text[128];
 
-/* The text viewer (Phase 3 §3). */
-#define VIEW_MAX (64 * 1024)
-#define VIEW_LINES 8192
-static int viewing;                     /* 1: a text file; 2: a picture */
+static int viewing;                     /* 1: a picture is showing */
 static char view_name[K86_NAME_MAX];
-static char view_text[VIEW_MAX + 1];
-static int view_len;
-static struct { int start, len; } view_line[VIEW_LINES];
-static int view_lines, view_top;
-static struct gfx_rect view_card;
 
 /* --- text helpers ------------------------------------------------------------ */
 
@@ -458,94 +449,6 @@ static void refresh(const char *select)
     draw_all();
 }
 
-/* --- the text viewer ------------------------------------------------------------- */
-
-static int view_rows(void)
-{
-    return (view_card.h - 24) / (text_height(TEXT_BODY) + 2);
-}
-
-/* Split the text into lines that fit the card: at newlines, and between
- * words where a line is too long. */
-static void view_wrap(void)
-{
-    int max_w = view_card.w - 40;
-    view_lines = 0;
-    for (int p = 0; p <= view_len && view_lines < VIEW_LINES;) {
-        int end = p;
-        while (end < view_len && view_text[end] != '\n')
-            end++;
-        int line_end = end;
-        if (line_end > p && view_text[line_end - 1] == '\r')
-            line_end--;
-        do {                                    /* one paragraph, wrapped */
-            int n = line_end - p;
-            if (text_width_n(view_text + p, n, TEXT_BODY) > max_w) {
-                int fit = 0;
-                while (fit < n && text_width_n(view_text + p, fit + 1, TEXT_BODY) <= max_w)
-                    fit++;
-                int space = fit;
-                while (space > 0 && view_text[p + space] != ' ')
-                    space--;
-                n = space > 0 ? space : (fit > 0 ? fit : 1);
-            }
-            view_line[view_lines].start = p;
-            view_line[view_lines].len = n;
-            view_lines++;
-            p += n;
-            if (p < line_end && view_text[p] == ' ')
-                p++;                            /* the space it broke at starts no line */
-        } while (p < line_end && view_lines < VIEW_LINES);
-        p = end + 1;
-    }
-}
-
-static void draw_view(void)
-{
-    const struct theme *t = theme_get();
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
-    struct gfx_rect c = view_card;
-    gfx_fill_round_rect(&canvas, c.x, c.y, c.w, c.h, 12, t->light ? t->view_bg : gfx_mix(t->ink, t->window_bg, 20));
-    int lh = text_height(TEXT_BODY) + 2, rows = view_rows();
-    struct gfx_surface inner = gfx_sub(&canvas, (struct gfx_rect){ c.x + 20, c.y + 12, c.w - 40, c.h - 24 });
-    for (int k = 0; k < rows && view_top + k < view_lines; k++) {
-        int i = view_top + k;
-        text_draw_n(&inner, 0, k * lh, view_text + view_line[i].start, view_line[i].len, TEXT_BODY, t->fg);
-    }
-    if (view_lines > rows) {                    /* where we are in it */
-        int track = c.h - 16, thumb = track * rows / view_lines;
-        if (thumb < 16)
-            thumb = 16;
-        int y = c.y + 8 + (track - thumb) * view_top / (view_lines - rows);
-        gfx_fill_round_rect(&canvas, c.x + c.w - 10, y, 4, thumb, 2, gfx_mix(t->ink, t->window_bg, 110));
-    }
-    char info[64];
-    char *end = info + sizeof(info);
-    size_text(info, sizeof(info), (uint32_t)view_len);
-    append(info + strlen(info), view_lines == 1 ? ", 1 line" : "", end);
-    draw_bar();
-    wg_label_centred(&canvas, canvas.w / 2, NOTE_Y, info, WG_TEXT_DIM);
-    show((struct gfx_rect){ 0, 0, canvas.w, canvas.h });
-}
-
-static void view_scroll(int to)
-{
-    int max = view_lines - view_rows();
-    if (to > max)
-        to = max;
-    if (to < 0)
-        to = 0;
-    if (to != view_top) {
-        view_top = to;
-        draw_view();
-    }
-}
-
-static struct gfx_rect view_rect(void)
-{
-    return (struct gfx_rect){ list.r.x, list.r.y, list.r.w, canvas.h - list.r.y - 16 };
-}
-
 /* A picture: fitted above its two buttons (the lock screen's, the wallpaper). */
 static void draw_picture(void)
 {
@@ -572,7 +475,7 @@ static void open_picture(const struct k86_dirent *e)
     }
     view_name[0] = '\0';
     append(view_name, e->name, view_name + sizeof(view_name));
-    viewing = 2;
+    viewing = 1;
     status[0] = '\0';
     draw_picture();
 }
@@ -602,81 +505,65 @@ static void set_wallpaper(int where)
     draw_status();
 }
 
-/* Open a file: pictures and text up to VIEW_MAX are shown; anything else
- * says why not. */
+/* A document LiteSuite opens: named as text, or text inside. */
+static int a_document(const struct k86_dirent *e)
+{
+    static const char *const kinds[] = { "txt", "md", "csv" };
+    const char *dot = 0;
+    for (const char *p = e->name; *p; p++)
+        if (*p == '.')
+            dot = p + 1;
+    for (int i = 0; dot && i < 3; i++)
+        if (!name_cmp(dot, kinds[i]))
+            return 1;
+    static unsigned char head[4096];
+    int n = k86_read(vol, path, e->name, head, sizeof(head)), odd = 0;
+    if (n < 0)
+        return 0;
+    if (n >= 2 && ((head[0] == 0xff && head[1] == 0xfe) || (head[0] == 0xfe && head[1] == 0xff)))
+        return 1;                           /* UTF-16 */
+    if (n >= 4 && !memcmp(head, "%PDF", 4))
+        return 0;                           /* looks like text at the top */
+    for (int i = 0; i < n; i++) {
+        if (!head[i])
+            return 0;
+        odd += head[i] < 0x20 && head[i] != '\n' && head[i] != '\r' && head[i] != '\t' && head[i] != '\f';
+    }
+    return odd <= n / 20;
+}
+
+/* Open a file: pictures here, documents in LiteSuite; anything else says why not. */
 static void open_file(const struct k86_dirent *e)
 {
     if (picture_named(e->name)) {
         open_picture(e);
         return;
     }
-    if (e->size > VIEW_MAX) {
-        k86_logf("files: %s is too big to show (%u bytes)", e->name, e->size);
-        set_status("Files can show text files up to 64 KB.", 1);
+    if (!a_document(e)) {
+        k86_logf("files: %s can't be shown", e->name);
+        set_status("This kind of file can't be opened yet.", 1);
         draw_status();
         return;
     }
-    int n = k86_read(vol, path, e->name, view_text, VIEW_MAX);
-    if (n < 0) {
-        error_status("Reading the file", n);
+    if (k86_open_with("LiteSuite", vol, path, e->name)) {
+        set_status("LiteSuite isn't on this phone.", 1);
         draw_status();
         return;
     }
-    int odd = 0;
-    for (int i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)view_text[i];
-        if (c == '\t')
-            view_text[i] = ' ';             /* tabs as spaces: the font has no tab stops */
-        else if (c < 0x20 && c != '\n' && c != '\r')
-            odd++;
-    }
-    if (odd > n / 20) {
-        k86_logf("files: %s isn't text", e->name);
-        set_status("This isn't a text file: Files can't show it yet.", 1);
-        draw_status();
-        return;
-    }
-    view_text[n] = '\0';
-    view_len = n;
-    view_name[0] = '\0';
-    append(view_name, e->name, view_name + sizeof(view_name));
-    view_card = view_rect();
-    view_wrap();
-    view_top = 0;
-    viewing = 1;
-    k86_logf("files: view %s (%d bytes, %d lines)", e->name, n, view_lines);
-    draw_view();
+    k86_logf("files: open %s in LiteSuite", e->name);
+    set_status("", 0);
 }
 
 static void view_key(const struct key_event *k)
 {
-    if (viewing == 2) {
-        if (k->key == KEY_RIGHT || k->key == KEY_DOWN || k->key == KEY_PAGEDOWN || k->key == KEY_SPACE)
-            next_picture(1);
-        else if (k->key == KEY_LEFT || k->key == KEY_UP || k->key == KEY_PAGEUP)
-            next_picture(-1);
-        else if (k->key == KEY_BACKSPACE || k->key == KEY_ESC) {
-            viewing = 0;
-            picture_close();
-            refresh(view_name);
-        }
-        return;
-    }
-    int page = view_rows() - 1;
-    switch (k->key) {
-    case KEY_UP:       view_scroll(view_top - 1); break;
-    case KEY_DOWN:     view_scroll(view_top + 1); break;
-    case KEY_PAGEUP:   view_scroll(view_top - page); break;
-    case KEY_PAGEDOWN: view_scroll(view_top + page); break;
-    case KEY_HOME:     view_scroll(0); break;
-    case KEY_END:      view_scroll(view_lines); break;
-    case KEY_BACKSPACE:
-    case KEY_ESC:
+    if (k->key == KEY_RIGHT || k->key == KEY_DOWN || k->key == KEY_PAGEDOWN || k->key == KEY_SPACE)
+        next_picture(1);
+    else if (k->key == KEY_LEFT || k->key == KEY_UP || k->key == KEY_PAGEUP)
+        next_picture(-1);
+    else if (k->key == KEY_BACKSPACE || k->key == KEY_ESC) {
         viewing = 0;
+        picture_close();
         refresh(view_name);
-        break;
-    default:
-        break;
     }
 }
 
@@ -714,8 +601,7 @@ static void go_back(void)
 {
     char from[K86_NAME_MAX];
     if (viewing) {
-        if (viewing == 2)
-            picture_close();
+        picture_close();
         viewing = 0;
         refresh(view_name);
         return;
@@ -924,43 +810,31 @@ static void sheet_pointer(const struct wg_pointer *p)
         draw_all();
 }
 
-/* A finger on the text viewer drags it; on a picture, a swipe sideways
- * turns to the next or previous one, and its buttons are under it. */
+/* On a picture a swipe sideways turns to the next or previous one, and its
+ * buttons are under it. */
 static void view_pointer(const struct wg_pointer *p)
 {
-    if (viewing == 2) {
-        if (wg_button_pointer(&b_wallpaper, p)) {
-            set_wallpaper(K86_WALLPAPER_DESKTOP);
-            return;
-        }
-        if (wg_button_pointer(&b_lock, p)) {
-            set_wallpaper(K86_WALLPAPER_LOCK);
-            return;
-        }
-        if (b_wallpaper.dirty || b_lock.dirty) {
-            wg_button_draw(&canvas, &b_wallpaper);
-            wg_button_draw(&canvas, &b_lock);
-            show((struct gfx_rect){ 0, b_lock.r.y, canvas.w, b_lock.r.h });
-        }
-        if (p->down && p->y < b_lock.r.y - BAR_GAP) {
-            view_x0 = p->x;
-            view_held = 1;
-        } else if (p->up && view_held) {
-            view_held = 0;
-            int dx = p->x - view_x0;
-            if (dx < -SWIPE || dx > SWIPE)
-                next_picture(dx < 0 ? 1 : -1);  /* a swipe left: the next one */
-        }
+    if (wg_button_pointer(&b_wallpaper, p)) {
+        set_wallpaper(K86_WALLPAPER_DESKTOP);
         return;
     }
-    if (p->down) {
-        view_y0 = p->y;
-        view_top0 = view_top;
+    if (wg_button_pointer(&b_lock, p)) {
+        set_wallpaper(K86_WALLPAPER_LOCK);
+        return;
+    }
+    if (b_wallpaper.dirty || b_lock.dirty) {
+        wg_button_draw(&canvas, &b_wallpaper);
+        wg_button_draw(&canvas, &b_lock);
+        show((struct gfx_rect){ 0, b_lock.r.y, canvas.w, b_lock.r.h });
+    }
+    if (p->down && p->y < b_lock.r.y - BAR_GAP) {
+        view_x0 = p->x;
         view_held = 1;
-    } else if (view_held && p->held) {
-        view_scroll(view_top0 - (p->y - view_y0) / (text_height(TEXT_BODY) + 2));
-    } else if (p->up) {
+    } else if (p->up && view_held) {
         view_held = 0;
+        int dx = p->x - view_x0;
+        if (dx < -SWIPE || dx > SWIPE)
+            next_picture(dx < 0 ? 1 : -1);  /* a swipe left: the next one */
     }
 }
 
@@ -1061,15 +935,8 @@ static void resized(int w, int h)
     canvas.w = w;
     canvas.h = h;
     layout();
-    if (viewing == 2) {
+    if (viewing) {
         draw_picture();
-    } else if (viewing) {
-        int top = view_top;
-        view_card = view_rect();
-        view_wrap();
-        int max = view_lines - view_rows();
-        view_top = top < max ? top : max > 0 ? max : 0;
-        draw_view();
     } else {
         draw_all();
     }
@@ -1131,10 +998,8 @@ int main(void)
             break;
         }
         case K86_EVENT_THEME:
-            if (viewing == 2)
+            if (viewing)
                 draw_picture();
-            else if (viewing)
-                draw_view();
             else
                 draw_all();
             break;

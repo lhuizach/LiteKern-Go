@@ -268,6 +268,24 @@ static inline int k86_back_wanted(int wanted)
     return k86_call(SYS_WINDOW_BACK, (uintptr_t)was, 0, 0, 0);
 }
 
+/* LiteKern Go: open a file (named as for k86_read) in the app called `app`. That app asks for
+ * it with k86_take_open, when it starts and on K86_EVENT_OPEN. */
+static inline int k86_open_with(const char *app, int vol, const char *dir, const char *name)
+{
+    struct k86_open_request r = { 0 };
+    r.volume = vol;
+    for (int i = 0; dir[i] && i < K86_PATH_MAX - 1; i++)
+        r.dir[i] = dir[i];
+    for (int i = 0; name[i] && i < K86_NAME_MAX - 1; i++)
+        r.name[i] = name[i];
+    return k86_call(SYS_OPEN_WITH, (uintptr_t)app, (uintptr_t)&r, 0, 0);
+}
+
+static inline int k86_take_open(struct k86_open_request *out)
+{
+    return k86_call(SYS_TAKE_OPEN, (uintptr_t)out, 0, 0, 0);
+}
+
 /* LiteKern Go: bare = 1 takes the window's header bar away (a full-screen game): the canvas
  * grows, so wait for K86_EVENT_RESIZE (or re-read the size) and lay out again. 0 brings it
  * back. Call it right after k86_window_open. */

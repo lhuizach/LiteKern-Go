@@ -4675,6 +4675,10 @@ static void menu_set(int open)
     damage_all();                       /* the dimming covers everything */
 }
 
+static int open_later = -1;
+static struct k86_open_request file_waiting;    /* SYS_OPEN_WITH's file ... */
+static int file_app = -1;                       /* ... and the app it's for */
+
 static void launch(int i, struct gfx_rect from)
 {
     machine_ui_sound(UI_TAP);
@@ -4743,6 +4747,8 @@ static void close_window(struct wm_window *w)
         anim_close(w);
     if (a)
         app_win[app_index(a)] = 0;
+    if (a && app_index(a) == file_app && open_later != file_app)
+        file_app = -1;
     wm_destroy(w);
     dock_layout(0);
     shell_flush();
@@ -6896,7 +6902,6 @@ int desktop_input_key(const struct key_event *k)
 
 static int last_machine_tick;
 
-static int open_later = -1;
 
 int desktop_open_later(const char *name)
 {
@@ -6906,6 +6911,24 @@ int desktop_open_later(const char *name)
             return 0;
         }
     return -1;
+}
+
+int desktop_open_with(const char *name, const struct k86_open_request *r)
+{
+    if (desktop_open_later(name))
+        return -1;
+    file_waiting = *r;
+    file_app = open_later;
+    return 0;
+}
+
+int desktop_take_open(const void *owner, struct k86_open_request *out)
+{
+    if (file_app < 0 || owner != &builtin_apps[file_app])
+        return -1;
+    *out = file_waiting;
+    file_app = -1;
+    return 0;
 }
 
 void desktop_tick(void)
@@ -6918,6 +6941,12 @@ void desktop_tick(void)
         int i = open_later;
         open_later = -1;
         launch(i, (struct gfx_rect){ S()->w / 2 - 56, S()->h / 2 - 56, 112, 112 });
+        if (i == file_app) {
+            if (app_win[i])
+                wm_post_open(app_win[i]);
+            else
+                file_app = -1;          /* it couldn't start: the file isn't kept for later */
+        }
     }
     dock_tick();
     pager_tick();
