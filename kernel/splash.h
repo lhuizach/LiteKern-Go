@@ -1,7 +1,7 @@
 /* LiteKern X — the boot splash (Phase 3 §5): the logo while the system
- * starts, instead of the scrolling log. LiteKern Go: the G logo and the
- * name on black, fading in; shown at least 1.5 s, then it cross-fades into
- * the first screen (the lock screen or the home screen).
+ * starts, instead of the scrolling log. LiteKern Go: its icon on black with
+ * the system's loading ring under it; shown at least 10 s, then it
+ * cross-fades into the first screen (the lock screen or the home screen).
  *
  * `make SPLASH=logo` (the default) or `make SPLASH=log` (the scrolling
  * boot log, as before). Behind the splash the log keeps being recorded (the
@@ -14,7 +14,8 @@
 /* Show it (after the screen and the console are up), if it's the chosen one. */
 void splash_start(void);
 
-/* Move the bar: 0..100. Does nothing without a splash. */
+/* A step of the boot is done (0..100, not shown): draws the ring where it is now.
+ * Does nothing without a splash. */
 void splash_progress(int percent);
 
 /* 1 while the splash is up. */
