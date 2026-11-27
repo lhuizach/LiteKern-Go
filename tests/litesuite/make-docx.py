@@ -8,6 +8,7 @@ Usage: make-docx.py OUT_DIR
   broken.docx    homework.docx cut in half
   badxml.docx    a good zip with a damaged document inside
   deep.docx      tables and text boxes nested far too deep
+  plain.docx     text and nothing else: no styles, no lists
   old.docx       the first bytes of an old (or password-locked) Word file
 """
 import os
@@ -20,6 +21,7 @@ NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
       'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
       'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
       'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"')
 HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 
@@ -71,9 +73,9 @@ STYLES = HEAD + f'''<w:styles {NS}>
 <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault>
 <w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
-<w:style w:type="paragraph" w:styleId="Title"><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="44"/><w:b/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading1"><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:rPr><w:color w:val="2E74B5"/><w:sz w:val="32"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading2"><w:basedOn w:val="Heading1"/><w:rPr><w:sz w:val="26"/><w:b/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="44"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:rPr><w:color w:val="2E74B5"/><w:sz w:val="32"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Heading1"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="ListParagraph"><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr></w:style>
 <w:style w:type="character" w:styleId="Strong"><w:rPr><w:b/></w:rPr></w:style>
 </w:styles>'''
@@ -182,6 +184,7 @@ def main():
     long_body = "".join(para(run(f"Paragraph {i}: " + "the quick brown fox jumps over the lazy dog. " * 4))
                         for i in range(3000))
     save(at("long.docx"), document(long_body))
+    save(at("plain.docx"), document(para(run("")) + "<w:sectPr/>"), extras=False)
     whole = open(at("homework.docx"), "rb").read()
     open(at("broken.docx"), "wb").write(whole[:len(whole) // 2])
     save(at("badxml.docx"), document(homework())[:3000])

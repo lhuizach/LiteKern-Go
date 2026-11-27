@@ -1,7 +1,7 @@
 /* A Word document read into memory: its paragraphs, tables and pictures, with
- * each piece of text's look worked out from the styles. Reading only; the
- * file is never written. What LiteSuite can't show becomes a DX_NOTE block
- * saying so. */
+ * each piece of text's look worked out from the styles. What LiteSuite can't
+ * show becomes a DX_NOTE block saying so. Changing it is dxedit.h's job: for
+ * that the document's XML is kept, with where each paragraph is in it. */
 #ifndef LITESUITE_DOCX_H
 #define LITESUITE_DOCX_H
 
@@ -59,6 +59,13 @@ struct dx_table {
 
 struct dx_block {
     int kind;
+    int uid;                    /* its own number, which stays with it */
+    /* DX_PARA that may be changed: which paragraph of the file it came from (-1:
+     * none, it can't be), and its XML once it's not the file's any more */
+    int src;
+    char *xml;
+    int num, level;             /* the list it's in (num 0: none) */
+    int style;                  /* a heading's level, 0 for other text */
     /* DX_PARA */
     int first_run, nruns;
     int align;
@@ -81,6 +88,14 @@ struct dx_image {
     char part[160];             /* its name in the zip */
 };
 
+/* A paragraph's place in word/document.xml: [from, to). */
+struct dx_source {
+    uint32_t from, to;
+};
+
+/* The parts that changing a document may add to. */
+enum dx_part { DX_STYLES, DX_NUMBERING, DX_RELS, DX_TYPES, DX_PARTS };
+
 struct docx {
     uint8_t *file;
     struct zip zip;
@@ -93,11 +108,40 @@ struct docx {
     int nimage, cap_image;
     int nblocks;                /* all of them, tables' included */
     int cut;                    /* it was too long: only the start is here */
+    char *doc;                  /* word/document.xml as it is in the file */
+    size_t doc_len;
+    struct dx_source *src;      /* in the file's order; they don't overlap */
+    int nsrc, cap_src;
+    char *part[DX_PARTS];       /* a changed (or new) part, else NULL */
+    int uids;
+    int generation;             /* goes up when dx_compact moves the text */
+    struct reader *reader;      /* the styles and lists, to read a changed paragraph with */
 };
 
 /* Reads a .docx file of len bytes. It takes `file` (malloc'd) over, success or
  * not. NULL with *why (for the user) if it can't. */
 struct docx *docx_open(uint8_t *file, size_t len, const char **why);
 void docx_close(struct docx *d);
+
+/* For dxedit.c: */
+extern const char *const dx_part_names[DX_PARTS];
+/* One paragraph's XML, read as the file's were, into *out (its text and runs go
+ * on the end of the document's). 0, or -1 if it isn't one plain paragraph. */
+int dx_parse_para(struct docx *d, const char *xml, size_t len, struct dx_block *out);
+/* The lists' numbers again, through the whole document. */
+void dx_renumber(struct docx *d);
+/* A part as it now is (malloc'd, a NUL after it), or NULL if there's none. */
+char *dx_part_text(struct docx *d, int which);
+/* A new version of it (malloc'd; taken over). The styles and lists are read again. */
+void dx_part_set(struct docx *d, int which, char *text);
+/* A style's id by its name ("heading 1": the same in every language's Word). */
+int dx_style_named(struct docx *d, const char *name, char *id, int room);
+int dx_style_exists(struct docx *d, const char *id);
+/* 0: not a list, 1: bullets, 2: numbers. */
+int dx_list_kind(struct docx *d, int num, int level);
+/* The highest ids numbering.xml uses. */
+void dx_list_ids(struct docx *d, int *abstract, int *num);
+/* Drops the text and runs that nothing uses any more. 0, or -1 (no memory). */
+int dx_compact(struct docx *d);
 
 #endif

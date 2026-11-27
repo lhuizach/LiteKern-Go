@@ -1,6 +1,6 @@
 # LiteSuite plan
 
-One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is checked on the PC and written to the phone (27 Nov 2026), not yet tried there by the owner. Phases 3 to 6 are not started.
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is built and checked on the PC only. Phases 4 to 6 are not started.
 
 ## What it covers
 
@@ -114,6 +114,16 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - Not shown, each with a grey block saying so: charts, diagrams, drawings, equations, EMF/WMF pictures, tables inside table cells. **Not shown and not said:** headers, footers, page numbers, comments, columns, text wrapping around pictures.
 - Limits: 30 MB a file; a very long one is cut off with a note (2 million characters).
 - Tests: `bash tests/litesuite/test.sh` reads samples made by `tests/litesuite/make-docx.py` and 7,500 damaged copies, with the compiler's memory checks. **No file made by Word itself has been tried yet.**
+
+## What phase 3 does
+
+- `dxedit.c` changes the document; `docx.c` remembers where each paragraph sits in the original `word/document.xml`. Saving puts only the changed paragraphs into the original XML, copies every other part of the zip as it was, then reads the new file back and writes nothing if its text doesn't match.
+- Type, delete, split and join paragraphs; bold, italic, underline; Text, Heading 1, Heading 2; bullets and numbers; undo and redo (200 steps); new blank documents (A4). A missing heading style or list definition is added.
+- Hold on a word to pick it, then drag for more. **A selection stays inside one paragraph.** No copy and paste, no font, size or colour changes.
+- Locked paragraphs ("LiteSuite can't change this part."): pictures, footnotes, fields, tracked changes, page breaks, hidden text, comments, text boxes, equations. Anything LiteSuite couldn't write back exactly is locked. Table cells with ordinary text can be edited.
+- In a changed paragraph, Word's spell-check marks and revision numbers are dropped. Links and bookmarks are kept.
+- A document too long to show in full can't be edited.
+- Tests: `edit_test.c` (with the compiler's memory checks: random editing, damaged files, layout compared pixel for pixel with a fresh one) and `check-docx.py`, a second reader. **Not yet opened in Word or LibreOffice**, so the "done when" line above isn't met. Speed on the phone is unmeasured.
 
 ## Testing
 

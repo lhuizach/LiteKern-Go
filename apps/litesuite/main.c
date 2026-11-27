@@ -1,13 +1,15 @@
 /* LiteSuite: LiteKern Go's app for documents (docs/LITESUITE-PLAN.md): plain
  * text (.txt, .md, .csv and anything else that is text), and Word documents
- * (.docx), which are only read for now (docx.c, page.c).
+ * (.docx: docx.c reads them, dxedit.c changes them, page.c lays them out).
+ * In a Word document: tap to place the cursor; hold on a word to select it and
+ * drag for more, within its paragraph.
  *
  * Home lists the files opened lately, with New and "Open from Files". A file
  * opens to read; Edit gives a cursor and the keyboard. Files opens documents
  * here (k86_take_open), and Back from one of those returns to it.
  *
  * Never damage a file: the first save of a file LiteSuite didn't make goes to
- * a copy, "Name (edited).txt". Closing the app with changes writes them to
+ * a copy, "Name (edited).txt" (or .docx). Closing the app with changes writes them to
  * "Name (unsaved).txt". Files sent from a PC (over the USB cable,
  * lkx-usb-files, or tools/push-doc.sh) wait in /extras/inbox and are moved
  * into Documents.
@@ -17,6 +19,7 @@
 #include "buf.h"
 #include "doc.h"
 #include "docx.h"
+#include "dxedit.h"
 #include "page.h"
 #include "kernel/errno.h"
 #include "kernel/text.h"
@@ -49,9 +52,11 @@
 #define MAX_RECENT 7
 #define MAX_MADE 100
 #define ROW_H 104
+#define PICK_MS 450                     /* a finger held still picks the word */
 
 enum page { P_HOME, P_DOC, P_WORD, P_CANT };
-enum { B_NONE, B_BACK, B_ACTION, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_ROW /* + n */ };
+enum { B_NONE, B_BACK, B_ACTION, B_NEWDOC, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_BOLD, B_ITALIC,
+       B_UNDER, B_STYLE, B_LIST, B_ROW /* + n */ };
 enum sheet { NO_SHEET, ASK_SAVE };
 enum after { AFTER_NOTHING, AFTER_VIEW, AFTER_OPEN };
 
@@ -73,6 +78,9 @@ static struct {
     int from_files;                     /* Back returns there */
     struct docx *word;                  /* P_WORD: the Word document, and as it's laid out */
     struct page_layout *layout;
+    struct dx_edit *edit;               /* once Edit has been tapped */
+    struct dx_pos pos;                  /* the cursor in it */
+    int anchor;                         /* the selection's other end in that paragraph, or -1 */
 } doc;
 static int editing, keyboard;
 static size_t cursor;
@@ -97,8 +105,12 @@ static uint32_t toast_until;
 static int scroll, vel, glide, pressed, dragged, press_x, press_y, press_scroll, last_y;
 static uint32_t last_move;
 static int held;                        /* the button under the finger */
+static uint32_t down_since;             /* a finger down on a Word document's text */
+static int may_pick, picking, pick_from, pick_to;
 
 static void draw(void);
+static void still_here(void);
+static int unsaved(void);
 
 /* --- the files on the disk ------------------------------------------------------------ */
 
@@ -374,15 +386,20 @@ static int text_width_px(void)
     return canvas.w - 2 * MARGIN - 8;
 }
 
+static int tool_h(void)
+{
+    return !editing ? 0 : page == P_WORD ? 2 * TOOL_H - 12 : TOOL_H;
+}
+
 static int view_bottom(void)
 {
-    return canvas.h - (editing ? TOOL_H : 0);
+    return canvas.h - tool_h();
 }
 
 static int scroll_max(void)
 {
     if (page == P_WORD) {
-        int m = page_height(doc.layout) - (canvas.h - BAR_H);
+        int m = page_height(doc.layout) + (editing ? 96 : 0) - (view_bottom() - BAR_H);
         return m > 0 ? m : 0;
     }
     if (page != P_DOC)
@@ -402,6 +419,18 @@ static void scroll_to(int y)
 
 static void show_cursor(void)
 {
+    if (page == P_WORD) {
+        int x, y, h, room = view_bottom() - BAR_H;
+        if (!page_cursor(doc.layout, doc.pos.uid, doc.pos.off, &x, &y, &h))
+            scroll_to(scroll);
+        else if (y - 8 < scroll)
+            scroll_to(y - 24);
+        else if (y + h + 8 > scroll + room)
+            scroll_to(y + h + 24 - room);
+        else
+            scroll_to(scroll);
+        return;
+    }
     int lh = line_h(), y = PAD_TOP + (int)buf_line_of(&doc.buf, cursor) * lh, room = view_bottom() - BAR_H;
     if (y - 8 < scroll)
         scroll_to(y - PAD_TOP);
@@ -445,12 +474,13 @@ static void close_doc(void)
 {
     if (page == P_DOC)
         buf_free(&doc.buf);
+    dx_edit_free(doc.edit);
     page_free(doc.layout);
     docx_close(doc.word);
     if (page == P_WORD)
         page = P_HOME;
     memset(&doc, 0, sizeof(doc));
-    editing = keyboard = 0;
+    editing = keyboard = may_pick = picking = 0;
     cursor = 0;
 }
 
@@ -592,9 +622,311 @@ static void new_doc(void)
     k86_log("litesuite: new file");
 }
 
+/* --- editing a Word document ----------------------------------------------------------- */
+
+static void sel_range(int *from, int *to)
+{
+    int a = doc.anchor >= 0 ? doc.anchor : doc.pos.off;
+    *from = a < doc.pos.off ? a : doc.pos.off;
+    *to = a < doc.pos.off ? doc.pos.off : a;
+}
+
+/* The page again, whole: after a change that couldn't be laid out bit by bit. */
+static void lay_again(void)
+{
+    struct page_layout *again = page_make(doc.word, canvas.w, still_here);
+    if (again) {
+        page_free(doc.layout);
+        doc.layout = again;
+    }
+}
+
+/* What every change to a Word document ends with: err and where it left things. */
+static void changed(int err, struct dx_pos at, struct dx_change ch)
+{
+    if (err) {
+        say(err == DX_MEMORY ? "There isn't enough memory." : "That can't be done here.");
+        return;
+    }
+    if (page_update(doc.layout, ch.first, ch.old, ch.now))
+        lay_again();
+    doc.pos = at;
+    doc.anchor = -1;
+    want_x = -1;
+    toast[0] = 0;
+    show_cursor();
+}
+
+static void word_to_place(struct dx_pos to)
+{
+    doc.pos = to;
+    doc.anchor = -1;
+    want_x = -1;
+    dx_moved(doc.edit);
+    show_cursor();
+}
+
+/* What's picked becomes ins; with nothing to put in or picked, way < 0 is
+ * Backspace and way > 0 Delete. */
+static void word_replace(const uint32_t *ins, int nins, int way)
+{
+    int from, to;
+    sel_range(&from, &to);
+    struct dx_pos at = doc.pos;
+    struct dx_change ch = { -1, 0, 0 };
+    if (!nins && from == to) {
+        if (way < 0 && from == 0) {
+            int err = dx_join(doc.edit, doc.pos.uid, &at, &ch);
+            changed(err, at, ch);
+            return;
+        }
+        if (way > 0 && to == dx_length(doc.word, doc.pos.uid)) {
+            int err = dx_join_next(doc.edit, doc.pos.uid, &at, &ch);
+            changed(err, at, ch);
+            return;
+        }
+        if (way < 0)
+            from--;
+        else
+            to++;
+    }
+    int err = dx_replace(doc.edit, doc.pos.uid, from, to, ins, nins, &at, &ch);
+    changed(err, at, ch);
+}
+
+static void word_enter(void)
+{
+    int from, to;
+    sel_range(&from, &to);
+    struct dx_pos at = doc.pos;
+    struct dx_change ch = { -1, 0, 0 };
+    int err = dx_enter(doc.edit, doc.pos.uid, from, to, &at, &ch);
+    changed(err, at, ch);
+}
+
+/* The tools: Bold, Italic, Underline; Style and List go to the next kind at each tap. */
+static void word_format(int id)
+{
+    int from, to;
+    sel_range(&from, &to);
+    struct dx_pos at = doc.pos;
+    struct dx_change ch = { -1, 0, 0 };
+    if (id == B_STYLE || id == B_LIST) {
+        const struct dx_block *b = dx_find(doc.word, doc.pos.uid);
+        if (!b)
+            return;
+        int err = id == B_STYLE ? dx_heading(doc.edit, doc.pos.uid, b->style > 1 ? 0 : b->style + 1, &at, &ch)
+                                : dx_list(doc.edit, doc.pos.uid, (dx_list_of(doc.word, doc.pos.uid) + 1) % 3, &at, &ch);
+        changed(err, at, ch);
+        return;
+    }
+    int flag = id == B_BOLD ? RUN_BOLD : id == B_ITALIC ? RUN_ITALIC : RUN_UNDERLINE;
+    struct dx_pos was = doc.pos;
+    int anchor = doc.anchor;
+    int err = dx_toggle(doc.edit, doc.pos.uid, from, to, flag, &at, &ch);
+    if (err) {
+        changed(err, at, ch);
+        return;
+    }
+    if (page_update(doc.layout, ch.first, ch.old, ch.now))
+        lay_again();
+    doc.pos = was;                              /* what was picked stays picked */
+    doc.anchor = anchor;
+    show_cursor();
+}
+
+static void word_history(int redo)
+{
+    struct dx_pos at = doc.pos;
+    struct dx_change ch = { -1, 0, 0 };
+    int err = redo ? dx_redo(doc.edit, &at, &ch) : dx_undo(doc.edit, &at, &ch);
+    if (err != DX_NO)
+        changed(err, at, ch);
+}
+
+/* The next line up or down that may be changed, near x. 1 if there's one. */
+static int word_line(struct dx_pos from, int way, int x, struct dx_pos *to)
+{
+    for (int i = 0; i < 40; i++) {
+        if (!page_vertical(doc.layout, from, way, x, to))
+            return 0;
+        if (dx_can_edit(doc.edit, to->uid))
+            return 1;
+        from = *to;
+    }
+    return 0;
+}
+
+static void word_arrow(int way)
+{
+    struct dx_pos to = doc.pos;
+    if (way < 0 ? doc.pos.off > 0 : doc.pos.off < dx_length(doc.word, doc.pos.uid))
+        to.off += way;
+    else if (!word_line(doc.pos, way, way < 0 ? 100000 : 0, &to))
+        return;
+    word_to_place(to);
+}
+
+static void word_up_down(int way)
+{
+    int x, y, h;
+    if (want_x < 0 && page_cursor(doc.layout, doc.pos.uid, doc.pos.off, &x, &y, &h))
+        want_x = x;
+    int keep = want_x;
+    struct dx_pos to;
+    if (word_line(doc.pos, way, keep, &to))
+        word_to_place(to);
+    want_x = keep;
+}
+
+/* A tap on the page while editing. */
+static void word_tap(int x, int y)
+{
+    struct dx_pos to;
+    if (!page_hit(doc.layout, x, y - BAR_H + scroll, &to))
+        return;
+    if (!dx_can_edit(doc.edit, to.uid)) {
+        say("LiteSuite can't change this part.");
+        return;
+    }
+    word_to_place(to);
+    keyboard = 1;
+}
+
+static int letter_at(int uid, int i)
+{
+    uint32_t c = i >= 0 ? dx_char(doc.word, uid, i) : 0;
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0xc0 && c < 0x2000);
+}
+
+/* The finger has been held still: pick the word under it. 1 if there is one. */
+static int word_pick(void)
+{
+    struct dx_pos to;
+    if (!page_hit(doc.layout, press_x, press_y - BAR_H + scroll, &to) || !dx_can_edit(doc.edit, to.uid))
+        return 0;
+    int from = to.off, end = to.off;
+    while (letter_at(to.uid, from - 1))
+        from--;
+    while (letter_at(to.uid, end))
+        end++;
+    if (from == end)
+        return 0;
+    word_to_place((struct dx_pos){ to.uid, end });
+    doc.anchor = pick_from = from;
+    pick_to = end;
+    k86_log("litesuite: picked a word");
+    return 1;
+}
+
+/* ... and dragged: the selection follows, from that word. */
+static void word_pick_more(int x, int y)
+{
+    struct dx_pos to;
+    if (!page_hit(doc.layout, x, y - BAR_H + scroll, &to) || to.uid != doc.pos.uid)
+        return;
+    if (to.off < pick_from) {
+        doc.anchor = pick_to;
+        doc.pos.off = to.off;
+    } else {
+        doc.anchor = pick_from;
+        doc.pos.off = to.off > pick_to ? to.off : pick_to;
+    }
+}
+
+/* Edit: the cursor goes where you're reading. */
+static void word_edit(void)
+{
+    if (doc.word->cut) {
+        say("This document is too long to change.");
+        return;
+    }
+    if (!doc.edit && !(doc.edit = dx_edit_new(doc.word))) {
+        say("There isn't enough memory.");
+        return;
+    }
+    struct dx_pos to = { 0, 0 };
+    for (int y = scroll + 24; y < scroll + canvas.h / 2 && !to.uid; y += 20) {
+        struct dx_pos hit;
+        if (page_hit(doc.layout, canvas.w - 40, y, &hit) && dx_can_edit(doc.edit, hit.uid))
+            to = hit;
+    }
+    if (!to.uid)
+        to = (struct dx_pos){ dx_first_editable(doc.edit, 0), 0 };
+    if (!to.uid) {
+        say("There's nothing here LiteSuite can change.");
+        return;
+    }
+    editing = keyboard = 1;
+    doc.pos = to;
+    doc.anchor = -1;
+    want_x = -1;
+    k86_log("litesuite: editing");
+}
+
+static void new_word(void)
+{
+    close_doc();
+    page = P_HOME;
+    size_t len = 0;
+    uint8_t *bytes = dx_blank(&len);
+    const char *why = 0;
+    struct docx *word = bytes ? docx_open(bytes, len, &why) : 0;       /* the bytes are its now */
+    struct page_layout *layout = word ? page_make(word, canvas.w, 0) : 0;
+    if (!layout) {
+        docx_close(word);
+        say("There isn't enough memory.");
+        return;
+    }
+    doc.word = word;
+    doc.layout = layout;
+    page = P_WORD;
+    doc.untitled = 1;
+    doc.at.vol = home_vol;
+    snprintf(doc.at.name, sizeof(doc.at.name), "Untitled.docx");
+    scroll = glide = 0;
+    k86_log("litesuite: new document");
+    word_edit();
+}
+
+static int unsaved(void)
+{
+    return page == P_DOC ? buf_dirty(&doc.buf) : page == P_WORD && doc.edit && dx_dirty(doc.edit);
+}
+
+static void saved_now(void)
+{
+    if (page == P_DOC)
+        buf_saved(&doc.buf);
+    else if (doc.edit)
+        dx_saved(doc.edit);
+}
+
+#define NOT_TRUSTED (-1000)             /* the file we made didn't read back the same */
+
+/* The Word document to a place. 0, the disk's error, or NOT_TRUSTED. */
+static int write_word(const struct place *p)
+{
+    k86_loading(1);
+    draw();
+    size_t len = 0;
+    uint8_t *bytes = doc.edit ? dx_save(doc.edit, &len) : 0;
+    int err = !bytes ? NOT_TRUSTED : len > WORD_LIMIT ? -ENOSPC : k86_write(p->vol, p->dir, p->name, bytes, (uint32_t)len);
+    free(bytes);
+    k86_loading(0);
+    return err < 0 ? err : 0;
+}
+
+static const char *save_why(int err)
+{
+    return err == NOT_TRUSTED ? "LiteSuite couldn't make a safe copy of this." : disk_why(err);
+}
+
 /* The text to a place. 0 or the disk's error. */
 static int write_to(const struct place *p, struct doc_format *format)
 {
+    if (page == P_WORD)
+        return write_word(p);
     size_t len = 0;
     uint8_t *bytes = doc_encode(buf_text(&doc.buf), doc.buf.len, format, &len);
     int err = !bytes ? -ENOMEM : len > 32u * 1024 * 1024 ? -ENOSPC : k86_write(p->vol, p->dir, p->name, bytes,
@@ -652,7 +984,7 @@ static int save(void)
     if (!err)
         err = write_to(&to, &format);
     if (err) {
-        say(err == -ENOMEM ? "Not saved: there isn't enough memory." : disk_why(err));
+        say(err == -ENOMEM ? "Not saved: there isn't enough memory." : save_why(err));
         k86_logf("litesuite: save failed (%d)", err);
         after = AFTER_NOTHING;
         return 0;
@@ -660,7 +992,7 @@ static int save(void)
     int new_encoding = format.encoding != doc.format.encoding;
     doc.format = format;
     doc.at = to;
-    buf_saved(&doc.buf);
+    saved_now();
     list_add(made, &nmade, MAX_MADE, &to);
     list_add(recent, &nrecent, MAX_RECENT, &to);
     state_save();
@@ -694,8 +1026,12 @@ static void save_as_named(void)
         ask_name(typed, "Give it a name.");
         return;
     }
-    if (!strchr(name, '.'))
+    if (page == P_WORD) {
+        if (!(strlen(name) > 5 && !strcmp(name + strlen(name) - 5, ".docx")))
+            strcat(name, ".docx");
+    } else if (!strchr(name, '.')) {
         strcat(name, ".txt");
+    }
     int err = documents_folder(docs, sizeof(docs));
     if (!err && exists(home_vol, docs, name)) {
         ask_name(typed, "There's a file with that name already.");
@@ -707,13 +1043,13 @@ static void save_as_named(void)
     if (!err)
         err = write_to(&to, &doc.format);
     if (err) {
-        ask_name(typed, disk_why(err));
+        ask_name(typed, save_why(err));
         return;
     }
     naming = 0;
     doc.untitled = 0;
     doc.at = to;
-    buf_saved(&doc.buf);
+    saved_now();
     list_add(made, &nmade, MAX_MADE, &to);
     list_add(recent, &nrecent, MAX_RECENT, &to);
     state_save();
@@ -725,7 +1061,7 @@ static void save_as_named(void)
 /* The app is being closed with changes: keep them, beside the file, without touching it. */
 static void rescue(void)
 {
-    if (page != P_DOC || !buf_dirty(&doc.buf) || !doc.buf.len)
+    if (!unsaved() || (page == P_DOC && !doc.buf.len))
         return;
     struct place to = doc.at;
     if (doc.untitled && documents_folder(to.dir, sizeof(to.dir)))
@@ -759,20 +1095,29 @@ static struct gfx_rect button_rect(int id)
     struct gfx_rect none = { 0, 0, 0, 0 };
     if (id == B_BACK && page != P_HOME)
         return (struct gfx_rect){ MARGIN - 12, (BAR_H - BAR_D) / 2, BAR_D, BAR_D };
-    if (id == B_ACTION && page == P_DOC) {
+    if (id == B_ACTION && (page == P_DOC || page == P_WORD)) {
         int w = text_width(action_label(), TEXT_BOLD) + 64;
         return (struct gfx_rect){ canvas.w - MARGIN + 12 - w, (BAR_H - BAR_D) / 2, w, BAR_D };
     }
-    if (page == P_HOME && (id == B_NEW || id == B_FILES))
-        return (struct gfx_rect){ MARGIN, BAR_H + 16 + (id == B_FILES ? T()->row_h + 20 : 0), canvas.w - 2 * MARGIN,
-                                  T()->row_h };
+    if (page == P_HOME && id == B_FILES)
+        return (struct gfx_rect){ MARGIN, BAR_H + 16 + T()->row_h + 20, canvas.w - 2 * MARGIN, T()->row_h };
+    if (page == P_HOME && (id == B_NEWDOC || id == B_NEW)) {
+        int w = (canvas.w - 2 * MARGIN - 16) / 2;
+        return (struct gfx_rect){ MARGIN + (id == B_NEW ? w + 16 : 0), BAR_H + 16, w, T()->row_h };
+    }
     if (page == P_HOME && id >= B_ROW && id < B_ROW + nrecent) {
         struct gfx_rect r = { 0, BAR_H + 2 * T()->row_h + 124 + (id - B_ROW) * ROW_H, canvas.w, ROW_H };
         return r.y + r.h <= canvas.h ? r : none;
     }
-    if (page == P_DOC && editing && id >= B_UNDO && id <= B_RIGHT) {
+    if ((page == P_DOC || page == P_WORD) && editing && id >= B_UNDO && id <= B_RIGHT) {
         int w = (canvas.w - 2 * MARGIN - 3 * 12) / 4;
         return (struct gfx_rect){ MARGIN + (id - B_UNDO) * (w + 12), canvas.h - TOOL_H + 12, w, TOOL_H - 24 };
+    }
+    if (page == P_WORD && editing && id >= B_BOLD && id <= B_LIST) {
+        /* B I U small; Style and List with room for their words */
+        int small = 88, wide = (canvas.w - 2 * MARGIN - 4 * 12 - 3 * small) / 2;
+        int k = id - B_BOLD, x = MARGIN + (k < 3 ? k * (small + 12) : 3 * (small + 12) + (k - 3) * (wide + 12));
+        return (struct gfx_rect){ x, view_bottom() + 12, k < 3 ? small : wide, TOOL_H - 24 };
     }
     return none;
 }
@@ -852,17 +1197,12 @@ static void bar_draw(void)
         chevron(b, -1, t->fg);
         x = b.x + b.w + 20;
     }
-    if (page == P_DOC) {
-        int dirty = buf_dirty(&doc.buf), on = !editing || dirty || doc.untitled;
+    if (page == P_DOC || page == P_WORD) {
+        int dirty = unsaved(), on = !editing || dirty || doc.untitled;
         pill(B_ACTION, action_label(), editing && on ? t->accent_bg : t->button_bg,
              editing && on ? t->accent_fg : on ? t->fg : t->fg_dim);
         right = button_rect(B_ACTION).x - 16;
         snprintf(title, sizeof(title), "%s%s", dirty ? TEXT_BULLET " " : "", doc.at.name);
-    } else if (page == P_WORD) {
-        right -= text_width("Read only", TEXT_SMALL);
-        text_draw(&canvas, right, (BAR_H - text_height(TEXT_SMALL)) / 2, "Read only", TEXT_SMALL, t->fg_dim);
-        right -= 16;
-        snprintf(title, sizeof(title), "%s", doc.at.name);
     } else {
         snprintf(title, sizeof(title), "%s", page == P_CANT ? cant_name : "LiteSuite");
     }
@@ -875,7 +1215,8 @@ static void bar_draw(void)
 static void home_draw(void)
 {
     const struct theme *t = T();
-    pill(B_NEW, "New text file", t->accent_bg, t->accent_fg);
+    pill(B_NEWDOC, "New document", t->accent_bg, t->accent_fg);
+    pill(B_NEW, "New text file", t->button_bg, t->fg);
     pill(B_FILES, "Open from Files", t->button_bg, t->fg);
     int y = BAR_H + 2 * t->row_h + 72;
     if (!nrecent) {
@@ -945,6 +1286,21 @@ static void thumb_draw(int bottom, int total, uint32_t colour)
     gfx_fill_round_rect(&canvas, canvas.w - 10, BAR_H + (int)((long)(room - thumb) * scroll / m), 5, thumb, 2, colour);
 }
 
+/* The editor's tools along the bottom: Undo, Redo and the arrows. */
+static void tools_draw(int can_undo, int can_redo)
+{
+    const struct theme *t = T();
+    int y = view_bottom();
+    gfx_fill_rect(&canvas, 0, y, canvas.w, tool_h(), t->headerbar_bg);
+    gfx_fill_rect(&canvas, 0, y, canvas.w, 1, t->headerbar_border);
+    pill(B_UNDO, "Undo", t->button_bg, can_undo ? t->fg : t->fg_dim);
+    pill(B_REDO, "Redo", t->button_bg, can_redo ? t->fg : t->fg_dim);
+    pill(B_LEFT, 0, t->button_bg, t->fg);
+    chevron(button_rect(B_LEFT), -1, t->fg);
+    pill(B_RIGHT, 0, t->button_bg, t->fg);
+    chevron(button_rect(B_RIGHT), 1, t->fg);
+}
+
 static void doc_draw(void)
 {
     const struct theme *t = T();
@@ -966,26 +1322,45 @@ static void doc_draw(void)
         paragraph(BAR_H + 200, "This file is empty. Tap Edit to write in it.", t->fg_dim);
     }
     thumb_draw(bottom, (int)doc.buf.nlines * lh + PAD_TOP, gfx_mix(t->fg, t->view_bg, 90));
-    if (editing) {
-        int y = canvas.h - TOOL_H;
-        gfx_fill_rect(&canvas, 0, y, canvas.w, TOOL_H, t->headerbar_bg);
-        gfx_fill_rect(&canvas, 0, y, canvas.w, 1, t->headerbar_border);
-        pill(B_UNDO, "Undo", t->button_bg, doc.buf.nundo ? t->fg : t->fg_dim);
-        pill(B_REDO, "Redo", t->button_bg, doc.buf.nredo ? t->fg : t->fg_dim);
-        pill(B_LEFT, 0, t->button_bg, t->fg);
-        chevron(button_rect(B_LEFT), -1, t->fg);
-        pill(B_RIGHT, 0, t->button_bg, t->fg);
-        chevron(button_rect(B_RIGHT), 1, t->fg);
-    }
+    if (editing)
+        tools_draw(doc.buf.nundo, doc.buf.nredo);
 }
 
 /* A Word document: on white paper, whatever the theme, as it was written to look. */
 static void word_draw(void)
 {
-    struct gfx_surface paper = gfx_sub(&canvas, (struct gfx_rect){ 0, BAR_H, canvas.w, canvas.h - BAR_H });
+    const struct theme *t = T();
+    struct gfx_surface paper = gfx_sub(&canvas, (struct gfx_rect){ 0, BAR_H, canvas.w, view_bottom() - BAR_H });
     gfx_fill_rect(&paper, 0, 0, paper.w, paper.h, PAGE_PAPER);
     page_draw(doc.layout, &paper, scroll);
-    thumb_draw(canvas.h, page_height(doc.layout), 0xa0a0a0u);
+    int from = 0, to = 0, x, y, h;
+    if (editing) {
+        sel_range(&from, &to);
+        if (to > from)
+            page_mark(doc.layout, &paper, scroll, doc.pos.uid, from, to, t->accent_bg);
+        if (page_cursor(doc.layout, doc.pos.uid, doc.pos.off, &x, &y, &h))
+            gfx_fill_rect(&paper, x - 1, y - scroll + 2, 3, h - 4, 0x1a5fb4u);
+    }
+    thumb_draw(view_bottom(), page_height(doc.layout), 0xa0a0a0u);
+    if (!editing)
+        return;
+    tools_draw(dx_can_undo(doc.edit), dx_can_redo(doc.edit));
+    unsigned on = dx_flags(doc.edit, doc.pos.uid, from, to);
+    static const struct { int id, flag; const char *label; } letter[3] = {
+        { B_BOLD, RUN_BOLD, "B" }, { B_ITALIC, RUN_ITALIC, "I" }, { B_UNDER, RUN_UNDERLINE, "U" },
+    };
+    for (int i = 0; i < 3; i++) {
+        int lit = (on & (unsigned)letter[i].flag) != 0;
+        pill(letter[i].id, letter[i].label, lit ? t->accent_bg : t->button_bg, lit ? t->accent_fg : t->fg);
+    }
+    struct gfx_rect u = button_rect(B_UNDER);
+    gfx_fill_rect(&canvas, u.x + u.w / 2 - 12, u.y + u.h - 16, 24, 3, on & RUN_UNDERLINE ? t->accent_fg : t->fg);
+    const struct dx_block *b = dx_find(doc.word, doc.pos.uid);
+    int style = b ? b->style : 0, list = dx_list_of(doc.word, doc.pos.uid);
+    pill(B_STYLE, style == 1 ? "Heading 1" : style == 2 ? "Heading 2" : style ? "Heading" : "Text",
+         style ? t->accent_bg : t->button_bg, style ? t->accent_fg : t->fg);
+    pill(B_LIST, list == 1 ? "Bullets" : list == 2 ? "Numbers" : "No list", list ? t->accent_bg : t->button_bg,
+         list ? t->accent_fg : t->fg);
 }
 
 static void draw(void)
@@ -1005,7 +1380,7 @@ static void draw(void)
         int w = text_width(toast, TEXT_SMALL) + 48;
         if (w > canvas.w - 2 * MARGIN)
             w = canvas.w - 2 * MARGIN;
-        int y = (page == P_DOC ? view_bottom() : canvas.h) - 76;
+        int y = (page == P_DOC || page == P_WORD ? view_bottom() : canvas.h) - 76;
         gfx_fill_round_rect(&canvas, (canvas.w - w) / 2, y, w, 56, 28, t->dialog_bg);
         text_draw_fit(&canvas, (canvas.w - w) / 2 + 24, y + (56 - text_height(TEXT_SMALL)) / 2, toast, w - 48,
                       TEXT_SMALL, t->fg);
@@ -1081,11 +1456,6 @@ static void ask_about_changes(enum after a)
     sheet = ASK_SAVE;
 }
 
-static int unsaved(void)
-{
-    return page == P_DOC && buf_dirty(&doc.buf);
-}
-
 /* 1 if the app should now end. */
 static int leave_doc(int started_for_it)
 {
@@ -1104,13 +1474,14 @@ static int started_by_files;            /* we were opened for a file: Back from 
 /* The bar's arrow. */
 static int go_back(void)
 {
-    if (page == P_DOC && editing) {
+    if ((page == P_DOC || page == P_WORD) && editing) {
         if (unsaved()) {
             ask_about_changes(AFTER_VIEW);
         } else if (doc.untitled) {
             go_home();
         } else {
             editing = keyboard = 0;
+            doc.anchor = -1;
             scroll_to(scroll);
         }
         return 0;
@@ -1129,7 +1500,7 @@ static void sheet_choice(int k)
     } else if (k == 1) {
         enum after a = after;
         k86_log("litesuite: changes discarded");
-        buf_saved(&doc.buf);                    /* nothing to keep */
+        saved_now();                            /* nothing to keep */
         if (a == AFTER_VIEW) {
             after = AFTER_NOTHING;
             if (doc.untitled) {
@@ -1153,7 +1524,9 @@ static int press_button(int id)
     if (id == B_BACK)
         return go_back();
     if (id == B_ACTION) {
-        if (!editing) {
+        if (!editing && page == P_WORD) {
+            word_edit();
+        } else if (!editing) {
             editing = keyboard = 1;
             /* the cursor starts where you're reading, not off the screen */
             size_t l = (size_t)((scroll + line_h() - 1) / line_h());
@@ -1162,6 +1535,9 @@ static int press_button(int id)
         } else if (unsaved() || doc.untitled) {
             save();
         }
+    } else if (id == B_NEWDOC) {
+        started_by_files = 0;
+        new_word();
     } else if (id == B_NEW) {
         started_by_files = 0;
         new_doc();
@@ -1170,6 +1546,12 @@ static int press_button(int id)
     } else if (id >= B_ROW && id < B_ROW + nrecent) {
         started_by_files = 0;
         open_place(&recent[id - B_ROW], 0);
+    } else if (page == P_WORD && (id == B_UNDO || id == B_REDO)) {
+        word_history(id == B_REDO);
+    } else if (page == P_WORD && (id == B_LEFT || id == B_RIGHT)) {
+        word_arrow(id == B_LEFT ? -1 : 1);
+    } else if (id >= B_BOLD && id <= B_LIST) {
+        word_format(id);
     } else if (id == B_UNDO) {
         history(buf_undo(&doc.buf));
     } else if (id == B_REDO) {
@@ -1228,6 +1610,9 @@ static int pointer(const struct k86_event *ev)
         press_scroll = scroll;
         vel = 0;
         last_move = ev->time_ms;
+        picking = 0;
+        may_pick = !held && page == P_WORD && editing && p.y >= BAR_H && p.y < view_bottom();
+        down_since = k86_uptime_ms();
         if (held)
             draw();
         return 0;
@@ -1235,8 +1620,14 @@ static int pointer(const struct k86_event *ev)
     if (!pressed)
         return 0;
     if (p.held) {
+        if (picking) {
+            word_pick_more(p.x, p.y);
+            draw();
+            return 0;
+        }
         if (!dragged && (abs(p.y - press_y) > TAP_SLOP || abs(p.x - press_x) > 3 * TAP_SLOP)) {
             dragged = 1;
+            may_pick = 0;
             if (held) {
                 held = B_NONE;
                 draw();
@@ -1253,9 +1644,12 @@ static int pointer(const struct k86_event *ev)
         return 0;
     }
     pressed = 0;
+    may_pick = 0;
     int id = held, end = 0;
     held = B_NONE;
-    if (dragged) {
+    if (picking) {
+        picking = 0;
+    } else if (dragged) {
         glide = (page == P_DOC || page == P_WORD) && ev->time_ms - last_move < 80 && abs(vel) > 256;
     } else if (id) {
         if (inside(button_rect(id), p.x, p.y))
@@ -1265,6 +1659,8 @@ static int pointer(const struct k86_event *ev)
         cursor = buf_pos_at(&doc.buf, l > 0 ? (size_t)l : 0, p.x - MARGIN);
         want_x = -1;
         keyboard = 1;
+    } else if (page == P_WORD && editing && p.y >= BAR_H && p.y < view_bottom()) {
+        word_tap(p.x, p.y);
     }
     if (!end)
         draw();
@@ -1288,13 +1684,41 @@ static int key(const struct key_event *k)
     }
     if (k->key == KEY_ESC) {                    /* the phone's Back: the keyboard first */
         int end = 0;
-        if (page == P_DOC && editing && keyboard)
+        if ((page == P_DOC || page == P_WORD) && editing && keyboard)
             keyboard = 0;
         else
             end = go_back();
         if (!end)
             draw();
         return end;
+    }
+    if (page == P_WORD && editing) {
+        uint32_t c = 0;
+        int start, finish;
+        if (k->key == KEY_ENTER) {
+            word_enter();
+        } else if (k->key == KEY_TAB) {
+            c = '\t';
+        } else if (k->key == KEY_BACKSPACE) {
+            word_replace(0, 0, -1);
+        } else if (k->key == KEY_DELETE) {
+            word_replace(0, 0, 1);
+        } else if (k->key == KEY_LEFT || k->key == KEY_RIGHT) {
+            word_arrow(k->key == KEY_LEFT ? -1 : 1);
+        } else if (k->key == KEY_UP || k->key == KEY_DOWN) {
+            word_up_down(k->key == KEY_UP ? -1 : 1);
+        } else if (k->key == KEY_PAGEUP || k->key == KEY_PAGEDOWN) {
+            scroll_to(scroll + (k->key == KEY_PAGEUP ? -1 : 1) * (view_bottom() - BAR_H - 80));
+        } else if (k->key == KEY_HOME || k->key == KEY_END) {
+            page_line_ends(doc.layout, doc.pos, &start, &finish);
+            word_to_place((struct dx_pos){ doc.pos.uid, k->key == KEY_HOME ? start : finish });
+        } else if (text_typable(k->ascii) && !(k->mods & (MOD_CTRL | MOD_ALT))) {
+            c = text_codepoint(k->ascii);
+        }
+        if (c)
+            word_replace(&c, 1, 0);
+        draw();
+        return 0;
     }
     if (page == P_WORD) {
         int by = k->key == KEY_UP || k->key == KEY_DOWN ? 120 : canvas.h - BAR_H - 80;
@@ -1385,6 +1809,11 @@ static void timer(void)
 {
     uint32_t now = k86_uptime_ms();
     int redraw = 0;
+    if (may_pick && now - down_since >= PICK_MS) {
+        may_pick = 0;
+        if (pressed && !dragged && (picking = word_pick()))
+            redraw = 1;
+    }
     if (glide) {
         scroll_to(scroll + vel / 256);
         vel = vel * 15 / 16;
@@ -1403,7 +1832,7 @@ static void timer(void)
 static void timer_follow(void)
 {
     static uint32_t was;
-    uint32_t want = glide ? GLIDE_MS : toast[0] ? 250 : 0;
+    uint32_t want = glide ? GLIDE_MS : may_pick ? 50 : toast[0] ? 250 : 0;
     if (want != was) {
         was = want;
         k86_timer_set(want);
@@ -1430,7 +1859,7 @@ int main(void)
 
     for (;;) {
         struct k86_event ev;
-        int typing = naming || (page == P_DOC && editing && keyboard && sheet == NO_SHEET);
+        int typing = naming || ((page == P_DOC || page == P_WORD) && editing && keyboard && sheet == NO_SHEET);
         k86_back_wanted(page != P_HOME || naming || sheet != NO_SHEET);
         k86_keyboard_wanted(typing);
         timer_follow();
@@ -1462,7 +1891,10 @@ int main(void)
                         doc.layout = again;
                     }
                 }
-                scroll_to(scroll);
+                if (editing && keyboard)
+                    show_cursor();
+                else
+                    scroll_to(scroll);
             }
             if (page == P_DOC) {
                 if (wider)

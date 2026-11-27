@@ -1,6 +1,6 @@
 /* Reading a Word document (docx.h): word/document.xml, with the looks from
  * styles.xml, list numbers from numbering.xml, pictures through the .rels file,
- * and footnotes. No calls to the system here, so tests/litesuite checks it on
+ * and footnotes. dxedit.c changes it, a paragraph at a time. No calls to the system here, so tests/litesuite checks it on
  * its own, damaged files included. */
 #include "docx.h"
 #include "xml.h"
@@ -84,7 +84,7 @@ static void pmerge(struct plook *to, const struct plook *from)
 }
 
 struct style {
-    char id[64], based_on[64];
+    char id[64], based_on[64], name[40];
     struct rlook r;
     struct plook p;
 };
@@ -130,6 +130,7 @@ struct reader {
     struct note footnote[400];
     int nfootnote;
     int tables;                 /* how deep in tables */
+    int no_src;                 /* in a box or a footnote: paragraphs that stay as they are */
     int failed;
 };
 
@@ -310,10 +311,24 @@ static void read_ppr(struct xml *x, struct plook *p, char *style, int style_room
 
 /* --- the parts beside the document ---------------------------------------------------- */
 
+const char *const dx_part_names[DX_PARTS] = {
+    "word/styles.xml", "word/numbering.xml", "word/_rels/document.xml.rels", "[Content_Types].xml",
+};
+
 static uint8_t *open_part(struct reader *rd, const char *name, struct xml *x)
 {
     size_t len = 0;
-    uint8_t *data = zip_read(&rd->d->zip, name, PART_LIMIT, &len);
+    uint8_t *data = 0;
+    int i = 0;
+    for (; i < DX_PARTS; i++)
+        if (rd->d->part[i] && !strcmp(name, dx_part_names[i])) {
+            len = strlen(rd->d->part[i]);
+            if ((data = malloc(len + 1)))
+                memcpy(data, rd->d->part[i], len + 1);
+            break;
+        }
+    if (i == DX_PARTS)
+        data = zip_read(&rd->d->zip, name, PART_LIMIT, &len);
     if (data)
         xml_init(x, data, len);
     return data;
@@ -357,7 +372,9 @@ static void read_styles(struct reader *rd)
                     rd->default_style = rd->nstyle;
                 int d = x.depth;
                 while (xml_child(&x, d)) {
-                    if (xml_is(&x, "w:basedOn"))
+                    if (xml_is(&x, "w:name"))
+                        xml_attr(&x, "w:val", s->name, sizeof(s->name));
+                    else if (xml_is(&x, "w:basedOn"))
                         xml_attr(&x, "w:val", s->based_on, sizeof(s->based_on));
                     else if (xml_is(&x, "w:pPr"))
                         read_ppr(&x, &s->p, 0, 0, 0);
@@ -487,14 +504,38 @@ static void format_number(int n, const char *format, char *out, int room)
     }
 }
 
-/* This paragraph is the next of list `num` at `level`: its bullet or number, and the list's indent. */
-static void list_item(struct reader *rd, int num, int level, char *label, int room, struct plook *indent)
+static struct list *find_list(struct reader *rd, int num)
 {
     struct list *l = 0;
-    label[0] = 0;
     for (int i = 0; i < rd->nlist; i++)
         if (rd->list[i].id == num)
             l = &rd->list[i];
+    return l;
+}
+
+/* The list's own level, or NULL if there's no such list. */
+static const struct level *list_level(struct reader *rd, int num, int level)
+{
+    struct list *l = find_list(rd, num);
+    struct abstract_list *a = l ? find_abstract(rd, l->abstract) : 0;
+    return a && a->level[level].used ? &a->level[level] : 0;
+}
+
+static void list_indent(struct reader *rd, int num, int level, struct plook *indent)
+{
+    const struct level *v = list_level(rd, num, level);
+    if (!v)
+        return;
+    indent->has |= P_LEFT | P_FIRST;
+    indent->left = v->has_indent ? v->left : 720 * (level + 1);
+    indent->first = v->has_indent ? v->first : -360;
+}
+
+/* This paragraph is the next of list `num` at `level`: its bullet or number. */
+static void list_item(struct reader *rd, int num, int level, char *label, int room)
+{
+    struct list *l = find_list(rd, num);
+    label[0] = 0;
     struct abstract_list *a = l ? find_abstract(rd, l->abstract) : 0;
     if (!a || !a->level[level].used)
         return;
@@ -511,15 +552,6 @@ static void list_item(struct reader *rd, int num, int level, char *label, int ro
     a->started[level] = 1;
     for (int i = level + 1; i < 9; i++)
         a->started[i] = 0;
-    if (v->has_indent) {
-        indent->has |= P_LEFT | P_FIRST;
-        indent->left = v->left;
-        indent->first = v->first;
-    } else {
-        indent->has |= P_LEFT | P_FIRST;
-        indent->left = 720 * (level + 1);
-        indent->first = -360;
-    }
     if (!strcmp(v->format, "bullet")) {
         copy(label, level ? "\xe2\x80\x93" : "\xe2\x80\xa2", (size_t)room);     /* the fonts' own symbols */
         return;
@@ -540,6 +572,31 @@ static void list_item(struct reader *rd, int num, int level, char *label, int ro
         }
     }
     label[n] = 0;
+}
+
+static void number_blocks(struct reader *rd, struct dx_blocks *list)
+{
+    for (int i = 0; i < list->n; i++) {
+        struct dx_block *b = &list->v[i];
+        if (b->kind == DX_PARA && b->num > 0)
+            list_item(rd, b->num, b->level, b->label, sizeof(b->label));
+        else if (b->kind == DX_TABLE)
+            for (int r = 0; r < b->table->nrows; r++)
+                for (int c = 0; c < b->table->row[r].ncells; c++)
+                    number_blocks(rd, &b->table->row[r].cell[c].blocks);
+    }
+}
+
+void dx_renumber(struct docx *d)
+{
+    struct reader *rd = d->reader;
+    for (int i = 0; i < rd->nabs; i++) {
+        memset(rd->abs[i].count, 0, sizeof(rd->abs[i].count));
+        memset(rd->abs[i].started, 0, sizeof(rd->abs[i].started));
+    }
+    for (int i = 0; i < rd->nlist; i++)
+        rd->list[i].restarted = 0;
+    number_blocks(rd, &d->body);
 }
 
 static void read_rels(struct reader *rd)
@@ -595,6 +652,8 @@ static struct dx_block *add_block(struct reader *rd, struct dx_blocks *list, int
     struct dx_block *b = &v[list->n++];
     memset(b, 0, sizeof(*b));
     b->kind = kind;
+    b->uid = ++rd->d->uids;
+    b->src = -1;
     b->back = DX_NO_COLOUR;
     b->spacing = 240;
     rd->d->nblocks++;
@@ -744,7 +803,9 @@ static void walk_drawing(struct reader *rd, struct xml *x, struct drawing *g, st
         } else if (xml_is(x, "w:txbxContent")) {
             g->boxes++;
             add_note_block(rd, &p->after, "Text from a box:");
+            rd->no_src++;
             read_blocks(rd, x, &p->after);
+            rd->no_src--;
             continue;
         }
         walk_drawing(rd, x, g, p);          /* xml.h keeps the depth bounded */
@@ -806,7 +867,9 @@ static void read_run_content(struct reader *rd, struct xml *x, struct para *p, s
                 add_char(rd, '\n', look, p);
             }
         } else if (xml_is(x, "w:noBreakHyphen")) {
-            add_char(rd, '-', look, p);
+            add_char(rd, 0x2011, look, p);       /* drawn as '-' */
+        } else if (xml_is(x, "w:softHyphen")) {
+            add_char(rd, 0xad, look, p);         /* not drawn */
         } else if (xml_is(x, "w:sym")) {
             add_char(rd, 0x2022, look, p);       /* from a symbol font we don't have */
         } else if (xml_is(x, "w:drawing") || xml_is(x, "w:pict") || xml_is(x, "w:object")) {
@@ -861,6 +924,7 @@ static void read_inline(struct reader *rd, struct xml *x, struct para *p, unsign
 
 static void read_paragraph(struct reader *rd, struct xml *x, struct dx_blocks *to)
 {
+    const char *from = x->name.p - 1;           /* its '<' */
     struct para p = { .nrun = 0 };
     struct plook direct = { 0 };
     struct rlook mark = { 0 };
@@ -885,19 +949,21 @@ static void read_paragraph(struct reader *rd, struct xml *x, struct dx_blocks *t
     struct plook with_direct = p.look;
     pmerge(&with_direct, &direct);
 
-    char label[24] = { 0 };
+    int num = 0, level = 0;
     if ((with_direct.has & P_NUM) && with_direct.num > 0) {
+        num = with_direct.num;
+        level = with_direct.has & P_LEVEL ? with_direct.level : 0;
         struct plook indent = { 0 };
-        list_item(rd, with_direct.num, with_direct.has & P_LEVEL ? with_direct.level : 0, label, sizeof(label),
-                  &indent);
+        list_indent(rd, num, level, &indent);
         pmerge(&p.look, &indent);           /* the list's indent over the style's, under the paragraph's own */
     }
+    int heading = style && !strncmp(style->name, "heading ", 8) ? style->name[8] - '0' : 0;
     pmerge(&p.look, &direct);
 
     read_inline(rd, x, &p, 0);
 
     int first_run, nruns = keep_runs(rd, &p, &first_run);
-    int only_after = !nruns && !label[0] && p.after.n;
+    int only_after = !nruns && !num && p.after.n;
     if (!only_after) {
         struct dx_block *b = add_block(rd, to, DX_PARA);
         if (b) {
@@ -914,7 +980,18 @@ static void read_paragraph(struct reader *rd, struct xml *x, struct dx_blocks *t
             b->spacing = p.look.has & P_SPACING ? p.look.spacing : 240;
             b->back = p.look.has & P_BACK ? p.look.back : DX_NO_COLOUR;
             b->half_points = size.half_points;
-            memcpy(b->label, label, sizeof(label));
+            b->num = list_level(rd, num, level) ? num : 0;
+            b->level = level;
+            b->style = heading > 0 && heading < 10 ? heading : 0;
+            /* a paragraph by itself, in the body or a table: it may be changed */
+            if (!rd->no_src && !p.after.n && !x->broken && from >= rd->d->doc && x->p <= rd->d->doc + rd->d->doc_len) {
+                struct dx_source *v = grow(rd->d->src, &rd->d->cap_src, rd->d->nsrc + 1, sizeof(*v));
+                if (v) {
+                    rd->d->src = v;
+                    v[rd->d->nsrc] = (struct dx_source){ (uint32_t)(from - rd->d->doc), (uint32_t)(x->p - rd->d->doc) };
+                    b->src = rd->d->nsrc++;
+                }
+            }
         }
     }
     if (p.after.n) {
@@ -1052,6 +1129,7 @@ static void read_footnotes(struct reader *rd)
     if (!data)
         return;
     add_block(rd, &rd->d->body, DX_RULE);
+    rd->no_src++;
     for (int k = 0; k < wanted && !rd->failed; k++) {
         struct xml look;
         xml_init(&look, data, (size_t)(x.end - (const char *)data));
@@ -1071,12 +1149,14 @@ static void read_footnotes(struct reader *rd)
             break;
         }
     }
+    rd->no_src--;
     free(data);
 }
 
 static void free_blocks(struct dx_blocks *list, int own)
 {
     for (int i = 0; i < list->n; i++) {
+        free(list->v[i].xml);
         struct dx_table *t = list->v[i].kind == DX_TABLE ? list->v[i].table : 0;
         if (!t)
             continue;
@@ -1094,16 +1174,51 @@ static void free_blocks(struct dx_blocks *list, int own)
     list->n = 0;
 }
 
+static void reader_free(struct reader *rd)
+{
+    if (!rd)
+        return;
+    free(rd->style);
+    free(rd->abs);
+    free(rd->list);
+    free(rd->rel);
+    free(rd);
+}
+
 void docx_close(struct docx *d)
 {
     if (!d)
         return;
     free_blocks(&d->body, 1);
+    reader_free(d->reader);
+    for (int i = 0; i < DX_PARTS; i++)
+        free(d->part[i]);
+    free(d->doc);
+    free(d->src);
     free(d->text);
     free(d->run);
     free(d->image);
     free(d->file);
     free(d);
+}
+
+static void read_looks(struct reader *rd)
+{
+    free(rd->style);
+    free(rd->abs);
+    free(rd->list);
+    rd->style = 0;
+    rd->abs = 0;
+    rd->list = 0;
+    rd->nstyle = rd->nabs = rd->nlist = 0;
+    rd->default_style = -1;
+    memset(&rd->rdefault, 0, sizeof(rd->rdefault));
+    memset(&rd->pdefault, 0, sizeof(rd->pdefault));
+    rd->rdefault.has = R_SIZE | R_COLOUR | R_BACK;
+    rd->rdefault.half_points = 22;
+    rd->rdefault.colour = rd->rdefault.back = DX_NO_COLOUR;
+    read_styles(rd);
+    read_numbering(rd);
 }
 
 struct docx *docx_open(uint8_t *file, size_t len, const char **why)
@@ -1118,6 +1233,8 @@ struct docx *docx_open(uint8_t *file, size_t len, const char **why)
         return 0;
     }
     d->file = file;
+    d->reader = rd;
+    rd->d = d;
     if (len >= 8 && !memcmp(file, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8)) {
         *why = "This is an old Word file, or one locked with a password. LiteSuite can't open it.";
         goto fail;
@@ -1126,42 +1243,178 @@ struct docx *docx_open(uint8_t *file, size_t len, const char **why)
         *why = "This Word document is damaged.";
         goto fail;
     }
-    rd->d = d;
-    rd->default_style = -1;
-    rd->rdefault = (struct rlook){ R_SIZE, 0, 22, DX_NO_COLOUR, DX_NO_COLOUR };
-    rd->rdefault.has = R_SIZE | R_COLOUR | R_BACK;
 
-    struct xml x;
-    uint8_t *doc = open_part(rd, "word/document.xml", &x);
-    if (!doc) {
+    d->doc = (char *)zip_read(&d->zip, "word/document.xml", PART_LIMIT, &d->doc_len);
+    if (!d->doc) {
         *why = "This Word document is damaged.";
         goto fail;
     }
-    read_styles(rd);
-    read_numbering(rd);
+    read_looks(rd);
     read_rels(rd);
+    struct xml x;
+    xml_init(&x, d->doc, d->doc_len);
     if (xml_child(&x, 0))
         while (xml_child(&x, 1))
             if (xml_is(&x, "w:body"))
                 read_blocks(rd, &x, &d->body);
     int broken = x.broken;
-    free(doc);
-    if (!broken)
-        read_footnotes(rd);
-    int failed = rd->failed;
-    free(rd->style);
-    free(rd->abs);
-    free(rd->list);
-    free(rd->rel);
-    free(rd);
-    if (failed || broken) {
-        *why = failed ? "There isn't enough memory." : "This Word document is damaged.";
-        docx_close(d);
-        return 0;
+    if (!broken) {
+        dx_renumber(d);
+        read_footnotes(rd);                     /* after: their labels are their own */
+    }
+    if (rd->failed || broken) {
+        *why = rd->failed ? "There isn't enough memory." : "This Word document is damaged.";
+        goto fail;
     }
     return d;
 fail:
-    free(rd);
     docx_close(d);
+    return 0;
+}
+
+/* --- for changing it ------------------------------------------------------------------ */
+
+int dx_parse_para(struct docx *d, const char *xml, size_t len, struct dx_block *out)
+{
+    struct reader *rd = d->reader;
+    struct dx_blocks one = { 0 };
+    struct xml x;
+    xml_init(&x, xml, len);
+    int nblocks = d->nblocks, uids = d->uids, cut = d->cut;
+    size_t ntext = d->ntext;
+    int nrun = d->nrun;
+    d->cut = 0;
+    rd->failed = 0;
+    rd->no_src++;
+    int ok = xml_child(&x, 0) && xml_is(&x, "w:p");
+    if (ok)
+        read_paragraph(rd, &x, &one);
+    rd->no_src--;
+    ok = ok && !x.broken && !rd->failed && !d->cut && one.n == 1 && one.v[0].kind == DX_PARA;
+    d->nblocks = nblocks;
+    d->uids = uids;
+    d->cut = cut;
+    rd->failed = 0;
+    if (ok) {
+        *out = one.v[0];
+        free(one.v);
+    } else {
+        free_blocks(&one, 1);
+        d->ntext = ntext;
+        d->nrun = nrun;
+    }
+    return ok ? 0 : -1;
+}
+
+char *dx_part_text(struct docx *d, int which)
+{
+    size_t len = 0;
+    if (d->part[which]) {
+        len = strlen(d->part[which]);
+        char *c = malloc(len + 1);
+        if (c)
+            memcpy(c, d->part[which], len + 1);
+        return c;
+    }
+    return (char *)zip_read(&d->zip, dx_part_names[which], PART_LIMIT, &len);
+}
+
+void dx_part_set(struct docx *d, int which, char *text)
+{
+    free(d->part[which]);
+    d->part[which] = text;
+    if (which == DX_STYLES || which == DX_NUMBERING)
+        read_looks(d->reader);
+}
+
+int dx_style_named(struct docx *d, const char *name, char *id, int room)
+{
+    struct reader *rd = d->reader;
+    for (int i = 0; i < rd->nstyle; i++) {
+        const char *a = rd->style[i].name, *b = name;
+        while (*a && (*a | 32) == (*b | 32))
+            a++, b++;
+        if (!*a && !*b && rd->style[i].id[0]) {
+            copy(id, rd->style[i].id, (size_t)room);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int dx_style_exists(struct docx *d, const char *id)
+{
+    return find_style(d->reader, id) != 0;
+}
+
+int dx_list_kind(struct docx *d, int num, int level)
+{
+    const struct level *v = num > 0 && level >= 0 && level <= 8 ? list_level(d->reader, num, level) : 0;
+    return !v ? 0 : !strcmp(v->format, "bullet") ? 1 : 2;
+}
+
+void dx_list_ids(struct docx *d, int *abstract, int *num)
+{
+    struct reader *rd = d->reader;
+    *abstract = *num = 0;
+    for (int i = 0; i < rd->nabs; i++)
+        if (rd->abs[i].id > *abstract)
+            *abstract = rd->abs[i].id;
+    for (int i = 0; i < rd->nlist; i++)
+        if (rd->list[i].id > *num)
+            *num = rd->list[i].id;
+}
+
+struct packed {
+    uint32_t *text;
+    struct dx_run *run;
+    size_t ntext;
+    int nrun;
+};
+
+static void pack_blocks(const struct docx *d, struct dx_blocks *list, struct packed *to)
+{
+    for (int i = 0; i < list->n; i++) {
+        struct dx_block *b = &list->v[i];
+        if (b->kind == DX_PARA) {
+            int first = to->nrun;
+            for (int r = b->first_run; r < b->first_run + b->nruns; r++) {
+                struct dx_run run = d->run[r];
+                memcpy(to->text + to->ntext, d->text + run.start, run.len * sizeof(*to->text));
+                run.start = (uint32_t)to->ntext;
+                to->ntext += run.len;
+                to->run[to->nrun++] = run;
+            }
+            b->first_run = first;
+        } else if (b->kind == DX_TABLE) {
+            for (int r = 0; r < b->table->nrows; r++)
+                for (int c = 0; c < b->table->row[r].ncells; c++)
+                    pack_blocks(d, &b->table->row[r].cell[c].blocks, to);
+        }
+    }
+}
+
+int dx_compact(struct docx *d)
+{
+    /* what's used is at most what there is */
+    struct packed to = { malloc((d->ntext + 1) * sizeof(uint32_t)), malloc(((size_t)d->nrun + 1) * sizeof(struct dx_run)),
+                         0, 0 };
+    if (!to.text || !to.run) {
+        free(to.text);
+        free(to.run);
+        return -1;
+    }
+    pack_blocks(d, &d->body, &to);
+    size_t cap_text = d->ntext + 1;
+    int cap_run = d->nrun + 1;
+    free(d->text);
+    free(d->run);
+    d->text = to.text;
+    d->run = to.run;
+    d->ntext = to.ntext;
+    d->nrun = to.nrun;
+    d->cap_text = cap_text;
+    d->cap_run = cap_run;
+    d->generation++;
     return 0;
 }

@@ -1,5 +1,6 @@
-/* Reading a zip file (zip.h). */
+/* Reading and writing a zip file (zip.h). */
 #include "zip.h"
+#include "kernel/deflate.h"
 #include "kernel/inflate.h"
 
 #include <stdlib.h>
@@ -67,4 +68,207 @@ uint8_t *zip_read(const struct zip *z, const char *name, size_t limit, size_t *l
         at += skip;
     }
     return 0;
+}
+
+/* --- writing -------------------------------------------------------------------------- */
+
+static uint32_t crc32_of(const uint8_t *p, size_t n)
+{
+    static uint32_t table[256];
+    if (!table[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++)
+                c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+    uint32_t c = 0xffffffffu;
+    while (n--)
+        c = table[(c ^ *p++) & 255] ^ (c >> 8);
+    return c ^ 0xffffffffu;
+}
+
+struct out {
+    uint8_t *v;
+    size_t n, cap;
+    int failed;
+};
+
+static void put(struct out *o, const void *data, size_t n)
+{
+    if (o->failed)
+        return;
+    if (n > o->cap - o->n) {
+        size_t cap = (o->n + n) * 2 + 4096;
+        uint8_t *v = realloc(o->v, cap);
+        if (!v) {
+            o->failed = 1;
+            return;
+        }
+        o->v = v;
+        o->cap = cap;
+    }
+    if (n)
+        memcpy(o->v + o->n, data, n);
+    o->n += n;
+}
+
+static void put16(struct out *o, uint32_t v)
+{
+    uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
+    put(o, b, 2);
+}
+
+static void put32(struct out *o, uint32_t v)
+{
+    put16(o, v);
+    put16(o, v >> 16);
+}
+
+/* One file in the new zip, as both of its headers need it. */
+struct entry {
+    uint32_t flags, method, time, crc, packed, size, offset;
+    const uint8_t *name;
+    size_t nlen;
+};
+
+static void local_header(struct out *o, const struct entry *e)
+{
+    put32(o, 0x04034b50);
+    put16(o, 20);
+    put16(o, e->flags);
+    put16(o, e->method);
+    put32(o, e->time);
+    put32(o, e->crc);
+    put32(o, e->packed);
+    put32(o, e->size);
+    put16(o, (uint32_t)e->nlen);
+    put16(o, 0);
+    put(o, e->name, e->nlen);
+}
+
+static void central_header(struct out *o, const struct entry *e)
+{
+    put32(o, 0x02014b50);
+    put16(o, 20);
+    put16(o, 20);
+    put16(o, e->flags);
+    put16(o, e->method);
+    put32(o, e->time);
+    put32(o, e->crc);
+    put32(o, e->packed);
+    put32(o, e->size);
+    put16(o, (uint32_t)e->nlen);
+    put16(o, 0);                                /* extra, comment, disk, attributes */
+    put16(o, 0);
+    put16(o, 0);
+    put16(o, 0);
+    put32(o, 0);
+    put32(o, e->offset);
+    put(o, e->name, e->nlen);
+}
+
+/* New contents into o: packed, with its local header; e is filled in. */
+static void put_new(struct out *o, struct entry *e, const struct zip_change *c, void *work)
+{
+    size_t room = c->len + c->len / 64 + 1024;
+    uint8_t *packed = malloc(room);
+    int n = packed ? deflate_raw(c->data, c->len, packed, room, work) : -1;
+    if (n < 0 || c->len > 0x7fffffff) {
+        free(packed);
+        o->failed = 1;
+        return;
+    }
+    e->flags = 0;
+    e->method = 8;
+    e->crc = crc32_of(c->data, c->len);
+    e->packed = (uint32_t)n;
+    e->size = (uint32_t)c->len;
+    e->offset = (uint32_t)o->n;
+    local_header(o, e);
+    put(o, packed, (size_t)n);
+    free(packed);
+}
+
+uint8_t *zip_write(const struct zip *z, const struct zip_change *change, int nchanges, size_t *len)
+{
+    unsigned old = z ? z->entries : 0;
+    struct entry *e = calloc((size_t)old + (size_t)nchanges + 1, sizeof(*e));
+    char *used = calloc((size_t)nchanges + 1, 1);
+    void *work = malloc(DEFLATE_WORK);
+    struct out o = { 0, 0, 0, !e || !used || !work };
+    unsigned count = 0;
+    size_t at = z ? z->dir : 0;
+    for (unsigned i = 0; i < old && !o.failed; i++) {
+        if (at > z->len || z->len - at < 46 || le32(z->data + at) != 0x02014b50) {
+            o.failed = 1;
+            break;
+        }
+        const uint8_t *c = z->data + at;
+        size_t nlen = le16(c + 28), skip = 46 + nlen + le16(c + 30) + le16(c + 32);
+        if (z->len - at < skip) {
+            o.failed = 1;
+            break;
+        }
+        at += skip;
+        struct entry *n = &e[count++];
+        n->name = c + 46;
+        n->nlen = nlen;
+        n->time = le32(c + 12);
+        int k = 0;
+        while (k < nchanges && !(strlen(change[k].name) == nlen && !memcmp(change[k].name, c + 46, nlen)))
+            k++;
+        if (k < nchanges) {
+            used[k] = 1;
+            put_new(&o, n, &change[k], work);
+            continue;
+        }
+        n->flags = le16(c + 8) & ~8u;           /* the sizes go in the header, not after the data */
+        n->method = le16(c + 10);
+        n->crc = le32(c + 16);
+        n->packed = le32(c + 20);
+        n->size = le32(c + 24);
+        size_t local = le32(c + 42);
+        if (n->packed == 0xffffffffu || local > z->len || z->len - local < 30 || le32(z->data + local) != 0x04034b50) {
+            o.failed = 1;
+            break;
+        }
+        size_t data = local + 30 + le16(z->data + local + 26) + le16(z->data + local + 28);
+        if (data > z->len || z->len - data < n->packed) {
+            o.failed = 1;
+            break;
+        }
+        n->offset = (uint32_t)o.n;
+        local_header(&o, n);
+        put(&o, z->data + data, n->packed);
+    }
+    for (int k = 0; k < nchanges && !o.failed; k++) {
+        if (used[k])
+            continue;
+        struct entry *n = &e[count++];
+        n->name = (const uint8_t *)change[k].name;
+        n->nlen = strlen(change[k].name);
+        n->time = 0x00210000;                   /* 1 January 1980: no date */
+        put_new(&o, n, &change[k], work);
+    }
+    size_t dir = o.n;
+    for (unsigned i = 0; i < count && !o.failed; i++)
+        central_header(&o, &e[i]);
+    size_t dir_len = o.n - dir;
+    put32(&o, 0x06054b50);
+    put32(&o, 0);
+    put16(&o, count);
+    put16(&o, count);
+    put32(&o, (uint32_t)dir_len);
+    put32(&o, (uint32_t)dir);
+    put16(&o, 0);
+    free(e);
+    free(used);
+    free(work);
+    if (o.failed || count > 0xffff) {
+        free(o.v);
+        return 0;
+    }
+    *len = o.n;
+    return o.v;
 }

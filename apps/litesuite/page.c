@@ -1,7 +1,9 @@
 /* Laying a Word document out and drawing it (page.h).
  *
  * The layout is a list of things to draw, each with its place, grouped by the
- * document's top blocks so that drawing only looks at those on screen. Text is
+ * document's top blocks so that drawing only looks at those on screen, and a
+ * change only lays its own block out again. A group's places are from its own
+ * top. Paragraphs that may be changed also keep where their lines are. Text is
  * drawn from one 64 px face per style, shrunk to the size wanted (and kept). */
 #include "page.h"
 #include "apps/files/image.h"
@@ -33,11 +35,27 @@ struct item {
     int x, y, w, h;                 /* IT_TEXT, IT_LABEL: y is the glyphs' line top, x in 1/64 px */
     uint32_t colour;
     uint32_t start, len;            /* IT_TEXT: in docx.text; IT_IMAGE: start is the picture */
-    const char *str;                /* IT_LABEL (UTF-8), IT_NOTE */
+    const char *str;                /* IT_NOTE */
+    char label[24];                 /* IT_LABEL (UTF-8) */
+};
+
+/* A line of a paragraph that may be changed. */
+struct line_at {
+    int uid;
+    int from, to;                   /* its characters, in the paragraph's own count */
+    int x64, origin64;              /* where its text starts; what tabs count from */
+    int y, h;
+    int left, right;                /* the room it was laid in */
+    int shrink_by;
 };
 
 struct group {
-    int first, count, y0, y1;
+    struct item *item;
+    int n, cap;
+    struct line_at *line;
+    int nline, cap_line;
+    int y0, y1;
+    uint32_t labels;                /* its list numbers, as laid out */
 };
 
 struct picture {
@@ -55,10 +73,10 @@ struct scaled {
 struct page_layout {
     const struct docx *d;
     int width, height;
-    struct item *item;
-    int nitem, cap_item;
     struct group *group;
     int ngroup, cap_group;
+    struct group *now;              /* the one being laid out */
+    int generation;                 /* the document's text, as the items point into it */
     struct picture *picture;
     unsigned picture_pixels;
     struct scaled **cache[4][PX_MAX - PX_MIN + 1];
@@ -177,17 +195,18 @@ static void draw_char(struct page_layout *p, struct gfx_surface *s, int x, int y
 
 static struct item *add_item(struct page_layout *p, int kind, int x, int y, int w, int h, uint32_t colour)
 {
-    if (p->nitem == p->cap_item) {
-        int cap = p->cap_item ? p->cap_item * 2 : 512;
-        struct item *v = realloc(p->item, (size_t)cap * sizeof(*v));
+    struct group *g = p->now;
+    if (g->n == g->cap) {
+        int cap = g->cap ? g->cap * 2 : 8;
+        struct item *v = realloc(g->item, (size_t)cap * sizeof(*v));
         if (!v) {
             p->failed = 1;
             return 0;
         }
-        p->item = v;
-        p->cap_item = cap;
+        g->item = v;
+        g->cap = cap;
     }
-    struct item *it = &p->item[p->nitem++];
+    struct item *it = &g->item[g->n++];
     memset(it, 0, sizeof(*it));
     it->kind = (uint8_t)kind;
     it->x = x;
@@ -322,6 +341,28 @@ static int string_width64(const char *s, int px)
     return w;
 }
 
+static void add_line(struct page_layout *p, const struct line_at *l)
+{
+    struct group *g = p->now;
+    if (g->nline == g->cap_line) {
+        int cap = g->cap_line ? g->cap_line * 2 : 4;
+        struct line_at *v = realloc(g->line, (size_t)cap * sizeof(*v));
+        if (!v) {
+            p->failed = 1;
+            return;
+        }
+        g->line = v;
+        g->cap_line = cap;
+    }
+    g->line[g->nline++] = *l;
+}
+
+/* A place in a paragraph as a count of its characters (one that may be changed has them in one piece). */
+static int offset_of(const struct docx *d, const struct dx_block *b, struct at at, int total)
+{
+    return at.run < b->first_run + b->nruns ? (int)(d->run[at.run].start + at.i - d->run[b->first_run].start) : total;
+}
+
 /* Returns the y below the paragraph. */
 static int lay_paragraph(struct page_layout *p, const struct dx_block *b, int x, int y, int width, int shrink_by,
                          uint32_t paper)
@@ -347,7 +388,9 @@ static int lay_paragraph(struct page_layout *p, const struct dx_block *b, int x,
         own_px = PX_MIN + 2;
     int last_run = b->first_run + b->nruns;
     struct at at = { b->first_run, 0 };
-    int line_no = 0, forced = 0;
+    int line_no = 0, forced = 0, total = 0;
+    for (int r = b->first_run; r < last_run; r++)
+        total += (int)d->run[r].len;
     do {
         int line_left = x + left + (line_no ? 0 : first), text_left = line_left;
         if (!line_no && b->label[0]) {
@@ -423,10 +466,15 @@ static int lay_paragraph(struct page_layout *p, const struct dx_block *b, int x,
                                        dark(paper) ? 0xffffffu : INK);
             if (it) {
                 it->px = (uint8_t)own_px;
-                it->str = b->label;
+                memcpy(it->label, b->label, sizeof(it->label));
             }
         }
         emit_line(p, b, at, a, text_left * 64 + shift, origin64 + shift, y, height, baseline, shrink_by, paper);
+        if (b->src >= 0) {
+            struct line_at l = { b->uid, offset_of(d, b, at, total), offset_of(d, b, a, total), text_left * 64 + shift,
+                                 origin64 + shift, y, height, x, x + width, shrink_by };
+            add_line(p, &l);
+        }
         y += height;
         at = a;
         line_no++;
@@ -622,6 +670,13 @@ static int lay_blocks(struct page_layout *p, const struct dx_blocks *list, int x
     return y;
 }
 
+static void group_free(struct group *g)
+{
+    free(g->item);
+    free(g->line);
+    memset(g, 0, sizeof(*g));
+}
+
 void page_free(struct page_layout *p)
 {
     if (!p)
@@ -636,9 +691,60 @@ void page_free(struct page_layout *p)
     for (int i = 0; p->picture && i < p->d->nimage; i++)
         free(p->picture[i].px);
     free(p->picture);
-    free(p->item);
+    for (int i = 0; i < p->ngroup; i++)
+        group_free(&p->group[i]);
     free(p->group);
     free(p);
+}
+
+static uint32_t label_sum(const struct dx_block *b, uint32_t h)
+{
+    if (b->kind == DX_PARA) {
+        for (const char *c = b->label; *c; c++)
+            h = (h ^ (uint8_t)*c) * 16777619u;
+        h = (h ^ 0xff) * 16777619u;
+    } else if (b->kind == DX_TABLE) {
+        for (int r = 0; r < b->table->nrows; r++)
+            for (int c = 0; c < b->table->row[r].ncells; c++)
+                for (int i = 0; i < b->table->row[r].cell[c].blocks.n; i++)
+                    h = label_sum(&b->table->row[r].cell[c].blocks.v[i], h);
+    }
+    return h;
+}
+
+/* Lays the body's block i out into group i (empty). */
+static void lay_group(struct page_layout *p, int i)
+{
+    struct group *g = &p->group[i];
+    p->now = g;
+    g->y1 = lay_block(p, &p->d->body.v[i], SIDE, 0, p->width - 2 * SIDE, 100, PAGE_PAPER);  /* its height, for now */
+    g->labels = label_sum(&p->d->body.v[i], 2166136261u);
+}
+
+/* Where each group starts, down the page. */
+static void place_groups(struct page_layout *p)
+{
+    int y = 24;
+    for (int i = 0; i < p->ngroup; i++) {
+        struct group *g = &p->group[i];
+        int h = g->y1 - g->y0;
+        g->y0 = y;
+        g->y1 = y += h;
+    }
+    p->height = y + 40;
+}
+
+static int group_room(struct page_layout *p, int n)
+{
+    if (n <= p->cap_group)
+        return 0;
+    int cap = n + n / 4 + 16;
+    struct group *v = realloc(p->group, (size_t)cap * sizeof(*v));
+    if (!v)
+        return -1;
+    p->group = v;
+    p->cap_group = cap;
+    return 0;
 }
 
 struct page_layout *page_make(const struct docx *d, int width, void (*busy)(void))
@@ -649,39 +755,230 @@ struct page_layout *page_make(const struct docx *d, int width, void (*busy)(void
     p->d = d;
     p->width = width;
     p->busy = busy;
+    p->generation = d->generation;
     p->picture = calloc((size_t)d->nimage + 1, sizeof(*p->picture));
-    p->group = calloc((size_t)d->body.n + 1, sizeof(*p->group));
-    if (!p->picture || !p->group) {
+    if (!p->picture || group_room(p, d->body.n + 1)) {
         page_free(p);
         return 0;
     }
-    int y = 24;
+    memset(p->group, 0, (size_t)p->cap_group * sizeof(*p->group));
     for (int i = 0; i < d->body.n && !p->failed; i++) {
-        struct group *g = &p->group[p->ngroup++];
-        g->first = p->nitem;
-        g->y0 = y;
-        y = lay_block(p, &d->body.v[i], SIDE, y, width - 2 * SIDE, 100, PAGE_PAPER);
-        g->count = p->nitem - g->first;
-        g->y1 = y;
+        p->ngroup++;
+        lay_group(p, i);
     }
-    if (d->cut)
-        y = lay_note(p, "This document is too long: the rest isn't shown.", SIDE, y, width - 2 * SIDE);
-    if (d->cut && !p->failed && p->ngroup) {
-        struct group *g = &p->group[p->ngroup - 1];
-        g->count = p->nitem - g->first;
-        g->y1 = y;
+    if (d->cut && !p->failed) {
+        p->now = &p->group[p->ngroup++];
+        p->now->y1 = lay_note(p, "This document is too long: the rest isn't shown.", SIDE, 0, width - 2 * SIDE);
     }
-    p->height = y + 40;
     if (p->failed) {
         page_free(p);
         return 0;
     }
+    place_groups(p);
     return p;
+}
+
+int page_update(struct page_layout *p, int first, int old, int now)
+{
+    const struct docx *d = p->d;
+    if (first < 0)
+        return 0;
+    if (first + old > p->ngroup || first + now > d->body.n || group_room(p, p->ngroup - old + now))
+        return -1;
+    for (int i = 0; i < old; i++)
+        group_free(&p->group[first + i]);
+    memmove(p->group + first + now, p->group + first + old, (size_t)(p->ngroup - first - old) * sizeof(*p->group));
+    memset(p->group + first, 0, (size_t)now * sizeof(*p->group));
+    p->ngroup += now - old;
+    /* the document's text was moved: every place that points into it is stale */
+    int all = p->generation != d->generation;
+    p->generation = d->generation;
+    p->failed = 0;
+    for (int i = 0; i < p->ngroup && i < d->body.n && !p->failed; i++) {
+        int fresh = i >= first && i < first + now;
+        if (!fresh && !all && p->group[i].labels == label_sum(&d->body.v[i], 2166136261u))
+            continue;
+        if (!fresh)
+            group_free(&p->group[i]);
+        lay_group(p, i);
+    }
+    place_groups(p);
+    return p->failed ? -1 : 0;
 }
 
 int page_height(const struct page_layout *p)
 {
     return p->height;
+}
+
+/* --- places in the text --------------------------------------------------------------- */
+
+/* The line a place is on: its group in *g. NULL if it isn't shown. */
+static const struct line_at *line_of(const struct page_layout *p, struct dx_pos at, const struct group **g)
+{
+    for (int i = 0; i < p->ngroup; i++) {
+        const struct group *gr = &p->group[i];
+        for (int k = 0; k < gr->nline; k++) {
+            if (gr->line[k].uid != at.uid)
+                continue;
+            while (k + 1 < gr->nline && gr->line[k + 1].uid == at.uid && at.off >= gr->line[k].to)
+                k++;
+            *g = gr;
+            return &gr->line[k];
+        }
+    }
+    return 0;
+}
+
+static int last_of_paragraph(const struct group *g, const struct line_at *l)
+{
+    return l + 1 >= g->line + g->nline || l[1].uid != l->uid;
+}
+
+/* The pen, in 1/64 px, before character `off` of line l; or, with off < 0, the
+ * character boundary nearest x px (into *near). */
+static int walk_line(const struct page_layout *p, const struct group *g, const struct line_at *l, int off, int x,
+                     int *near)
+{
+    const struct docx *d = p->d;
+    const struct dx_block *b = dx_find(d, l->uid);
+    /* a line that wraps can't have the cursor after its last space or break */
+    int end = last_of_paragraph(g, l) || l->to <= l->from ? l->to : l->to - 1;
+    int pen = l->x64, k = 0;
+    for (int r = b ? b->first_run : 0; b && r < b->first_run + b->nruns; r++) {
+        const struct dx_run *run = &d->run[r];
+        struct look look = run_look(run, l->shrink_by);
+        for (uint32_t i = 0; i < run->len; i++, k++) {
+            if (k < l->from)
+                continue;
+            if (off >= 0 && k >= off)
+                return pen;
+            if (off < 0 && k >= end)
+                goto out;
+            int byte, w = measure_char(d, run, i, &look, pen, l->origin64, &byte);
+            if (off < 0 && x * 64 < pen + w / 2) {
+                *near = k;
+                return pen;
+            }
+            pen += w;
+        }
+    }
+out:
+    if (near)
+        *near = off < 0 ? end : off;
+    return pen;
+}
+
+int page_cursor(const struct page_layout *p, int uid, int off, int *x, int *y, int *h)
+{
+    const struct group *g;
+    const struct line_at *l = line_of(p, (struct dx_pos){ uid, off }, &g);
+    if (!l)
+        return 0;
+    *x = (walk_line(p, g, l, off, 0, 0) + 32) >> 6;
+    if (*x > l->right)
+        *x = l->right;
+    *y = g->y0 + l->y;
+    *h = l->h;
+    return 1;
+}
+
+static int off_to_side(const struct line_at *l, int x)
+{
+    return x < l->left ? l->left - x : x > l->right ? x - l->right : 0;
+}
+
+int page_hit(const struct page_layout *p, int x, int y, struct dx_pos *at)
+{
+    const struct line_at *best = 0;
+    const struct group *in = 0;
+    long best_far = 0;
+    for (int i = 0; i < p->ngroup; i++) {
+        const struct group *g = &p->group[i];
+        if (g->y1 < y - 40 || g->y0 > y + 40)
+            continue;
+        for (int k = 0; k < g->nline; k++) {
+            const struct line_at *l = &g->line[k];
+            int top = g->y0 + l->y;
+            int away = y < top ? top - y : y >= top + l->h ? y - top - l->h + 1 : 0;
+            if (away > 24)
+                continue;
+            long far = (long)away * 100000 + off_to_side(l, x);
+            if (!best || far < best_far) {
+                best = l;
+                in = g;
+                best_far = far;
+            }
+        }
+    }
+    if (!best || off_to_side(best, x) > 40)
+        return 0;
+    int near = 0;
+    walk_line(p, in, best, -1, x, &near);
+    *at = (struct dx_pos){ best->uid, near };
+    return 1;
+}
+
+int page_vertical(const struct page_layout *p, struct dx_pos from, int way, int x, struct dx_pos *to)
+{
+    const struct group *g;
+    const struct line_at *now = line_of(p, from, &g);
+    if (!now)
+        return 0;
+    int top = g->y0 + now->y;
+    const struct line_at *best = 0;
+    const struct group *in = 0;
+    long best_far = 0;
+    for (int i = 0; i < p->ngroup; i++)
+        for (int k = 0; k < p->group[i].nline; k++) {
+            const struct line_at *l = &p->group[i].line[k];
+            int gap = (p->group[i].y0 + l->y - top) * (way < 0 ? -1 : 1);
+            if (gap <= 2)
+                continue;
+            long far = (long)gap * 100000 + off_to_side(l, x);
+            if (!best || far < best_far) {
+                best = l;
+                in = &p->group[i];
+                best_far = far;
+            }
+        }
+    if (!best)
+        return 0;
+    int near = 0;
+    walk_line(p, in, best, -1, x, &near);
+    *to = (struct dx_pos){ best->uid, near };
+    return 1;
+}
+
+void page_line_ends(const struct page_layout *p, struct dx_pos at, int *start, int *end)
+{
+    const struct group *g;
+    const struct line_at *l = line_of(p, at, &g);
+    *start = l ? l->from : at.off;
+    *end = !l ? at.off : last_of_paragraph(g, l) || l->to <= l->from ? l->to : l->to - 1;
+}
+
+void page_mark(const struct page_layout *p, struct gfx_surface *s, int scroll, int uid, int from, int to,
+               uint32_t colour)
+{
+    for (int i = 0; i < p->ngroup; i++) {
+        const struct group *g = &p->group[i];
+        if (g->y1 <= scroll || g->y0 >= scroll + s->h)
+            continue;
+        for (int k = 0; k < g->nline; k++) {
+            const struct line_at *l = &g->line[k];
+            if (l->uid != uid || l->to <= from || l->from >= to)
+                continue;
+            int a = from > l->from ? from : l->from, b = to < l->to ? to : l->to;
+            int x0 = (walk_line(p, g, l, a, 0, 0) + 32) >> 6, x1 = (walk_line(p, g, l, b, 0, 0) + 32) >> 6;
+            if (x1 > l->right)
+                x1 = l->right;
+            int y0 = g->y0 + l->y - scroll;
+            for (int y = y0 < 0 ? 0 : y0; y < y0 + l->h && y < s->h; y++)
+                for (int x = x0 < 0 ? 0 : x0; x < x1 && x < s->w; x++)
+                    s->px[y * s->stride + x] = gfx_mix(colour, s->px[y * s->stride + x], 70);
+        }
+    }
 }
 
 /* --- drawing -------------------------------------------------------------------------- */
@@ -714,10 +1011,10 @@ static void draw_item(struct page_layout *p, struct gfx_surface *s, const struct
         break;
     }
     case IT_LABEL: {
-        int pen = it->x, n = (int)strlen(it->str);
+        int pen = it->x, n = (int)strlen(it->label);
         for (int i = 0; i < n;) {
             uint32_t c;
-            i += text_utf8_next(it->str + i, n - i, &c);
+            i += text_utf8_next(it->label + i, n - i, &c);
             int byte = byte_for(c);
             if (byte && byte != ' ')
                 draw_char(p, s, (pen + 32) >> 6, y, 0, it->px, byte, it->colour);
@@ -754,14 +1051,14 @@ void page_draw(struct page_layout *p, struct gfx_surface *s, int scroll)
         else
             hi = mid;
     }
-    for (int g = lo; g < p->ngroup && p->group[g].y0 < scroll + s->h; g++) {
-        const struct item *first = &p->item[p->group[g].first];
+    for (int i = lo; i < p->ngroup && p->group[i].y0 < scroll + s->h; i++) {
+        const struct group *g = &p->group[i];
         for (int pass = IT_FILL; pass <= IT_NOTE; pass++)
-            for (int i = 0; i < p->group[g].count; i++) {
-                const struct item *it = &first[i];
+            for (int k = 0; k < g->n; k++) {
+                const struct item *it = &g->item[k];
                 if (it->kind != pass)
                     continue;
-                int y = it->y - scroll;
+                int y = g->y0 + it->y - scroll;
                 if (y < s->h + 8 && y + it->h > -8)
                     draw_item(p, s, it, y);
             }
