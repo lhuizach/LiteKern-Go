@@ -144,7 +144,7 @@ His list, from the owner, 7 Nov 2026. Games are our own originals with our own n
 
 ## Work of 27 Nov 2026 (no title bars)
 
-- The shell's header bar is gone from apps whose bar held only a title or a back arrow (each calls `k86_window_bare(1)` right after opening its window): Calculator, Camera, Clock, Files, Gallery, Music, Settings, Snake, Brickfit, Stackfall, Task Manager, Weather. The phone's Back key does what the arrows did. Browser, Blocksmith and R3lay keep the bar (real controls; R3lay's also names who you're chatting with). A new app gets the bar unless it asks for none.
+- The shell's header bar is gone from apps whose bar held only a title or a back arrow (each calls `k86_window_bare(1)` right after opening its window): Calculator, Camera, Clock, Files, Gallery, Music, Settings, Snake, Brickfit, Stackfall, Task Manager, Weather. The phone's Back key does what the arrows did. Browser and Blocksmith keep the bar (real controls). R3lay draws its own bar too (`bar_draw` in `apps/r3lay/main.c`: back, the chat's name, Me, +, Save). A new app gets the bar unless it asks for none.
 - Files draws its own bar (`draw_bar` in `apps/files/files.c`): the folder's or file's name in large type on the window background, with a round back button when there's somewhere to go up to.
 - Such an app also needs `"bare": 1` in its `kerns.json`: the opening animation draws the window before the app runs, so the call alone leaves the bar showing in the animation.
 - The tests' tap positions in those apps moved up 92 px. Checked on the PC only, not yet on the phone.

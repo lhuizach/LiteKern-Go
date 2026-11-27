@@ -1,6 +1,7 @@
 {
   "name": "R3lay",
   "icon": "r3lay",
+  "bare": 1,
   "entry": "r3lay.lkx",
   "version": "1.0",
   "order": 8,

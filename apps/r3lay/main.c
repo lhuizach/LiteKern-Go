@@ -30,6 +30,8 @@
 #define GAP 12
 #define LINE_GAP 4
 #define TAP_SLOP 24
+#define BAR_H 96                        /* our own bar along the top, like Files' */
+#define BAR_D 72                        /* its buttons' height */
 #define ADD_ID 1
 #define ME_ID 2
 #define BACK_ID 3
@@ -59,6 +61,7 @@ static int scroll, press_y, press_scroll, pressed, dragged;
 static int vel, last_y;                 /* px a frame x 256 */
 static uint32_t last_move;
 static int glide;
+static int bar_held;                    /* the bar button under the finger */
 
 static void draw(void);
 
@@ -66,7 +69,7 @@ static void draw(void);
 
 static int view_top(void)
 {
-    return page == P_FIND ? 136 : 0;
+    return page == P_FIND ? BAR_H + 136 : BAR_H;
 }
 
 static int view_bottom(void)
@@ -89,38 +92,73 @@ static void scroll_to(int y)
     stick_bottom = scroll >= m - 8;
 }
 
-static void header(void)
+/* --- the bar along the top ----------------------------------------------------------- */
+
+static int has_back(void)
 {
-    struct k86_header h;
-    memset(&h, 0, sizeof(h));
-    switch (page) {
-    case P_CHAT:  snprintf(h.title, sizeof(h.title), "%s", open_conv.name); break;
-    case P_FIND:  strcpy(h.title, "New chat"); break;
-    case P_ME:    strcpy(h.title, "Me"); break;
-    case P_BIO:   strcpy(h.title, "Bio"); break;
-    default:      strcpy(h.title, "R3lay"); break;
+    return page == P_CHAT || page == P_FIND || page == P_ME || page == P_BIO;
+}
+
+/* Where a button sits; empty if this page doesn't have it. */
+static struct gfx_rect bar_rect(int id)
+{
+    int y = (BAR_H - BAR_D) / 2;
+    int me_w = text_width("Me", TEXT_BOLD) + 56, save_w = text_width("Save", TEXT_BOLD) + 56;
+    if (id == BACK_ID && has_back())
+        return (struct gfx_rect){ SIDE - 8, y, BAR_D, BAR_D };
+    if (id == ADD_ID && page == P_CHATS)
+        return (struct gfx_rect){ canvas.w - SIDE + 8 - BAR_D, y, BAR_D, BAR_D };
+    if (id == ME_ID && page == P_CHATS)
+        return (struct gfx_rect){ canvas.w - SIDE + 8 - BAR_D - 16 - me_w, y, me_w, BAR_D };
+    if (id == SAVE_ID && page == P_BIO)
+        return (struct gfx_rect){ canvas.w - SIDE + 8 - save_w, y, save_w, BAR_D };
+    return (struct gfx_rect){ 0, 0, 0, 0 };
+}
+
+static void bar_button(int id, const char *label)
+{
+    const struct theme *t = T();
+    struct gfx_rect b = bar_rect(id);
+    if (!b.w)
+        return;
+    int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    uint32_t bg = id == SAVE_ID ? t->accent_bg : bar_held == id ? t->button_active : t->button_bg;
+    uint32_t fg = id == SAVE_ID ? t->accent_fg : t->fg;
+    if (id == SAVE_ID && bar_held == id)
+        bg = gfx_mix(bg, t->window_bg, 190);
+    gfx_fill_round_rect(&canvas, b.x, b.y, b.w, b.h, b.h / 2, bg);
+    if (id == BACK_ID) {
+        gfx_thick_line(&canvas, cx + 5, cy - 12, cx - 7, cy, 5, fg);
+        gfx_thick_line(&canvas, cx - 7, cy, cx + 5, cy + 12, 5, fg);
+    } else if (id == ADD_ID) {
+        gfx_thick_line(&canvas, cx - 13, cy, cx + 13, cy, 5, fg);
+        gfx_thick_line(&canvas, cx, cy - 13, cx, cy + 13, 5, fg);
+    } else {
+        text_draw(&canvas, cx - text_width(label, TEXT_BOLD) / 2, cy - text_height(TEXT_BOLD) / 2, label, TEXT_BOLD, fg);
     }
-    if (page == P_CHAT || page == P_FIND || page == P_ME || page == P_BIO) {
-        h.nbuttons = 1;
-        h.buttons[0].side = 0;
-        h.buttons[0].icon = 1;
-        h.buttons[0].id = BACK_ID;
-        if (page == P_BIO) {
-            h.nbuttons = 2;
-            h.buttons[1].side = 1;
-            strcpy(h.buttons[1].label, "Save");
-            h.buttons[1].id = SAVE_ID;
-        }
-    } else if (page == P_CHATS) {
-        h.nbuttons = 2;
-        h.buttons[0].side = 1;
-        h.buttons[0].icon = 2;
-        h.buttons[0].id = ADD_ID;
-        h.buttons[1].side = 0;
-        strcpy(h.buttons[1].label, "Me");
-        h.buttons[1].id = ME_ID;
-    }
-    k86_header(&h);
+}
+
+/* Drawn after the page, so a scrolled list goes under it. The sign-in pages have none. */
+static void bar_draw(void)
+{
+    const struct theme *t = T();
+    if (page < P_CHATS)
+        return;
+    const char *title = page == P_CHAT ? open_conv.name : page == P_FIND ? "New chat" : page == P_ME ? "Me" :
+                        page == P_BIO ? "Bio" : "R3lay";
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, BAR_H, t->window_bg);
+    int x = SIDE, right = canvas.w - SIDE;
+    if (has_back())
+        x = bar_rect(BACK_ID).x + BAR_D + 20;
+    if (page == P_CHATS)
+        right = bar_rect(ME_ID).x - 16;
+    if (page == P_BIO)
+        right = bar_rect(SAVE_ID).x - 16;
+    text_draw_fit(&canvas, x, (BAR_H - text_height(TEXT_HEADING)) / 2, title, right - x, TEXT_HEADING, t->fg);
+    bar_button(BACK_ID, 0);
+    bar_button(ADD_ID, 0);
+    bar_button(ME_ID, "Me");
+    bar_button(SAVE_ID, "Save");
 }
 
 static uint32_t avatar_colour(const char *name)
@@ -171,7 +209,7 @@ static void centred_note(int y, const char *text)
 
 static void login_layout(void)
 {
-    int w = canvas.w - 2 * 48, y = 330, h = T()->row_h;
+    int w = canvas.w - 2 * 48, y = BAR_H + 330, h = T()->row_h;
     uint32_t bg = T()->window_bg;
     email.r = (struct gfx_rect){ 48, y, w, h };
     password.r = (struct gfx_rect){ 48, y + h + 24, w, h };
@@ -186,8 +224,8 @@ static void login_layout(void)
 static void login_draw(void)
 {
     login_layout();
-    wg_label_centred(&canvas, canvas.w / 2, 160, "R3lay", WG_TEXT_HEADING);
-    centred_note(226, "Sign in to your account");
+    wg_label_centred(&canvas, canvas.w / 2, BAR_H + 160, "R3lay", WG_TEXT_HEADING);
+    centred_note(BAR_H + 226, "Sign in to your account");
     wg_entry_draw(&canvas, &email);
     wg_entry_draw(&canvas, &password);
     if (!email.len)
@@ -230,7 +268,7 @@ static void show_page(enum page p)
     typing = 0;
     pressed = 0;
     stick_bottom = 1;
-    header();
+    bar_held = 0;
     draw();
 }
 
@@ -263,11 +301,11 @@ static void chats_draw(void)
     content_h = nconvs * ROW_H;
     if (!list_ready) {
         if (offline)
-            centred_note(420, "Can't reach R3lay");
+            centred_note(BAR_H + 420, "Can't reach R3lay");
         return;
     }
     if (!nconvs) {
-        centred_note(420, "No chats yet. Tap + to start one");
+        centred_note(BAR_H + 420, "No chats yet. Tap + to start one");
         return;
     }
     for (int i = 0; i < nconvs; i++) {
@@ -474,14 +512,14 @@ static void chat_draw(void)
         scroll = scroll_max();
     if (!chat_ready && !nmsgs) {
         if (offline)
-            centred_note(420, "Can't reach R3lay");
+            centred_note(BAR_H + 420, "Can't reach R3lay");
     } else if (!nmsgs) {
-        centred_note(420, "No messages yet. Say hi");
+        centred_note(BAR_H + 420, "No messages yet. Say hi");
     } else {
         for (int i = 0; i < nmsgs; i++) {
             const struct msg *m = &msgs[i];
-            int y = m->y - scroll;
-            if (y + m->h <= -64 || y >= bottom)
+            int y = view_top() + m->y - scroll;
+            if (y + m->h <= view_top() - 64 || y >= bottom)
                 continue;
             if (m->day_above) {
                 char day[24];
@@ -491,7 +529,7 @@ static void chat_draw(void)
                 text_draw(&canvas, (canvas.w - w) / 2 + 20, y - 56 + (40 - text_height(TEXT_SMALL)) / 2, day,
                           TEXT_SMALL, T()->fg_dim);
             }
-            bubble_draw(m, -scroll);
+            bubble_draw(m, view_top() - scroll);
         }
     }
     compose_draw();
@@ -523,9 +561,8 @@ static void find_draw(void)
 {
     const struct theme *t = T();
     int top = view_top();
-    finder.r = (struct gfx_rect){ SIDE, 32, canvas.w - 2 * SIDE, t->row_h };
+    finder.r = (struct gfx_rect){ SIDE, BAR_H + 32, canvas.w - 2 * SIDE, t->row_h };
     finder.under = t->window_bg;
-    wg_entry_draw(&canvas, &finder);
     content_h = nfound * ROW_H;
     if (!finder.len)
         centred_note(top + 80, "Type a username");
@@ -539,6 +576,8 @@ static void find_draw(void)
         text_draw_fit(&canvas, SIDE + 2 * AVATAR_R + 24, y + (ROW_H - text_height(TEXT_BOLD)) / 2, found[i].name,
                       canvas.w - 2 * SIDE - 2 * AVATAR_R - 24, TEXT_BOLD, t->fg);
     }
+    gfx_fill_rect(&canvas, 0, BAR_H, canvas.w, top - BAR_H, t->window_bg);
+    wg_entry_draw(&canvas, &finder);
 }
 
 static void open_found(int i)
@@ -557,12 +596,12 @@ static void open_found(int i)
 
 static struct gfx_rect bio_rect(void)
 {
-    return (struct gfx_rect){ SIDE, 350, canvas.w - 2 * SIDE, 104 };
+    return (struct gfx_rect){ SIDE, BAR_H + 350, canvas.w - 2 * SIDE, 104 };
 }
 
 static struct gfx_rect note_rect(void)
 {
-    return (struct gfx_rect){ SIDE, 470, canvas.w - 2 * SIDE, 92 };
+    return (struct gfx_rect){ SIDE, BAR_H + 470, canvas.w - 2 * SIDE, 92 };
 }
 
 /* Writing a bio: the words wrapped, with a cursor at the end. */
@@ -571,7 +610,7 @@ static char bio_draft[BIO_MAX];
 static void bio_draw(void)
 {
     const struct theme *t = T();
-    int x = SIDE + 8, y = 32, room = canvas.w - 2 * x, lh = text_height(TEXT_BODY) + LINE_GAP, n = (int)strlen(bio_draft);
+    int x = SIDE + 8, y = BAR_H + 32, room = canvas.w - 2 * x, lh = text_height(TEXT_BODY) + LINE_GAP, n = (int)strlen(bio_draft);
     int start = 0, width = 0, cursor_x = x, cursor_y = y;
     for (int i = 0; i <= n; i++) {
         int w = i < n ? text_width_n(bio_draft + i, 1, TEXT_BODY) : 0;
@@ -597,8 +636,8 @@ static void me_draw(void)
     const struct theme *t = T();
     const char *name = me_name[0] ? me_name : "";
     struct gfx_rect bio = bio_rect(), note = note_rect();
-    avatar(canvas.w / 2, 170, 88, me_id, name);
-    wg_label_centred(&canvas, canvas.w / 2, 276, name, WG_TEXT_HEADING);
+    avatar(canvas.w / 2, BAR_H + 170, 88, me_id, name);
+    wg_label_centred(&canvas, canvas.w / 2, BAR_H + 276, name, WG_TEXT_HEADING);
 
     gfx_fill_round_rect(&canvas, bio.x, bio.y, bio.w, bio.h, t->radius * 2, t->button_bg);
     text_draw(&canvas, bio.x + 24, bio.y + 12, "Bio", TEXT_SMALL, t->fg_dim);
@@ -625,7 +664,7 @@ static void draw(void)
     const struct theme *t = T();
     gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, page == P_CHATS || page == P_CHAT ? t->view_bg : t->window_bg);
     switch (page) {
-    case P_NOT_SET_UP: centred_note(420, "R3lay isn't set up on this phone"); break;
+    case P_NOT_SET_UP: centred_note(BAR_H + 420, "R3lay isn't set up on this phone"); break;
     case P_WAIT:       break;
     case P_LOGIN:      login_draw(); break;
     case P_CHATS:      chats_draw(); break;
@@ -634,9 +673,10 @@ static void draw(void)
     case P_ME:         me_draw(); break;
     case P_BIO:        bio_draw(); break;
     }
+    bar_draw();
     if (offline && (page == P_CHATS || page == P_CHAT) && (page == P_CHAT ? nmsgs : nconvs)) {
-        gfx_fill_rect(&canvas, 0, 0, canvas.w, 44, t->destructive_bg);
-        text_draw(&canvas, SIDE, (44 - text_height(TEXT_SMALL)) / 2, "No connection", TEXT_SMALL, t->accent_fg);
+        gfx_fill_rect(&canvas, 0, BAR_H, canvas.w, 44, t->destructive_bg);
+        text_draw(&canvas, SIDE, BAR_H + (44 - text_height(TEXT_SMALL)) / 2, "No connection", TEXT_SMALL, t->accent_fg);
     }
     k86_loading(page == P_WAIT || (page == P_LOGIN && signing_in) || (page == P_CHATS && !list_ready && !offline) ||
                 (page == P_CHAT && !chat_ready && !nmsgs && !offline));
@@ -653,8 +693,8 @@ static int inside(struct gfx_rect r, int x, int y)
 static void tap(int x, int y)
 {
     if (page == P_CHATS) {
-        int i = (y + scroll) / ROW_H;
-        if (list_ready && i >= 0 && i < nconvs)
+        int i = (y - view_top() + scroll) / ROW_H;
+        if (list_ready && y >= view_top() && i >= 0 && i < nconvs)
             open_chat(&convs[i]);
     } else if (page == P_FIND && y >= view_top()) {
         int i = (y - view_top() + scroll) / ROW_H;
@@ -708,9 +748,13 @@ static int list_pointer(const struct wg_pointer *p, uint32_t now)
     return 1;
 }
 
+static int bar_pointer(const struct wg_pointer *p);
+
 static void pointer(const struct k86_event *ev)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
+    if (bar_pointer(&p))
+        return;
     switch (page) {
     case P_LOGIN: {
         if (signing_in)
@@ -783,6 +827,52 @@ static void go_back(void)
         api_list_load();
         show_page(P_CHATS);
     }
+}
+
+static void bar_action(int id)
+{
+    if (id == BACK_ID) {
+        go_back();
+    } else if (id == ADD_ID) {
+        wg_entry_set(&finder, "");
+        finder.focused = 1;
+        nfound = 0;
+        show_page(P_FIND);
+    } else if (id == ME_ID) {
+        show_page(P_ME);
+    } else if (id == SAVE_ID) {
+        api_save_bio(bio_draft);
+        k86_log("r3lay: bio saved");
+        show_page(P_ME);
+    }
+}
+
+/* A finger on a bar button. 1 if it was the bar's. */
+static int bar_pointer(const struct wg_pointer *p)
+{
+    if (p->down && !pressed) {
+        for (int id = ADD_ID; id <= SAVE_ID; id++) {
+            struct gfx_rect b = bar_rect(id);
+            if (b.w && p->x >= b.x - 8 && p->x < b.x + b.w + 8 && p->y >= 0 && p->y < BAR_H) {
+                bar_held = id;
+                draw();
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (!bar_held)
+        return 0;
+    if (p->up) {
+        int id = bar_held;
+        struct gfx_rect b = bar_rect(id);
+        bar_held = 0;
+        if (b.w && p->x >= b.x - 8 && p->x < b.x + b.w + 8 && p->y >= 0 && p->y < BAR_H)
+            bar_action(id);
+        else
+            draw();
+    }
+    return 1;
 }
 
 static void key(const struct key_event *k)
@@ -890,7 +980,7 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
-    header();
+    k86_window_bare(1);                         /* no header bar: we draw our own */
     draw();
     if (api_setup()) {
         k86_log("r3lay: not set up");
@@ -917,22 +1007,6 @@ int main(void)
         case K86_EVENT_SCROLL:  wheel(&ev); break;
         case K86_EVENT_KEY:     key(&ev.key); break;
         case K86_EVENT_TIMER:   timer(); break;
-        case K86_EVENT_HEADER:
-            if (ev.id == BACK_ID) {
-                go_back();
-            } else if (ev.id == ADD_ID) {
-                wg_entry_set(&finder, "");
-                finder.focused = 1;
-                nfound = 0;
-                show_page(P_FIND);
-            } else if (ev.id == ME_ID) {
-                show_page(P_ME);
-            } else if (ev.id == SAVE_ID) {
-                api_save_bio(bio_draft);
-                k86_log("r3lay: bio saved");
-                show_page(P_ME);
-            }
-            break;
         case K86_EVENT_THEME:   draw(); break;
         case K86_EVENT_RESIZE:
             if (ev.x != canvas.w)
