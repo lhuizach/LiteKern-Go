@@ -1,6 +1,7 @@
 /* LiteKern X — the shell: top bar, dock, app menu, windows' animations, and
  * the compositor that puts it all on screen (see kernel/desktop.h). */
 #include "kernel/desktop.h"
+#include "kernel/loader.h"
 #include "kernel/text.h"
 #include "kernel/apps.h"
 #include "kernel/console.h"
@@ -220,6 +221,51 @@ static void backdrop_draw(void)
     gfx_blit(VS, 0, 0, &b, V->ox, V->oy, VS->w, VS->h);
 }
 
+/* The loading ring over the app in front (SYS_LOADING): a small card in the middle of its
+ * window. Not for a wait too short to notice. */
+#define LOAD_CARD 132
+#define LOAD_AFTER_MS 120
+#define LOAD_FRAME_MS 33
+
+static struct wm_window *loading_window(void)
+{
+    struct wm_window *w = wm_top_visible();
+    return w && wm_loading(w) ? w : 0;
+}
+
+static struct gfx_rect loader_card(const struct wm_window *w)
+{
+    struct gfx_rect r = wm_rect(w);
+    return (struct gfx_rect){ r.x + (r.w - LOAD_CARD) / 2, r.y + (r.h - LOAD_CARD) / 2, LOAD_CARD, LOAD_CARD };
+}
+
+static void draw_loader(void)
+{
+    struct wm_window *w = loading_window();
+    uint32_t now = uptime_ms();
+    if (!w || now - wm_loading(w) < LOAD_AFTER_MS)
+        return;
+    struct gfx_rect c = loader_card(w);
+    gfx_fill_round_rect(VS, VX(c.x), VY(c.y), c.w, c.h, 36, T()->headerbar_bg);
+    loader_draw(VS, VX(c.x + c.w / 2), VY(c.y + c.h / 2), 38, 9, T()->accent_bg, now);
+}
+
+/* 1 while the ring is on show: the loop wakes for each frame. */
+int desktop_loading(void)
+{
+    return started && !covered && machine_screen_on() && !home_shown() && !sw_open && loading_window() != 0;
+}
+
+static void loader_tick(uint32_t now)
+{
+    static uint32_t last;
+    if (!desktop_loading() || now - last < LOAD_FRAME_MS || now - wm_loading(loading_window()) < LOAD_AFTER_MS)
+        return;
+    last = now;
+    shell_damage(loader_card(loading_window()));
+    shell_flush();
+}
+
 /* Everything in r, bottom to top. */
 static void compose(struct gfx_rect r)
 {
@@ -264,6 +310,7 @@ static void compose(struct gfx_rect r)
                 draw_drawer();
         } else {
             wm_draw(VS, v.ox, v.oy);
+            draw_loader();
         }
         if (sw_alpha > 0)
             draw_switcher();            /* fading over what's under it */
@@ -6866,6 +6913,7 @@ void desktop_tick(void)
     if (!started)
         return;
     panic_tick();
+    loader_tick(uptime_ms());
     if (open_later >= 0) {
         int i = open_later;
         open_later = -1;

@@ -39,6 +39,7 @@ struct wm_window {
     struct gfx_rect normal;     /* restored size and place */
     int maximised, minimised;
     int bare;                   /* SYS_WINDOW_BARE: no header bar */
+    uint32_t loading;           /* SYS_LOADING: since when, or 0 */
     int back_wanted;            /* SYS_WINDOW_BACK */
     int keyboard_wanted;        /* SYS_WINDOW_KEYBOARD */
     int hidden;                 /* left out while an animation draws it instead */
@@ -1269,6 +1270,20 @@ void wm_set_bare(struct wm_window *w, int bare)
     apply_size(w);                              /* the content grows or shrinks and the app is told */
     if (!w->minimised)
         damage(w);
+}
+
+void wm_set_loading(struct wm_window *w, int on)
+{
+    if (!w || !!w->loading == !!on)
+        return;
+    w->loading = on ? uptime_ms() | 1 : 0;
+    if (!w->minimised)
+        damage(w);                              /* going: the ring goes with it */
+}
+
+uint32_t wm_loading(const struct wm_window *w)
+{
+    return w ? w->loading : 0;
 }
 
 int wm_is_bare(const struct wm_window *w)

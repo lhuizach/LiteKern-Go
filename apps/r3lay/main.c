@@ -176,7 +176,7 @@ static void login_layout(void)
     email.r = (struct gfx_rect){ 48, y, w, h };
     password.r = (struct gfx_rect){ 48, y + h + 24, w, h };
     sign_in_btn.r = (struct gfx_rect){ 48, y + 2 * h + 72, w, h };
-    sign_in_btn.label = signing_in ? "Signing in" TEXT_ELLIPSIS : "Sign in";
+    sign_in_btn.label = "Sign in";
     sign_in_btn.style = WG_BUTTON_SUGGESTED;
     sign_in_btn.disabled = signing_in;
     email.under = password.under = sign_in_btn.under = bg;
@@ -262,7 +262,8 @@ static void chats_draw(void)
     int top = view_top(), bottom = view_bottom();
     content_h = nconvs * ROW_H;
     if (!list_ready) {
-        centred_note(420, offline ? "Can't reach R3lay" : "Loading" TEXT_ELLIPSIS);
+        if (offline)
+            centred_note(420, "Can't reach R3lay");
         return;
     }
     if (!nconvs) {
@@ -472,7 +473,8 @@ static void chat_draw(void)
     if (scroll > scroll_max())
         scroll = scroll_max();
     if (!chat_ready && !nmsgs) {
-        centred_note(420, offline ? "Can't reach R3lay" : "Loading" TEXT_ELLIPSIS);
+        if (offline)
+            centred_note(420, "Can't reach R3lay");
     } else if (!nmsgs) {
         centred_note(420, "No messages yet. Say hi");
     } else {
@@ -624,7 +626,7 @@ static void draw(void)
     gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, page == P_CHATS || page == P_CHAT ? t->view_bg : t->window_bg);
     switch (page) {
     case P_NOT_SET_UP: centred_note(420, "R3lay isn't set up on this phone"); break;
-    case P_WAIT:       centred_note(420, "Loading" TEXT_ELLIPSIS); break;
+    case P_WAIT:       break;
     case P_LOGIN:      login_draw(); break;
     case P_CHATS:      chats_draw(); break;
     case P_CHAT:       chat_draw(); break;
@@ -636,6 +638,8 @@ static void draw(void)
         gfx_fill_rect(&canvas, 0, 0, canvas.w, 44, t->destructive_bg);
         text_draw(&canvas, SIDE, (44 - text_height(TEXT_SMALL)) / 2, "No connection", TEXT_SMALL, t->accent_fg);
     }
+    k86_loading(page == P_WAIT || (page == P_LOGIN && signing_in) || (page == P_CHATS && !list_ready && !offline) ||
+                (page == P_CHAT && !chat_ready && !nmsgs && !offline));
     k86_present(0, 0, canvas.w, canvas.h);
 }
 

@@ -106,6 +106,9 @@ void wm_draw_header_icon(struct gfx_surface *s, enum wm_icon icon, int cx, int c
 void wm_draw_control(struct gfx_surface *s, int which, int maximised, int cx, int cy, uint32_t bg, uint32_t fg);
 
 /* LiteKern Go: a bare window has no header bar at all (SYS_WINDOW_BARE): the content fills it. */
+/* SYS_LOADING: the app is waiting on something. wm_loading: when that began (uptime ms), 0 if it isn't. */
+void wm_set_loading(struct wm_window *w, int on);
+uint32_t wm_loading(const struct wm_window *w);
 void wm_set_bare(struct wm_window *w, int bare);
 int wm_is_bare(const struct wm_window *w);
 

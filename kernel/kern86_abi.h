@@ -303,6 +303,9 @@ struct k86_dirent {
 /* LiteKern Go: show the first-run setup now (kernel/setup.h), over everything; nothing is reset or lost
  * (it only sets the look again). Settings > Lock's Run Setup Again. */
 #define SYS_SETUP_RUN       48
+/* LiteKern Go: ebx: 1 = the app is waiting on something: the shell draws the loading ring
+ * (kernel/loader.h) over the middle of its window, until ebx 0 or the app ends. */
+#define SYS_LOADING         49
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
 #define K86_TASK_SELF       2   /* ... it's the one asking */

@@ -1,0 +1,114 @@
+# LiteSuite plan
+
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Nothing in it is built yet.
+
+## What it covers
+
+| File | Read | Edit and save | Phase |
+|---|---|---|---|
+| `.txt`, `.md`, `.csv` and other plain text | Yes | Yes | 1 |
+| `.docx` | Yes | Text, bold, italic, underline, headings, lists | 2 and 3 |
+| `.xlsx` | Yes | Cells and common formulas | 4 |
+| `.pdf` | Yes, if the engine works on the phone | No | 5 |
+| `.pptx` | Roughly (text and pictures, not exact layout) | No | 6 |
+| `.doc`, `.xls`, `.ppt` | No: LiteSuite says it can't open them | No | not planned |
+
+Pictures stay in Files and Gallery. Music stays in Music.
+
+## Assumptions to confirm with the owner
+
+These weren't answered, so the order assumes them:
+
+- **He mostly needs Word documents** (homework). If it's spreadsheets or PDFs, move that phase up.
+- **Files get onto the phone from a PC** at first. The Browser has no downloads and R3lay saves no attachments, so each of those would be its own job. Phase 1 adds `tools/push-doc.sh` (like `push-music.sh`).
+
+## Rules for the whole app
+
+1. **Never damage a file.** LiteSuite changes only what the user edited. The first save of a file it didn't create goes to a copy (`Name (edited).docx`); after that it saves to the copy. A save is written to a temporary file, then renamed over the target, so a flat battery can't leave half a file.
+2. **Never lose a character.** Text is held as Unicode (UTF-8) inside the app and converted only to draw it. A character the font can't show is drawn as a placeholder box, but is saved exactly as it was.
+3. **Say what isn't shown.** If a document has something LiteSuite can't display (a chart, a text box), it shows a labelled grey block there, and saving keeps the original.
+4. **Stay small.** 2 GB of RAM: set a size limit per type (to be measured; start at 10 MB), and say so when a file is over it.
+5. **Waits use `k86_loading()`**, the system's one loading animation.
+
+## Look
+
+The same style as the new Files app: no shell header bar (`"bare": 1`), a bar of its own with a large title and a round back button.
+
+- **Home:** recent files, a New button (text or document; spreadsheet from phase 4), and Open (goes to Files).
+- **Viewer:** the document, scrolled by dragging, pinch to zoom later. An Edit button.
+- **Editor:** tap to place the cursor, the system keyboard, one row of tools above it (bold, italic, underline, heading, list, undo). Save in the top bar; Back asks before throwing changes away.
+
+## Opening from Files
+
+Files opens text files in its own small viewer today (up to 64 KB). From phase 1:
+
+- A tap on a supported file in Files opens it in LiteSuite. Each phase adds its types to the list.
+- This needs a new system call, `k86_open_with("LiteSuite", volume, folder, name)`. The shell keeps the request; LiteSuite reads it with `k86_take_open()` when it starts, and gets a new event if it's already open.
+- If LiteSuite has unsaved changes, it asks before switching to the new file.
+- Back from a file opened this way returns to Files.
+- Files' own text viewer is then removed. Its picture viewer stays.
+
+## Phases
+
+Each phase ends with PC tests passing, then a push to the phone with the owner's yes.
+
+### 0. French characters
+
+The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à and the rest of the usual accents, and the keyboard offers them on a long press. Missing and needed: **œ Œ Ÿ € ’ ‘ “ ” – — •**.
+
+- Add them to the font tool (`tools/font-rasterize.py`, `EXTRA`) and `TEXT_EXTRA` in `kernel/text.h`.
+- A small UTF-8 to display-bytes converter with the placeholder for anything else.
+- Add œ and € to the keyboard's long-press choices.
+
+### 1. The app, text files, and Files integration
+
+- `apps/litesuite`: home, recent files, viewer, editor, undo, save.
+- `.txt`, `.md`, `.csv` as plain text. Keeps the file's line endings and encoding.
+- `k86_open_with` and the Files change.
+- `tools/push-doc.sh`.
+- Check first: whether the keyboard and the app can give a comfortable multi-line editor (cursor placement, scrolling above the keyboard). This is the biggest new piece of this phase.
+
+### 2. Read Word documents
+
+- A `.docx` is a zip of XML files. We already have inflate and deflate (`kernel/inflate.c`, `kernel/deflate.c`); we need a zip reader and a small XML reader of our own.
+- Show paragraphs, headings, bold, italic, underline, sizes, alignment, lists, simple tables and pictures (`apps/files/image.c` already decodes PNG and JPEG).
+- Needs italic and extra sizes in the fonts.
+
+### 3. Edit and save Word documents
+
+- Only `word/document.xml` is rewritten. Every other part of the zip is copied unchanged.
+- Paragraphs the user didn't touch are copied byte for byte. A changed paragraph keeps its paragraph settings, and its text is written back with bold, italic and underline.
+- A paragraph holding something LiteSuite can't edit (a picture, a field, tracked changes) is read-only.
+- New blank documents.
+- **Done when** saved files open cleanly in Word or LibreOffice on a PC, with the untouched parts unchanged. The PC tests compare the zip parts; opening in Word is a check by the owner.
+
+### 4. Spreadsheets
+
+- A grid with sheet tabs; tap a cell, type in a bar at the bottom.
+- Numbers, text, percentages, dates.
+- Formulas: `+ - * /`, brackets, `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`. A formula it can't work out keeps the value the file had and is never rewritten.
+- Same save rule: change only the edited cells.
+
+### 5. PDF reading
+
+- Borrow an engine (MuPDF or Poppler) in the Alpine sandbox, driven by a helper like `lkx-gld` or `lkx-webd`: the app asks for a page and gets pixels back.
+- **Unverified.** First step is a trial on the phone: is it packaged for this Alpine, how long does a page take, how much memory. Stop and report if it's too slow.
+- The helper lives in the extras area, so it doesn't make the system image bigger.
+
+### 6. Slides
+
+- One slide per screen, swipe between them: text boxes and pictures roughly in place. No animations, no exact layout.
+
+## Testing
+
+- Sample files for each type are made by a script in `tests/`, including awkward ones: French text, curly quotes, tables, pictures, a broken zip, a huge file.
+- Open and save without changes must give back the same content.
+- A damaged or hostile file must show an error, never crash. The readers check every length and offset.
+
+## The name
+
+"LiteSuite" stays unless the brother dislikes it. *Suite bureautique* is the normal French term for an office package. Spare names: LiteDesk, LiteBureau.
+
+## Not planned
+
+Printing, real-time sharing, comments and tracked-change editing, macros, old binary Office formats, PDF editing.

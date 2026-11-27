@@ -349,7 +349,7 @@ static void layout(void)
 {
     const struct theme *t = theme_get();
     int bw = 168;
-    b_refresh = (struct wg_button){ .r = { canvas.w - 24 - bw, 20, bw, t->button_size }, .label = fetch_pid > 0 ? "Updating" : "Refresh",
+    b_refresh = (struct wg_button){ .r = { canvas.w - 24 - bw, 20, bw, t->button_size }, .label = "Refresh",
                                     .style = WG_BUTTON_FLAT };
     b_change = (struct wg_button){ .r = { canvas.w - 24 - 2 * bw - 12, 20, bw, t->button_size }, .label = "Change",
                                    .style = WG_BUTTON_FLAT };
@@ -368,6 +368,7 @@ static void draw_all(void)
 {
     const struct theme *t = theme_get();
     gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
+    k86_loading(!picking && fetch_pid > 0);
     if (picking) {
         wg_label(&canvas, 24, 24, "Choose a city", WG_TEXT_HEADING);
         wg_list_draw(&canvas, &list);
@@ -380,7 +381,8 @@ static void draw_all(void)
     wg_button_draw(&canvas, &b_change);
     wg_button_draw(&canvas, &b_refresh);
     if (!wx.ok) {
-        wg_label_centred(&canvas, canvas.w / 2, 300, fetch_pid > 0 ? "Getting the weather..." : "No weather yet", WG_TEXT_TITLE);
+        if (fetch_pid <= 0)
+            wg_label_centred(&canvas, canvas.w / 2, 300, "No weather yet", WG_TEXT_TITLE);
         if (fetch_failed)
             wg_label_centred(&canvas, canvas.w / 2, 360, "Check the Wi-Fi, then Refresh", WG_TEXT_DIM);
         k86_present(0, 0, canvas.w, canvas.h);

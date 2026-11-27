@@ -387,6 +387,8 @@ static void draw_view_scaled(void)
 
 static void draw_view(void)
 {
+    if (engine == ENGINE_NONE || engine == ENGINE_FAILED)
+        k86_loading(0);
     if (engine == ENGINE_NONE) {
         draw_message("No browser engine", "Install it in the extras area first");
         return;
@@ -396,9 +398,11 @@ static void draw_view(void)
         return;
     }
     if (!frame || !got_frame) {
-        draw_message("Starting the engine...", "The first page takes a few seconds");
+        gfx_fill_rect(&canvas, 0, BAR, canvas.w, view_h(), theme_get()->window_bg);
+        k86_loading(1);
         return;
     }
+    k86_loading(0);
     if (pinching) {
         draw_view_scaled();
         return;

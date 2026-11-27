@@ -148,6 +148,8 @@ His list, from the owner, 7 Nov 2026. Games are our own originals with our own n
 - Files draws its own bar (`draw_bar` in `apps/files/files.c`): the folder's or file's name in large type on the window background, with a round back button when there's somewhere to go up to.
 - Such an app also needs `"bare": 1` in its `kerns.json`: the opening animation draws the window before the app runs, so the call alone leaves the bar showing in the animation.
 - The tests' tap positions in those apps moved up 92 px. Checked on the PC only, not yet on the phone.
+- **Loading animation** (`kernel/loader.c`, one ring for the whole system): an app calls `k86_loading(1)` when a wait starts and `k86_loading(0)` when it ends (`SYS_LOADING` 49). The shell draws it over the middle of the app's window, so it keeps turning while the app is busy; waits under 120 ms never show it. Safe to call from a draw function. Don't write "Loading..." text or draw an app's own spinner. Used by Gallery, Files, Music, Weather, R3lay, Browser (engine start) and the setup (`loader_draw` directly).
+- **LiteSuite** (the owner's next app: an office app for reading, editing and saving documents): planned in `docs/LITESUITE-PLAN.md`, nothing built yet. It includes Files opening documents in LiteSuite.
 
 ## Next steps (checkpoint, 19 Nov 2026)
 

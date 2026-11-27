@@ -335,7 +335,8 @@ void online_draw(void)
     } else if (ntracks) {
         wg_list_draw(cv, &rlist);
     } else {
-        wg_label_centred(cv, cv->w / 2, rlist.r.y + 60, api_pid > 0 ? "Getting songs..." : "No songs yet", WG_TEXT_TITLE);
+        if (api_pid <= 0)
+            wg_label_centred(cv, cv->w / 2, rlist.r.y + 60, "No songs yet", WG_TEXT_TITLE);
         if (!api_pid && note[0] == '\0')
             wg_label_centred(cv, cv->w / 2, rlist.r.y + 110, "Check the Wi-Fi, then try Trending", WG_TEXT_DIM);
     }
@@ -370,7 +371,7 @@ static void ask(const char *url, const char *what)
     api_pid = spawn("--api", url, RESULTS_FILE);
     api_started = k86_uptime_ms();
     snprintf(heading, sizeof(heading), "%s", what);
-    snprintf(note, sizeof(note), api_pid > 0 ? "Searching..." : "Can't start");
+    snprintf(note, sizeof(note), "%s", api_pid > 0 ? "" : "Can't start");
     showing_genres = 0;
 }
 
@@ -433,6 +434,11 @@ int online_tick(void)
     rlist.pos = 0;
     snprintf(note, sizeof(note), "%s: %d songs", heading, ntracks);
     return 1;
+}
+
+int online_waiting(void)
+{
+    return api_pid > 0;
 }
 
 int online_busy(void)

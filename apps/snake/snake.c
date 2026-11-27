@@ -742,7 +742,6 @@ static void draw_splash(void)
         gfx_fill_circle(&canvas, hx, byy + 7, 16, skins[sv.skin].head);
         gfx_fill_circle(&canvas, hx + 6, byy + 3, 4, C_DARK);
     }
-    text_c(w / 2, byy + 44, "Loading", TEXT_SMALL, C_DIM);
 }
 
 static void draw_countdown(void)

@@ -67,7 +67,7 @@ static int src_channels, src_bits;
 static uint64_t pos;                            /* the next source frame to make, 32.32 */
 static uint64_t step;                           /* source frames per output frame, 32.32 */
 static int playing, draining;
-static char note[64];                           /* "Loading...", "Can't play this", or empty */
+static char note[64];                           /* "Can't play this" and the like, or empty */
 
 static int scrubbing, scrub_x;                  /* the finger on the bar */
 static uint32_t shown_sec = ~0u;                /* the second the player shows */
@@ -821,9 +821,16 @@ static void draw_list(void)
     }
 }
 
+/* The loading ring: a song on its way (or run dry), or a list of songs being fetched. */
+static void loading_show(void)
+{
+    k86_loading((stream_state == 1 && cur == STREAM_SLOT) || stream_stalled || (view == 1 && online_waiting()));
+}
+
 static void draw_all(void)
 {
     const struct theme *t = theme_get();
+    loading_show();
     gfx_fill_rect(&canvas, 0, 0, canvas.w, list.r.y, t->window_bg);
     wg_button_draw(&canvas, &b_tab_lib);
     wg_button_draw(&canvas, &b_tab_online);
@@ -911,7 +918,7 @@ static void stream_begin(const struct online_pick *pk)
     src_rate = 0;
     cur = dl_pid > 0 ? STREAM_SLOT : -1;
     stream_state = dl_pid > 0 ? 1 : 0;
-    snprintf(note, sizeof(note), dl_pid > 0 ? "Loading..." : "Can't start the download");
+    snprintf(note, sizeof(note), "%s", dl_pid > 0 ? "" : "Can't start the download");
     shown_sec = ~0u;
     set_timer();
 }
@@ -990,8 +997,9 @@ static void on_timer(void)
             k86_audio_close();
             playing = 0;
             stream_stalled = 1;
-            snprintf(note, sizeof(note), "Buffering...");
+            note[0] = '\0';
             layout();
+            loading_show();
             draw_player();
             present_player();
             set_timer();

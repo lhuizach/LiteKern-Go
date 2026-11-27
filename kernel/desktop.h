@@ -87,6 +87,8 @@ int desktop_input_key(const struct key_event *k);
 void desktop_tick(void);
 /* 1 while something is animating: the input loop mustn't sleep. */
 int desktop_busy(void);
+/* 1 while the loading ring is on show (kernel/loader.h): the loop wakes for each of its frames. */
+int desktop_loading(void);
 
 /* Hand the kernel apps' window events (Log's) to them; a window no app owns
  * (the self-tests open one) has its events logged. */

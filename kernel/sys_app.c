@@ -655,6 +655,11 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
         if (!setup_active())
             setup_start(0);
         return 0;
+    case SYS_LOADING:
+        if (!lkx_window())
+            return -EINVAL;
+        wm_set_loading(lkx_window(), a1 != 0);
+        return 0;
     case SYS_WINDOW_BARE:
         if (!lkx_window())
             return -EINVAL;

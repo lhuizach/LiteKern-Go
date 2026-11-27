@@ -31,6 +31,8 @@ int online_scroll(int x, int y, int notches);
 /* Every timer tick: 1 if something changed (draw again). online_busy() says whether to tick quickly. */
 int online_tick(void);
 int online_busy(void);
+/* 1 while a list of songs is being fetched. */
+int online_waiting(void);
 int online_wants_keyboard(void);
 /* A song the finger picked since last asked: 1 and filled. */
 int online_take_pick(struct online_pick *out);

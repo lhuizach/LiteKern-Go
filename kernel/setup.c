@@ -1,4 +1,5 @@
 /* LiteKern Go: the first-run setup (see kernel/setup.h). */
+#include "kernel/loader.h"
 #include "kernel/setup.h"
 #include "kernel/desktop.h"
 #include "kernel/errno.h"
@@ -270,16 +271,10 @@ static void bars(struct gfx_surface *s, int x, int y, int signal, uint32_t c)
     }
 }
 
-/* A loader: twelve dots round a circle, the lit one moving on (no trigonometry: the circle's points are a table). */
+/* The system's loading ring (kernel/loader.h). */
 static void spinner(struct gfx_surface *s, int cx, int cy, int r, uint32_t c)
 {
-    static const signed char sn[12] = { 0, 50, 87, 100, 87, 50, 0, -50, -87, -100, -87, -50 };
-    int head = (int)(uptime_ms() / 80) % 12;
-    for (int i = 0; i < 12; i++) {
-        int age = (head - i + 12) % 12, a = 255 - age * 20;
-        int x = cx + sn[i] * r / 100, y = cy - sn[(i + 3) % 12] * r / 100;
-        gfx_fill_circle(s, x, y, imax(2, r / 7 + (age == 0)), gfx_mix(c, 0x000000u, (uint32_t)a));
-    }
+    loader_draw(s, cx, cy, r + 2, imax(3, r / 4), c, uptime_ms());
 }
 
 static void lock_icon(struct gfx_surface *s, int x, int y, uint32_t c)

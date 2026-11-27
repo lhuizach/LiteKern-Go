@@ -562,9 +562,10 @@ static void draw_picture(void)
 static void open_picture(const struct k86_dirent *e)
 {
     const char *why = 0;
-    set_status("Opening the picture" TEXT_ELLIPSIS, 0);
-    draw_status();
-    if (picture_open(vol, path, e, &why)) {
+    k86_loading(1);
+    int failed = picture_open(vol, path, e, &why);
+    k86_loading(0);
+    if (failed) {
         set_status(why, 1);
         draw_status();
         return;

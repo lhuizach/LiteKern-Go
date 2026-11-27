@@ -277,6 +277,21 @@ static inline int k86_setup_run(void)
     return k86_call(SYS_SETUP_RUN, 0, 0, 0, 0);
 }
 
+static inline int k86_window_bare(int bare);
+
+/* LiteKern Go's loading animation: k86_loading(1) when a wait starts, k86_loading(0) when it's
+ * over. That's all: the shell draws and animates it over the window's middle, so it keeps
+ * turning while the app is busy (a wait too short to notice never shows it). Safe to call from
+ * a draw function: it only calls the shell when it changes. */
+static inline int k86_loading(int on)
+{
+    static int was = 0;
+    if (!!on == was)
+        return 0;
+    was = !!on;
+    return k86_call(SYS_LOADING, (uintptr_t)was, 0, 0, 0);
+}
+
 static inline int k86_window_bare(int bare)
 {
     return k86_call(SYS_WINDOW_BARE, (uintptr_t)bare, 0, 0, 0);

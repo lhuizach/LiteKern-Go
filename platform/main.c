@@ -165,6 +165,8 @@ static int sleep_ms(int busy)
         return 1;
     if (setup_active())
         return 12;                          /* the setup's animation */
+    if (desktop_loading())
+        return 16;                          /* the loading ring */
     uint32_t hz = plat_wake_hz();
     if (hz)
         return (int)(1000 / hz);
