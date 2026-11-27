@@ -8,8 +8,9 @@
  *
  * Never damage a file: the first save of a file LiteSuite didn't make goes to
  * a copy, "Name (edited).txt". Closing the app with changes writes them to
- * "Name (unsaved).txt". Files pushed from a PC (tools/push-doc.sh) wait in
- * /extras/inbox and are moved into Documents.
+ * "Name (unsaved).txt". Files sent from a PC (over the USB cable,
+ * lkx-usb-files, or tools/push-doc.sh) wait in /extras/inbox and are moved
+ * into Documents.
  *
  * Log lines ("user: litesuite: ...") are for the tests; they never carry
  * anything written in a document. */
@@ -24,6 +25,7 @@
 #include "sdk/kern86.h"
 
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -254,11 +256,45 @@ static void tidy_name(const char *from, char *to)
 
 static int ext_is(const char *name, const char *ext);
 
+/* Is any program holding this file open? The USB file transfer (umtprd) writes a
+ * file under its real name, and keeps it open until all of it is there. */
+static int held_open(const char *path)
+{
+    char want[PATH_MAX], link[64 + 256], to[PATH_MAX];
+    if (!realpath(path, want))
+        return 0;
+    DIR *proc = opendir("/proc");
+    if (!proc)
+        return 0;
+    int held = 0;
+    struct dirent *p, *f;
+    while (!held && (p = readdir(proc))) {
+        if (p->d_name[0] < '0' || p->d_name[0] > '9')
+            continue;
+        char fds[64];
+        snprintf(fds, sizeof(fds), "/proc/%.20s/fd", p->d_name);
+        DIR *d = opendir(fds);
+        if (!d)
+            continue;
+        while (!held && (f = readdir(d))) {
+            snprintf(link, sizeof(link), "%s/%.255s", fds, f->d_name);
+            ssize_t n = readlink(link, to, sizeof(to) - 1);
+            if (n > 0) {
+                to[n] = 0;
+                held = !strcmp(to, want);
+            }
+        }
+        closedir(d);
+    }
+    closedir(proc);
+    return held;
+}
+
 static void import_inbox(void)
 {
     const char *inbox = getenv("LKX_DOC_INBOX") ? getenv("LKX_DOC_INBOX") : INBOX;
     DIR *d = opendir(inbox);
-    int added = 0, failed = 0;
+    int added = 0, failed = 0, arriving = 0;
     if (!d)
         return;
     char docs[K86_PATH_MAX];
@@ -269,6 +305,13 @@ static void import_inbox(void)
         snprintf(from, sizeof(from), "%s/%s", inbox, e->d_name);
         if (e->d_name[0] == '.' || stat(from, &st) || !S_ISREG(st.st_mode))
             continue;
+        /* empty: the USB transfer makes the file first, then fills it */
+        if (!st.st_size)
+            continue;
+        if (held_open(from)) {
+            arriving++;
+            continue;
+        }
         size_t n = strlen(e->d_name);
         int a_word_file = n > 5 && ext_is(e->d_name + n - 5, "docx") ? 1 : 0;
         if ((uint64_t)st.st_size > (a_word_file ? WORD_LIMIT : SIZE_LIMIT) || documents_folder(docs, sizeof(docs))) {
@@ -307,6 +350,8 @@ static void import_inbox(void)
         state_save();
     if (failed)
         say("Some files from the PC couldn't be added.");
+    else if (arriving)
+        say("A file from the PC is still copying.");
     else if (added)
         say(added == 1 ? "A new file from the PC is in Documents." : "New files from the PC are in Documents.");
 }

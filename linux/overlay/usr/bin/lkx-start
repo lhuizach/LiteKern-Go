@@ -90,6 +90,11 @@ mount_extras() {
     return 1
 }
 [ -f /usr/share/litekern/disk.img ] && mount_extras
+# Files over the USB cable, into /extras (the phone only: overlay-phone). In the
+# background: it stays as long as file transfer runs.
+if [ -x /usr/bin/lkx-usb-files ] && grep -q ' /extras ' /proc/mounts; then
+    /usr/bin/lkx-usb-files start > /dev/null 2>&1 &
+fi
 
 # Compressed swap in RAM (zram), on the phone only: the browser's three processes can take 400 MB or more for
 # a page, and there is no other swap, so a heavy page used to stall. 768 MB of it holds about twice that,

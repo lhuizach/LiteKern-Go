@@ -50,3 +50,8 @@ BR2_PACKAGE_LIBCURL=y
 BR2_PACKAGE_LIBCURL_OPENSSL=y
 # A way in while there's no serial cable: ssh as root with a key (phone/authorized_keys).
 BR2_PACKAGE_DROPBEAR=y
+# Files over the cable: the PC sees the phone as a media device (MTP), next to the
+# USB network (overlay-phone/usr/bin/lkx-usb-files). patches/umtprd lets
+# Windows know it's MTP.
+BR2_PACKAGE_UMTPRD=y
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_LITEKERNX_PATH)/patches"

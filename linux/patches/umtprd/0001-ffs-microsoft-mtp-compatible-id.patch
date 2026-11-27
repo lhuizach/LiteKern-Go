@@ -1,0 +1,79 @@
+LiteKern Go: send the Microsoft OS "MTP" compatible ID in FunctionFS mode, so
+Windows treats the phone as a media device.
+
+diff -ru a/inc/usb_gadget.h b/inc/usb_gadget.h
+--- a/inc/usb_gadget.h	2026-11-27 21:01:26.145580156 +0000
++++ b/inc/usb_gadget.h	2026-11-27 21:01:26.149003193 +0000
+@@ -97,6 +97,24 @@
+ 
+ } __attribute__ ((packed)) usb_cfg;
+ 
++// Microsoft's "extended compat ID" descriptor, in FunctionFS's form
++// (include/uapi/linux/usb/functionfs.h: usb_os_desc_header and usb_ext_compat_desc).
++typedef struct _ffs_ms_compat
++{
++	uint8_t  interface;
++	uint32_t dwLength;
++	uint16_t bcdVersion;
++	uint16_t wIndex;
++	uint8_t  bCount;
++	uint8_t  reserved;
++
++	uint8_t  bFirstInterfaceNumber;
++	uint8_t  reserved1;
++	uint8_t  compatible_id[8];
++	uint8_t  sub_compatible_id[8];
++	uint8_t  reserved2[6];
++} __attribute__ ((packed)) ffs_ms_compat;
++
+ // FunctionFS mode
+ typedef struct _usb_ffs_cfg
+ {
+@@ -118,6 +136,10 @@
+ 	uint32_t ss_count;
+ #endif
+ 
++#ifndef OLD_FUNCTIONFS_DESCRIPTORS
++	uint32_t os_count;
++#endif
++
+ #ifdef CONFIG_USB_FS_SUPPORT
+ 	EndPointsDesc ep_desc_fs;
+ #endif
+@@ -130,6 +152,10 @@
+ 	SSEndPointsDesc ep_desc_ss;
+ #endif
+ 
++#ifndef OLD_FUNCTIONFS_DESCRIPTORS
++	ffs_ms_compat ms_compat;
++#endif
++
+ } __attribute__ ((packed)) usb_ffs_cfg;
+ 
+ typedef struct _ffs_strings
+diff -ru a/src/usb_gadget.c b/src/usb_gadget.c
+--- a/src/usb_gadget.c	2026-11-27 21:01:26.148444927 +0000
++++ b/src/usb_gadget.c	2026-11-27 21:01:26.149142444 +0000
+@@ -1038,6 +1038,22 @@
+ 			fill_ep_descriptor(ctx, usbctx, &usbctx->usb_ffs_config->ep_desc_ss.ep_desc_int_in,3, EP_INT_MODE | EP_IN_DIR | EP_SS_MODE);
+ #endif
+ 
++#ifndef OLD_FUNCTIONFS_DESCRIPTORS
++			// Tell Windows this interface is MTP, so it loads its own MTP driver
++			// (without it: a PTP camera, or an unknown device). The gadget's
++			// os_desc must be switched on in configfs for the PC to be sent it.
++			usbctx->usb_ffs_config->flags |= htole32(FUNCTIONFS_HAS_MS_OS_DESC);
++			usbctx->usb_ffs_config->os_count = htole32(1);
++			usbctx->usb_ffs_config->ms_compat.interface = 0;
++			usbctx->usb_ffs_config->ms_compat.dwLength = htole32(sizeof(ffs_ms_compat));
++			usbctx->usb_ffs_config->ms_compat.bcdVersion = htole16(1);
++			usbctx->usb_ffs_config->ms_compat.wIndex = htole16(4);
++			usbctx->usb_ffs_config->ms_compat.bCount = 1;
++			usbctx->usb_ffs_config->ms_compat.bFirstInterfaceNumber = 0;
++			usbctx->usb_ffs_config->ms_compat.reserved1 = 1;
++			memcpy(usbctx->usb_ffs_config->ms_compat.compatible_id, "MTP", 3);
++#endif
++
+ 			PRINT_DEBUG("init_usb_mtp_gadget :");
+ 			PRINT_DEBUG_BUF(usbctx->usb_ffs_config, sizeof(usb_ffs_cfg));
+ 

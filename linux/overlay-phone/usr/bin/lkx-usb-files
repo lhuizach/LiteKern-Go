@@ -1,0 +1,102 @@
+#!/bin/sh
+# LiteKern Go on the phone: files over the USB cable. The PC sees the phone as a
+# media device (MTP, like an Android phone) next to the USB network that
+# S45usbnet set up. umtprd (/etc/umtprd/umtprd.conf) answers the PC.
+#
+#   lkx-usb-files start    add file transfer, then stay until umtprd ends
+#   lkx-usb-files stop     back to the USB network alone
+#
+# The network is the way in to a broken phone, so it comes first: if anything
+# here fails, or umtprd ever ends, the USB device goes back to the network alone.
+# lkx-start runs this once /extras (where the files go) is mounted.
+G=/sys/kernel/config/usb_gadget/litekern
+FFS=/dev/ffs-mtp
+LOG=/tmp/lkx-usb.log
+
+say() { echo "usb-files: $*" >> $LOG; }
+bound() { [ -n "$(cat $G/UDC 2>/dev/null)" ]; }
+unbind() { if bound; then echo "" > $G/UDC; fi; }
+bind() {
+    ls /sys/class/udc 2>/dev/null | head -n 1 > $G/UDC
+    bound
+}
+# The network's address and the DHCP server that gives the PC its own: again
+# after the USB device has been put back together.
+net_up() {
+    ip addr add 172.16.42.1/24 dev usb0 2>/dev/null
+    ip link set usb0 up 2>/dev/null
+    killall udhcpd 2>/dev/null
+    udhcpd /etc/udhcpd-usb.conf 2>/dev/null
+}
+
+# The USB device as S45usbnet made it.
+network_only() {
+    unbind 2>/dev/null
+    rm -f $G/configs/c.1/ffs.mtp $G/os_desc/c.1
+    echo 0 > $G/os_desc/use 2>/dev/null
+    echo 0x00 > $G/bDeviceClass
+    echo 0x00 > $G/bDeviceSubClass
+    echo 0x00 > $G/bDeviceProtocol
+    [ -f /tmp/lkx-usb.bcd ] && cat /tmp/lkx-usb.bcd > $G/bcdDevice
+    umount $FFS 2>/dev/null
+    rmdir $G/functions/ffs.mtp 2>/dev/null
+    if bind; then say "the USB network alone"; else say "the USB device didn't start"; fi
+    net_up
+}
+
+give_up() {
+    say "$1"
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
+    network_only
+    exit 1
+}
+
+start() {
+    [ -d $G ] && [ -d $G/os_desc ] || { say "no USB device to add to"; exit 1; }
+    pidof umtprd > /dev/null && exit 0          # already running
+    [ -x /usr/sbin/umtprd ] || { say "no umtprd"; exit 1; }
+    mkdir -p /extras/inbox /extras/music || exit 1
+    pid=
+    modprobe usb_f_fs 2>/dev/null
+    mkdir -p $G/functions/ffs.mtp $FFS || { say "no FunctionFS"; exit 1; }
+    mount -t functionfs mtp $FFS || give_up "FunctionFS didn't mount"
+    umtprd > /tmp/umtprd.log 2>&1 &
+    pid=$!
+    # the other endpoints appear when umtprd has described itself
+    i=0
+    while [ ! -e $FFS/ep1 ]; do
+        kill -0 $pid 2>/dev/null && [ $i -lt 50 ] || give_up "umtprd didn't get ready"
+        usleep 100000
+        i=$((i + 1))
+    done
+    unbind
+    [ -f /tmp/lkx-usb.bcd ] || cat $G/bcdDevice > /tmp/lkx-usb.bcd
+    # Windows remembers a device by its numbers, with whether to ask it what it
+    # is: a new version number, so it asks again.
+    echo 0x0200 > $G/bcdDevice
+    echo "litekern-go" > $G/strings/0x409/serialnumber      # not the phone's own
+    # several things in one device
+    echo 0xEF > $G/bDeviceClass
+    echo 0x02 > $G/bDeviceSubClass
+    echo 0x01 > $G/bDeviceProtocol
+    # Microsoft's descriptors: which of Windows' drivers each part wants
+    echo 0xcd > $G/os_desc/b_vendor_code
+    echo MSFT100 > $G/os_desc/qw_sign
+    echo 1 > $G/os_desc/use
+    echo WINNCM > $G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id 2>/dev/null
+    [ -e $G/os_desc/c.1 ] || ln -s $G/configs/c.1 $G/os_desc/c.1 || give_up "no os_desc link"
+    ln -s $G/functions/ffs.mtp $G/configs/c.1/ffs.mtp || give_up "couldn't add file transfer"
+    bind || give_up "the USB device didn't start with file transfer"
+    net_up
+    say "file transfer is on"
+    wait $pid
+    # If umtprd ends, the kernel takes the whole USB device down with it.
+    say "umtprd ended"
+    network_only
+}
+
+case "$1" in
+start) start ;;
+stop) killall umtprd 2>/dev/null ;;
+*) echo "usage: lkx-usb-files start|stop" >&2; exit 2 ;;
+esac
