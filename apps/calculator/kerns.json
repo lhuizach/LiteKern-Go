@@ -1,6 +1,7 @@
 {
   "name": "Calculator",
   "icon": "calculator",
+  "bare": 1,
   "entry": "calculator.lkx",
   "version": "1.0",
   "order": 2,

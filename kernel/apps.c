@@ -96,7 +96,7 @@ int apps_add(const struct app *a)
 void apps_init(void)
 {
     static const struct app log_app = { "Log", "log", log_open, log_event, log_close, 0,
-                                        760, 480, 0, 0, 1 };
+                                        760, 480, 0, 0, 1, 0 };
     builtin_app_count = 0;
     lkx_register_all();
     apps_add(&log_app);

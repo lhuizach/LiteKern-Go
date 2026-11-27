@@ -1,6 +1,7 @@
 {
   "name": "Clock",
   "icon": "clock",
+  "bare": 1,
   "entry": "clock.lkx",
   "version": "1.0",
   "order": 4,

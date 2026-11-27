@@ -1,6 +1,7 @@
 {
   "name": "Traffic Racer",
   "icon": "trafficracer",
+  "bare": 1,
   "entry": "trafficracer.lkx",
   "version": "1.0",
   "order": 123,

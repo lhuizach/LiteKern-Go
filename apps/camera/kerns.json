@@ -1,6 +1,7 @@
 {
   "name": "Camera",
   "icon": "camera",
+  "bare": 1,
   "entry": "camera.lkx",
   "version": "1.0",
   "order": 9,

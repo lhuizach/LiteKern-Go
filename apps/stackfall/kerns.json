@@ -1,6 +1,7 @@
 {
   "name": "Stackfall",
   "icon": "stackfall",
+  "bare": 1,
   "entry": "stackfall.lkx",
   "version": "1.0",
   "order": 122,

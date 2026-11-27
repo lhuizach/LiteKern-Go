@@ -1,6 +1,7 @@
 {
   "name": "Music",
   "icon": "music",
+  "bare": 1,
   "entry": "music.lkx",
   "version": "1.0",
   "order": 131,

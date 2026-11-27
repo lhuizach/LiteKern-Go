@@ -1,6 +1,7 @@
 {
   "name": "Snake",
   "icon": "snake",
+  "bare": 1,
   "entry": "snake.lkx",
   "version": "1.0",
   "order": 121,

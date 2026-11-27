@@ -1,6 +1,7 @@
 {
   "name": "Melon Knife",
   "icon": "melonknife",
+  "bare": 1,
   "entry": "melonknife.lkx",
   "version": "1.0",
   "order": 133,

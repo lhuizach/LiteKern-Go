@@ -14,7 +14,7 @@
 static struct {
     char name[24], icon[24], path[PATH_MAX];
     int order;              /* "order" in kerns.json: lower comes first (default 100) */
-    int width, height, min_w, min_h, pinned;
+    int width, height, min_w, min_h, pinned, bare;
 } found[APPS_MAX];
 static int nfound;
 
@@ -104,6 +104,7 @@ static void register_json(const char *manifest_name, char *json)
     f->min_w = json_int(json, "min_width", 0);
     f->min_h = json_int(json, "min_height", 0);
     f->pinned = json_int(json, "pinned", 0);
+    f->bare = json_int(json, "bare", 0);
     nfound++;
 }
 
@@ -156,7 +157,7 @@ void lkx_register_all(void)
         typeof(found[0]) *f = &found[idx[k]];
         struct app a = { .name = f->name, .icon = f->icon, .lkx = f->path, .width = f->width,
                          .height = f->height, .min_width = f->min_w, .min_height = f->min_h,
-                         .pinned = f->pinned };
+                         .pinned = f->pinned, .bare = f->bare };
         if (apps_add(&a) == 0)
             kprintf("lkx: %s (%s)\n", f->name, f->path);
     }

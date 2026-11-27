@@ -1,6 +1,7 @@
 {
   "name": "Settings",
   "icon": "settings",
+  "bare": 1,
   "entry": "settings.lkx",
   "version": "1.0",
   "order": 3,

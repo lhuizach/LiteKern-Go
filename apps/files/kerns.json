@@ -1,6 +1,7 @@
 {
   "name": "Files",
   "icon": "files",
+  "bare": 1,
   "entry": "files.lkx",
   "version": "1.0",
   "order": 1,

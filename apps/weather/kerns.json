@@ -1,6 +1,7 @@
 {
   "name": "Weather",
   "icon": "weather",
+  "bare": 1,
   "entry": "weather.lkx",
   "version": "1.0",
   "order": 132,

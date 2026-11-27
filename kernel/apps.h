@@ -20,6 +20,7 @@ struct app {
     int width, height;      /* its window when it opens (0: a default) */
     int min_width, min_height;  /* the smallest it may be made (0: kernel/wm.h's) */
     int pinned;             /* a favourite: always in the dock (kerns.json "pinned") */
+    int bare;               /* no header bar (kerns.json "bare"): known before its opening animation */
 };
 
 #define APPS_MAX 24

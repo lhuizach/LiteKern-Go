@@ -1,6 +1,7 @@
 {
   "name": "Brickfit",
   "icon": "brickfit",
+  "bare": 1,
   "entry": "brickfit.lkx",
   "version": "1.0",
   "order": 120,

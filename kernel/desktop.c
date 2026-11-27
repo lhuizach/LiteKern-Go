@@ -4648,6 +4648,8 @@ static void launch(int i, struct gfx_rect from)
         return;
     }
     wm_set_owner(w, a);
+    if (a->bare)
+        wm_set_bare(w, 1);          /* before the animation takes its picture of the window */
     app_win[i] = w;
     app_seq[i] = ++seq;
     dock_layout(0);

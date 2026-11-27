@@ -1,6 +1,7 @@
 {
   "name": "Task Manager",
   "icon": "taskmgr",
+  "bare": 1,
   "entry": "taskmgr.lkx",
   "version": "1.0",
   "order": 7,

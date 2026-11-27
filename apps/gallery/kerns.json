@@ -1,6 +1,7 @@
 {
   "name": "Gallery",
   "icon": "gallery",
+  "bare": 1,
   "entry": "gallery.lkx",
   "version": "1.0",
   "order": 6,
