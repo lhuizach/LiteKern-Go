@@ -767,6 +767,7 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     home_vol = k86_home(home_dir);
     if (home_vol < 0)
         home_vol = -1;

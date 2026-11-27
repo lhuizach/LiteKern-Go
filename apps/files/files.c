@@ -3,8 +3,8 @@
  *
  * Browse the disks' FAT32 partitions, and create, rename and delete files
  * and folders on them. It starts at Places (the partitions the kernel found)
- * or straight in the only one. A tap opens a folder or file; the header's
- * back arrow or the phone's Back goes up. New Folder and New File are along
+ * or straight in the only one. A tap opens a folder or file; the bar's back
+ * arrow or the phone's Back goes up. New Folder and New File are along
  * the bottom; a long press on a file or folder brings up a sheet with Open,
  * Rename and Delete (F2 and Delete do the same from a keyboard).
  * Unsupported partitions are listed but won't open; read-only ones can't be
@@ -34,7 +34,10 @@
 #define MARGIN 32
 #define BAR_GAP 24
 #define SWIPE 80                        /* px sideways that turn to the next picture */
-#define BACK_ID 1
+#define BAR_H 96                        /* Files' own bar along the top: back, and where we are */
+#define BACK_D 72                       /* its round back button */
+#define NOTE_Y (BAR_H + 4)              /* the line under it: errors, a file's size */
+#define BODY_Y (NOTE_Y + wg_label_height(WG_TEXT_BODY) + 12)
 
 struct item {
     struct k86_dirent e;
@@ -282,7 +285,7 @@ static void layout(void)
 {
     const struct theme *t = theme_get();
     int w = canvas.w - 2 * MARGIN, x = MARGIN, bar_y = canvas.h - BAR_GAP - t->button_size;
-    int top = 20 + wg_label_height(WG_TEXT_BODY) + 12;
+    int top = BODY_Y;
     list.r = (struct gfx_rect){ x, top, w, (bar_y - BAR_GAP - top) / t->row_h * t->row_h };
     int bw = (w - 16) / 2;
     for (int i = 0; i < NBAR; i++)
@@ -348,21 +351,54 @@ static void update_buttons(void)
     wg_button_set_disabled(&b_new_file, !writable());
 }
 
+/* --- the bar along the top -------------------------------------------------------- */
+
+static int back_held;                   /* a finger went down on the back button */
+
+/* A viewer to close, or a folder to go up from. */
+static int can_go_up(void)
+{
+    return viewing || (vol >= 0 && (depth > 0 || nvolumes > 1));
+}
+
+static struct gfx_rect back_rect(void)
+{
+    return (struct gfx_rect){ MARGIN - 8, (BAR_H - BACK_D) / 2, BACK_D, BACK_D };
+}
+
+static void draw_bar(void)
+{
+    const struct theme *t = theme_get();
+    int x = MARGIN;
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, BAR_H, t->window_bg);
+    if (can_go_up()) {
+        struct gfx_rect b = back_rect();
+        int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        gfx_fill_round_rect(&canvas, b.x, b.y, b.w, b.h, b.w / 2, back_held ? t->button_active : t->button_bg);
+        gfx_thick_line(&canvas, cx + 5, cy - 12, cx - 7, cy, 5, t->fg);
+        gfx_thick_line(&canvas, cx - 7, cy, cx + 5, cy + 12, 5, t->fg);
+        x = b.x + b.w + 20;
+    }
+    text_draw_fit(&canvas, x, (BAR_H - text_height(TEXT_HEADING)) / 2, viewing ? view_name : folder_name(),
+                  canvas.w - x - MARGIN, TEXT_HEADING, t->fg);
+}
+
 static void draw_status(void)
 {
     const struct theme *t = theme_get();
-    gfx_fill_rect(&canvas, 0, 12, canvas.w, wg_label_height(WG_TEXT_BODY) + 16, t->window_bg);
-    if (status_error)           /* the folder's name is in the header: only errors show here */
-        wg_label_centred(&canvas, canvas.w / 2, 20, status, WG_TEXT_ERROR);
-    show((struct gfx_rect){ 0, 12, canvas.w, wg_label_height(WG_TEXT_BODY) + 16 });
+    gfx_fill_rect(&canvas, 0, BAR_H, canvas.w, BODY_Y - BAR_H, t->window_bg);
+    if (status_error)           /* the folder's name is in the bar: only errors show here */
+        wg_label_centred(&canvas, canvas.w / 2, NOTE_Y, status, WG_TEXT_ERROR);
+    show((struct gfx_rect){ 0, BAR_H, canvas.w, BODY_Y - BAR_H });
 }
 
 static void draw_all(void)
 {
     const struct theme *t = theme_get();
     gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
+    draw_bar();
     if (status_error)
-        wg_label_centred(&canvas, canvas.w / 2, 20, status, WG_TEXT_ERROR);
+        wg_label_centred(&canvas, canvas.w / 2, NOTE_Y, status, WG_TEXT_ERROR);
     update_buttons();
     wg_list_draw(&canvas, &list);
     if (!nitems)
@@ -406,20 +442,6 @@ static void draw_dirty(void)
 
 /* --- moving around ---------------------------------------------------------------- */
 
-static void show_header(void)
-{
-    struct k86_header h;
-    memset(&h, 0, sizeof(h));
-    append(h.title, viewing ? view_name : folder_name(), h.title + sizeof(h.title));
-    if (viewing || (vol >= 0 && (depth > 0 || nvolumes > 1))) {
-        h.nbuttons = 1;
-        h.buttons[0].side = 0;
-        h.buttons[0].icon = 1;              /* back */
-        h.buttons[0].id = BACK_ID;
-    }
-    k86_header(&h);
-}
-
 static void open_volume(int i)
 {
     vol = i;
@@ -433,7 +455,6 @@ static void refresh(const char *select)
 {
     status_error = 0;
     load(select);
-    show_header();
     draw_all();
 }
 
@@ -502,7 +523,8 @@ static void draw_view(void)
     char *end = info + sizeof(info);
     size_text(info, sizeof(info), (uint32_t)view_len);
     append(info + strlen(info), view_lines == 1 ? ", 1 line" : "", end);
-    wg_label_centred(&canvas, canvas.w / 2, 20, info, WG_TEXT_DIM);
+    draw_bar();
+    wg_label_centred(&canvas, canvas.w / 2, NOTE_Y, info, WG_TEXT_DIM);
     show((struct gfx_rect){ 0, 0, canvas.w, canvas.h });
 }
 
@@ -528,11 +550,12 @@ static struct gfx_rect view_rect(void)
 static void draw_picture(void)
 {
     gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, theme_get()->window_bg);
-    wg_label_centred(&canvas, canvas.w / 2, 20, status, status_error ? WG_TEXT_ERROR : WG_TEXT_DIM);
+    draw_bar();
+    wg_label_centred(&canvas, canvas.w / 2, NOTE_Y, status, status_error ? WG_TEXT_ERROR : WG_TEXT_DIM);
     wg_button_draw(&canvas, &b_lock);
     wg_button_draw(&canvas, &b_wallpaper);
     k86_present(0, 0, canvas.w, canvas.h);
-    int top = 20 + wg_label_height(WG_TEXT_BODY) + 12;
+    int top = BODY_Y;
     picture_draw(&canvas, (struct gfx_rect){ 0, top, canvas.w, b_lock.r.y - BAR_GAP - top });
 }
 
@@ -550,7 +573,6 @@ static void open_picture(const struct k86_dirent *e)
     append(view_name, e->name, view_name + sizeof(view_name));
     viewing = 2;
     status[0] = '\0';
-    show_header();
     draw_picture();
 }
 
@@ -622,7 +644,6 @@ static void open_file(const struct k86_dirent *e)
     view_top = 0;
     viewing = 1;
     k86_logf("files: view %s (%d bytes, %d lines)", e->name, n, view_lines);
-    show_header();
     draw_view();
 }
 
@@ -974,9 +995,36 @@ static void key(const struct key_event *k)
         draw_dirty();
 }
 
+/* The bar's back button; 1: the finger is its business. A sheet or dialog covers it. */
+static int bar_pointer(const struct wg_pointer *p)
+{
+    if (sheet >= 0 || dialog_for != NONE)
+        return 0;
+    struct gfx_rect b = back_rect();
+    int on = can_go_up() && p->x >= b.x - 12 && p->x < b.x + b.w + 12 && p->y >= 0 && p->y < BAR_H;
+    if (p->down && on) {
+        back_held = 1;
+        draw_bar();
+        show((struct gfx_rect){ 0, 0, canvas.w, BAR_H });
+        return 1;
+    }
+    if (!back_held)
+        return 0;
+    if (p->up) {
+        back_held = 0;
+        draw_bar();
+        show((struct gfx_rect){ 0, 0, canvas.w, BAR_H });
+        if (on)
+            go_back();
+    }
+    return 1;
+}
+
 static void pointer(const struct k86_event *ev)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
+    if (bar_pointer(&p))
+        return;
     if (viewing) {
         view_pointer(&p);
         return;
@@ -1031,6 +1079,7 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     b_new_folder = (struct wg_button){ .label = "New Folder" };
     b_new_file = (struct wg_button){ .label = "New File", .style = WG_BUTTON_SUGGESTED };
     b_wallpaper = (struct wg_button){ .label = "Set as Wallpaper", .style = WG_BUTTON_SUGGESTED };
@@ -1069,10 +1118,6 @@ int main(void)
         case K86_EVENT_SCROLL:
             if (!viewing && dialog_for == NONE && wg_list_scroll(&list, ev.x, ev.y, ev.id))
                 draw_dirty();
-            break;
-        case K86_EVENT_HEADER:
-            if (ev.id == BACK_ID)
-                go_back();
             break;
         case K86_EVENT_TIMER: {             /* the list gliding, or a finger held on a row */
             wg_list_tick(&list, k86_uptime_ms());

@@ -512,6 +512,7 @@ int main(int argc, char **argv)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     list = (struct wg_list){ .selected = -1, .hover = -1, .row = row, .last_click_row = -1 };
     wg_list_set_count(&list, NCITIES);
     load_config();

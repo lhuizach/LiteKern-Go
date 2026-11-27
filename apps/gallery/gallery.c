@@ -753,6 +753,7 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     picture_app = "gallery";
     b_lock = (struct wg_button){ .label = "Lock Screen" };
     b_wall = (struct wg_button){ .label = "Wallpaper", .style = WG_BUTTON_SUGGESTED };

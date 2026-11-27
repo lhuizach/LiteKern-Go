@@ -260,12 +260,12 @@ check "the screen saver starts after the idle time, covers the desktop, a key en
 open_app() { tap_app "$1"; }
 
 path; open_app "Calculator"; add 5 shift-equal 3 ret sleep:0.5
-SCREEN="has=ffffff@330,110,700,230" run $SHELL_BIN build-linux/test/disk.img "$P" --keyboard qwerty
+SCREEN="has=ffffff@330,60,700,480" run $SHELL_BIN build-linux/test/disk.img "$P" --keyboard qwerty
 check "Calculator runs as a Linux process: keys in, its window drawn" \
     '^desktop: open Calculator$' \
     '^user: calculator: open$' \
     '^user: calculator: 5 \+ 3 = 8$' \
-    '^screen: has ffffff in 330,110,700,230: yes$' \
+    '^screen: has ffffff in 330,60,700,480: yes$' \
     '!crashed|stopped|PANIC'
 
 # Clock (the 4th icon): its tabs along the bottom (y 1220: Alarm 120, Timer
@@ -279,9 +279,9 @@ check "Clock: the timer counts down and goes off, with a notification" \
     '^notify: Clock: Timer$' \
     '!crashed|stopped|PANIC'
 
-# The stopwatch: Start (524,532), a lap (196,532), Stop, Reset.
-path; open_app "Clock"; go 600 1220; click; add sleep:0.5; go 524 532; click; add sleep:1.2; go 196 532; click
-add sleep:0.3; go 524 532; click; add sleep:0.3; go 196 532; click; add sleep:0.3
+# The stopwatch: Start (524,440), a lap (196,440), Stop, Reset.
+path; open_app "Clock"; go 600 1220; click; add sleep:0.5; go 524 440; click; add sleep:1.2; go 196 440; click
+add sleep:0.3; go 524 440; click; add sleep:0.3; go 196 440; click; add sleep:0.3
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "Clock: the stopwatch's Start, Lap, Stop and Reset" \
     '^user: clock: stopwatch start$' \
@@ -289,17 +289,17 @@ check "Clock: the stopwatch's Start, Lap, Stop and Reset" \
     '^user: clock: stopwatch stop$' \
     '^user: clock: stopwatch reset$'
 
-# An alarm: + Add alarm (360,1088), the hour's + (186,336: an hour from now, so it can't ring during the test), Save (360,812):
+# An alarm: + Add alarm (360,1088), the hour's + (186,244: an hour from now, so it can't ring during the test), Save (360,812):
 # saved in Clock/alarms.txt. After a restart it's still there; its switch
-# (604,356) turns it off.
+# (604,264) turns it off.
 cp build/litekernx.img build-linux/test/clock.img
-path; open_app "Clock"; go 360 1088; click; add sleep:0.5; go 186 336; click; go 360 812; click; add sleep:0.5
+path; open_app "Clock"; go 360 1088; click; add sleep:0.5; go 186 244; click; go 360 720; click; add sleep:0.5
 run $SHELL_BIN build-linux/test/clock.img "$P"
 check "Clock: an alarm made and saved" \
     '^user: clock: new alarm$' \
     '^user: clock: alarm set [0-9]{2}:[0-9]{2}$' \
     '^user: clock: alarms saved \(1\): done$'
-path; open_app "Clock"; go 604 356; click; add sleep:0.5
+path; open_app "Clock"; go 604 264; click; add sleep:0.5
 run $SHELL_BIN build-linux/test/clock.img "$P"
 check "Clock: the alarm kept across a restart; its switch turns it off" \
     '^user: clock: 1 alarm$' \
@@ -324,8 +324,8 @@ check "Gallery: the pictures' grid, one opened, a swipe to the next, Delete" \
 
 # The Task Manager (the 7th icon): Calculator opened first, then Home; it
 # lists both (itself marked), with their memory; Calculator's Stop
-# (597,610) asks, Enter stops it.
-path; open_app "Calculator"; add phone_home sleep:0.8; tap_app "Task Manager"; add sleep:1.5; go 597 610; click; add sleep:0.8 ret sleep:1.5
+# (597,518) asks, Enter stops it.
+path; open_app "Calculator"; add phone_home sleep:0.8; tap_app "Task Manager"; add sleep:1.5; go 597 518; click; add sleep:0.8 ret sleep:1.5
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "Task Manager: the running apps, and Stop ends one" \
     '^user: taskmgr: open, 2 apps running$' \
@@ -469,13 +469,13 @@ check "Back and Home go home, the app kept open: Calculator comes back as it was
     '!lkx: Calculator exited|crashed|PANIC' \
     '!shell: Back \(to'
 
-# Settings (apps/settings): a list of pages from y 172, rows 88 (Wi-Fi 216,
-# Display 304, Lock Screen 392, Battery 480, Date and Time 568, About 656);
-# the header's back arrow, or Back, goes back to it. Display: the Light card
-# (530,320), saved; after a restart it's still light.
+# Settings (apps/settings): a list of pages from y 80, rows 88 (Wi-Fi 124,
+# Display 212, Lock Screen 300, Battery 388, Date and Time 476, About 564);
+# Back goes back to it. Display: the Light card
+# (530,228), saved; after a restart it's still light.
 cp build/litekernx.img build-linux/test/settings.img
-path; open_app "Settings"; go 360 304; click; add sleep:1; go 530 320; click; add sleep:1 phone_back sleep:0.8
-go 360 656; click; add sleep:0.8 phone_back sleep:0.5 phone_back sleep:1
+path; open_app "Settings"; go 360 212; click; add sleep:1; go 530 228; click; add sleep:1 phone_back sleep:0.8
+go 360 564; click; add sleep:0.8 phone_back sleep:0.5 phone_back sleep:1
 run $SHELL_BIN build-linux/test/settings.img "$P"
 check "Settings: the list of pages, Display's style saved, About, Back to the list, then Back goes home" \
     '^user: settings: page display$' \
@@ -489,10 +489,10 @@ run $SHELL_BIN build-linux/test/settings.img "sleep:0.5"
 check "Settings' choices are kept across a restart" \
     '^settings: loaded( for User)?: light, '
 
-# The PIN: Lock Screen (360,392), Set PIN (360,504: under Lock Now and Run Setup Again), 1234 twice (the
+# The PIN: Lock Screen (360,300), Set PIN (360,412: under Lock Now and Run Setup Again), 1234 twice (the
 # keyboard comes up for it). Then Power locks; a swipe up asks for the PIN.
 cp build/litekernx.img build-linux/test/pin.img
-path; open_app "Settings"; go 360 392; click; add sleep:1; go 360 504; click; add sleep:0.8 1 2 3 4 ret sleep:0.5 1 2 3 4 ret sleep:2
+path; open_app "Settings"; go 360 300; click; add sleep:1; go 360 412; click; add sleep:0.8 1 2 3 4 ret sleep:0.5 1 2 3 4 ret sleep:2
 add phone_power sleep:1.5 press:1; go 360 300; go 360 200; go 360 100; add release sleep:1 1 2 3 4 ret sleep:2
 add phone_home sleep:0.8; tap_app "Gallery"; add sleep:1.5
 run $SHELL_BIN build-linux/test/pin.img "$P" --keyboard qwerty
@@ -508,9 +508,9 @@ check "Settings sets a PIN; the lock screen then asks for it" \
     '^lock: PIN for User$' \
     '^lock: unlocked$' \
     '!refused|crashed|PANIC'
-# After a restart, it's needed to log in; then Remove PIN (530,504) takes
+# After a restart, it's needed to log in; then Remove PIN (530,412) takes
 # the PIN once, and the next start needs none.
-path; add sleep:0.6 ret sleep:0.3 1 2 3 4 ret sleep:2; open_app "Settings"; go 360 392; click; add sleep:1; go 530 504; click
+path; add sleep:0.6 ret sleep:0.3 1 2 3 4 ret sleep:2; open_app "Settings"; go 360 300; click; add sleep:1; go 530 412; click
 add sleep:0.8 1 2 3 4 ret sleep:2
 run $SHELL_BIN build-linux/test/pin.img "$P" --keyboard qwerty
 check "the PIN at the next start; Remove PIN" \
@@ -525,8 +525,8 @@ check "no PIN: the next start goes straight in" \
 
 # The machine (phase L4), with a battery and backlight of our own (folders
 # shaped like Linux's /sys): the battery in the status bar and on the Battery
-# page (360,480); Display's brightness slider (54..666 at y 247) dragged to
-# 60% writes the backlight (9 of 15); Date and Time (360,568): Paris (541).
+# page (360,388); Display's brightness slider (54..666 at y 155) dragged to
+# 60% writes the backlight (9 of 15); Date and Time (360,476): Paris (449).
 # Both are kept on the disk for the next start.
 F=build-linux/test/fake
 rm -rf $F; mkdir -p $F/ps/BAT0 $F/bl/acpi_video0
@@ -535,9 +535,9 @@ printf 'firmware\n' >$F/bl/acpi_video0/type; printf '15\n' >$F/bl/acpi_video0/ma
 printf '3\n' >$F/bl/acpi_video0/brightness
 export LKX_POWER_SUPPLY=$PWD/$F/ps LKX_BACKLIGHT=$PWD/$F/bl
 cp build/litekernx.img build-linux/test/machine.img
-path; open_app "Settings"; go 360 480; click; add sleep:1 phone_back sleep:0.5; go 360 304; click; add sleep:1
-go 176 247; add sleep:0.2 press:1; go 300 247; go 423 247; add release sleep:1 phone_back sleep:0.5
-go 360 568; click; add sleep:1; go 360 541; click; add sleep:1
+path; open_app "Settings"; go 360 388; click; add sleep:1 phone_back sleep:0.5; go 360 212; click; add sleep:1
+go 176 155; add sleep:0.2 press:1; go 300 155; go 423 155; add release sleep:1 phone_back sleep:0.5
+go 360 476; click; add sleep:1; go 360 449; click; add sleep:1
 SCREEN="has=ffffff@560,5,700,50" run $SHELL_BIN build-linux/test/machine.img "$P"
 out+=$'\n'"backlight: $(cat $F/bl/acpi_video0/brightness)"
 check "the battery in the status bar and Settings; the brightness; a time zone" \

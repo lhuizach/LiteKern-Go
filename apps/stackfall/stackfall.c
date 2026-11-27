@@ -958,6 +958,7 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     memset(&header, 0, sizeof(header));
     memcpy(header.title, "Stackfall", sizeof("Stackfall"));
     k86_header(&header);
