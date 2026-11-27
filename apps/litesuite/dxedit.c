@@ -36,6 +36,10 @@ static void add_n(struct str *s, const char *p, size_t n)
 {
     if (s->failed)
         return;
+    if (n > SIZE_MAX / 4) {                 /* a length that went below nothing */
+        s->failed = 1;
+        return;
+    }
     if (s->n + n + 1 > s->cap) {
         size_t cap = (s->n + n) * 2 + 128;
         char *v = realloc(s->v, cap);
