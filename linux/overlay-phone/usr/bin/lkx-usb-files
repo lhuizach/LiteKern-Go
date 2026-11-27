@@ -12,6 +12,7 @@
 G=/sys/kernel/config/usb_gadget/litekern
 FFS=/dev/ffs-mtp
 LOG=/tmp/lkx-usb.log
+DRIVE=/run/phone-drive
 
 say() { echo "usb-files: $*" >> $LOG; }
 bound() { [ -n "$(cat $G/UDC 2>/dev/null)" ]; }
@@ -51,11 +52,31 @@ give_up() {
     exit 1
 }
 
+# The phone's drive (Documents, Pictures...) as a folder: lkx-drivefs asks
+# lkx-shell for everything. Without it the PC's "Phone" folder is just empty.
+drive_up() {
+    if grep -q " $DRIVE " /proc/mounts; then
+        pidof lkx-drivefs > /dev/null && return
+        umount -l $DRIVE                        # its program has gone
+    fi
+    mkdir -p $DRIVE
+    [ -x /usr/bin/lkx-drivefs ] || { say "no lkx-drivefs"; return; }
+    modprobe fuse 2>/dev/null
+    lkx-drivefs /run/lkx-drive.sock $DRIVE > /tmp/lkx-drivefs.log 2>&1 &
+    i=0
+    while ! grep -q " $DRIVE " /proc/mounts && [ $i -lt 20 ]; do
+        usleep 100000
+        i=$((i + 1))
+    done
+    grep -q " $DRIVE " /proc/mounts || say "the phone's drive didn't mount"
+}
+
 start() {
     [ -d $G ] && [ -d $G/os_desc ] || { say "no USB device to add to"; exit 1; }
     pidof umtprd > /dev/null && exit 0          # already running
     [ -x /usr/sbin/umtprd ] || { say "no umtprd"; exit 1; }
     mkdir -p /extras/inbox /extras/music || exit 1
+    drive_up
     pid=
     modprobe usb_f_fs 2>/dev/null
     mkdir -p $G/functions/ffs.mtp $FFS || { say "no FunctionFS"; exit 1; }

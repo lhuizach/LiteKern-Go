@@ -22,12 +22,14 @@ M=$(ls -d "$W"/out/modules/lib/modules/*/ | head -1)
 [ -d "$M" ] || { echo "no modules in $W/out/modules: run phone/build-kernel.sh" >&2; exit 1; }
 cp -a "$M" "$O/lib/modules/"
 rm -f "$O"/lib/modules/*/build "$O"/lib/modules/*/source
-# Drivers a phone never uses (the RAM disk has to stay small, phone/README.md):
+# Drivers a phone never uses (the RAM disk has to stay small, phone/README.md). FUSE stays: the
+# phone's drive is shown to a PC through it (phone/tools/lkx-drivefs.c).
 # filesystems (btrfs, xfs, smb, ...), the firewall, USB HID, sensors, and all but the camera pipeline of the media drivers.
 VER=$(basename "$M")
-for d in fs net/netfilter net/ipv4/netfilter net/ipv6/netfilter drivers/hid; do
+for d in net/netfilter net/ipv4/netfilter net/ipv6/netfilter drivers/hid; do
     rm -rf "$O/lib/modules/$VER/kernel/$d"
 done
+find "$O/lib/modules/$VER/kernel/fs" -mindepth 1 -maxdepth 1 ! -name fuse -exec rm -rf {} +
 # Sensors: all but the accelerometer (a Bosch BMC150 on i2c 5, read by Traffic Racer for steering) and what it needs.
 find "$O/lib/modules/$VER/kernel/drivers/iio" -name "*.ko*" |
     grep -vE "/(bmc150-accel-core|bmc150-accel-i2c|industrialio-triggered-buffer|kfifo_buf)\.ko" | xargs -r rm -f
@@ -44,6 +46,8 @@ mkdir -p "$O/lib/firmware/wlan/prima"
 ln -sf ../../postmarketos/wlan/prima/WCNSS_qcom_wlan_nv.bin "$O/lib/firmware/wlan/prima/"
 mkdir -p "$O/usr/bin"
 "$OUT/host/bin/aarch64-buildroot-linux-gnu-gcc" -O2 -o "$O/usr/bin/camgrab" phone/tools/camgrab.c -lm
+"$OUT/host/bin/aarch64-buildroot-linux-gnu-gcc" -O2 -Wall -I. -D_FILE_OFFSET_BITS=64 -o "$O/usr/bin/lkx-drivefs" \
+    phone/tools/lkx-drivefs.c
 cp build/litekernx.img "$O/usr/share/litekern/disk.img"
 if [ -f phone/authorized_keys ]; then
     mkdir -p "$O/root/.ssh"

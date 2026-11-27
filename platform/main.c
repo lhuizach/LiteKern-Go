@@ -15,6 +15,7 @@
  *   --for       give up after this many seconds (tests)
  *   --keyboard  the layout, instead of the build's (the tests type US-style) */
 #include "platform/platform.h"
+#include "platform/drive.h"
 #include "kernel/apps.h"
 #include "kernel/console.h"
 #include "kernel/cursor.h"
@@ -79,11 +80,12 @@ int plat_ready(void)
  * the backend's script, the clock or the screen saver: `ms`). */
 void plat_wait(int ms)
 {
-    struct pollfd fds[1 + 32];
+    struct pollfd fds[1 + 32 + 2];
     int n = 0, bfd = be->fd();
     if (bfd >= 0)
         fds[n++] = (struct pollfd){ bfd, POLLIN, 0 };
     n += lkx_fds(fds + n, 32);
+    n += drive_fds(fds + n, 2);                 /* the PC's file requests (platform/drive.h) */
     int due = be->due_ms(), apps = lkx_next_ms();
     if (due >= 0 && due < ms)
         ms = due;
@@ -407,6 +409,7 @@ int main(int argc, char **argv)
     machine_init();
     kmsg_init();
     net_init();
+    drive_init();
     splash_progress(45);
 
     in.kbd = device_find("kbd0");
@@ -433,5 +436,5 @@ int main(int argc, char **argv)
 #endif
     ready = 1;
     for (;;)
-        idle_step(lkx_schedule());
+        idle_step(lkx_schedule() + drive_schedule());
 }
