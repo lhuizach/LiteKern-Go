@@ -931,7 +931,7 @@ static void target_name(const char *dir, const char *target, char *out, size_t r
     if (target[0] == '/')
         snprintf(out, room, "%s", target + 1);
     else
-        snprintf(out, room, "%s%s", dir, target);
+        snprintf(out, room, "%.60s%.138s", dir, target);   /* parts' names are short */
 }
 
 static int read_rels(const struct zip *z, const char *part, struct rel *rel, int max)
