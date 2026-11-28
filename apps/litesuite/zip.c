@@ -211,13 +211,17 @@ uint8_t *zip_write(const struct zip *z, const struct zip_change *change, int nch
             break;
         }
         at += skip;
+        int k = 0;
+        while (k < nchanges && !(strlen(change[k].name) == nlen && !memcmp(change[k].name, c + 46, nlen)))
+            k++;
+        if (k < nchanges && !change[k].data) {  /* left out */
+            used[k] = 1;
+            continue;
+        }
         struct entry *n = &e[count++];
         n->name = c + 46;
         n->nlen = nlen;
         n->time = le32(c + 12);
-        int k = 0;
-        while (k < nchanges && !(strlen(change[k].name) == nlen && !memcmp(change[k].name, c + 46, nlen)))
-            k++;
         if (k < nchanges) {
             used[k] = 1;
             put_new(&o, n, &change[k], work);
@@ -243,7 +247,7 @@ uint8_t *zip_write(const struct zip *z, const struct zip_change *change, int nch
         put(&o, z->data + data, n->packed);
     }
     for (int k = 0; k < nchanges && !o.failed; k++) {
-        if (used[k])
+        if (used[k] || !change[k].data)
             continue;
         struct entry *n = &e[count++];
         n->name = (const uint8_t *)change[k].name;

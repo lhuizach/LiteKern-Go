@@ -28,7 +28,8 @@ struct zip_change {
     size_t len;
 };
 
-/* A copy of z with those files replaced, or added at the end if it hadn't them.
+/* A copy of z with those files replaced, added at the end if it hadn't them, or
+ * left out (data NULL).
  * Every other file's packed bytes are copied as they are. z may be NULL: a new
  * zip of just these. malloc'd, *len bytes; NULL if it can't. */
 uint8_t *zip_write(const struct zip *z, const struct zip_change *change, int nchanges, size_t *len);

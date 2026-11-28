@@ -1,6 +1,6 @@
 # LiteSuite plan
 
-One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is checked on the PC and written to the phone (27 Nov 2026), not yet tried there by the owner. Phases 4 to 6 are not started.
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is on the phone and the owner says it all works (27 Nov 2026). Phase 4 (spreadsheets) is built and checked on the PC only. Phases 5 and 6 are not started.
 
 ## What it covers
 
@@ -124,6 +124,16 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - In a changed paragraph, Word's spell-check marks and revision numbers are dropped. Links and bookmarks are kept.
 - A document too long to show in full can't be edited.
 - Tests: `edit_test.c` (with the compiler's memory checks: random editing, damaged files, layout compared pixel for pixel with a fresh one) and `check-docx.py`, a second reader. **Not yet opened in Word or LibreOffice**, so the "done when" line above isn't met. Speed on the phone is unmeasured.
+
+## What phase 4 does
+
+- `xlsx.c` reads and writes the file, `formula.c` works formulas out, `xlfmt.c` shows numbers, dates, percentages and money, `sheetui.c` is the grid. Each sheet's XML is kept; saving writes anew only the cells that changed (and formulas whose answer moved), takes out `calcChain.xml`, asks Excel to work everything out again when it opens (`fullCalcOnLoad`), reads the new file back and writes nothing if a cell differs.
+- Tap **Edit**, tap a cell, type; Enter goes down, the tick stays. Tapping the picked cell again (or the bar) changes what's there. While typing a formula, tapping a cell puts its name in (another sheet's too). A row of buttons above the keyboard has `= + - x / ( ) :` and SUM (the phone's keyboard has no `*`). Del on a cell that isn't being typed in empties it. Undo and redo (200 steps).
+- Typed: numbers (a dot for decimals, commas for thousands), `50%`, dates as day/month/year, times, TRUE and FALSE; `'` first keeps text as text.
+- Formulas: `+ - * / ^ & %`, comparisons, brackets, cells, ranges, whole columns and rows, other sheets; SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, ROUND, ABS, INT, SQRT. English names only. Any other formula in a file shows the file's own answer, says so in the bar, and is never rewritten; typing one is refused, as is a formula that needs its own answer.
+- **Not done:** inserting or deleting rows and columns, copy and paste, fill down, changing how cells look, adding sheets, frozen headings, row heights, wrapped text, theme colours, borders, filters. Hidden rows are shown. Charts and pictures aren't shown (it says so). Array formulas and data tables are locked.
+- Limits: 10 MB, 200,000 cells.
+- Tests: `sheet_test.c` (with the compiler's memory checks: formulas, formats, typing, saving samples from `make-xlsx.py`, random editing, 3,000 damaged files, the screen hammered with random taps) and `check-xlsx.py`, a second reader. **No file made by Excel has been tried, and no saved file has been opened in Excel or LibreOffice.** Speed on the phone is unmeasured.
 
 ## Testing
 

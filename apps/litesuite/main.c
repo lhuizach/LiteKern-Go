@@ -1,6 +1,7 @@
 /* LiteSuite: LiteKern Go's app for documents (docs/LITESUITE-PLAN.md): plain
- * text (.txt, .md, .csv and anything else that is text), and Word documents
- * (.docx: docx.c reads them, dxedit.c changes them, page.c lays them out).
+ * text (.txt, .md, .csv and anything else that is text), Word documents
+ * (.docx: docx.c reads them, dxedit.c changes them, page.c lays them out) and
+ * spreadsheets (.xlsx: xlsx.c, formula.c, and sheetui.c on the screen).
  * In a Word document: tap to place the cursor; hold on a word to select it and
  * drag for more, within its paragraph.
  *
@@ -9,7 +10,7 @@
  * here (k86_take_open), and Back from one of those returns to it.
  *
  * Never damage a file: the first save of a file LiteSuite didn't make goes to
- * a copy, "Name (edited).txt" (or .docx). Closing the app with changes writes them to
+ * a copy, "Name (edited).txt" (or .docx, .xlsx). Closing the app with changes writes them to
  * "Name (unsaved).txt". Files sent from a PC (over the USB cable,
  * lkx-usb-files, or tools/push-doc.sh) wait in /extras/inbox and are moved
  * into Documents.
@@ -21,6 +22,7 @@
 #include "docx.h"
 #include "dxedit.h"
 #include "page.h"
+#include "sheetui.h"
 #include "kernel/errno.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -53,10 +55,11 @@
 #define MAX_MADE 100
 #define ROW_H 104
 #define PICK_MS 450                     /* a finger held still picks the word */
+#define KEYS 9                          /* a spreadsheet's row of formula buttons */
 
-enum page { P_HOME, P_DOC, P_WORD, P_CANT };
-enum { B_NONE, B_BACK, B_ACTION, B_NEWDOC, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_BOLD, B_ITALIC,
-       B_UNDER, B_STYLE, B_LIST, B_ROW /* + n */ };
+enum page { P_HOME, P_DOC, P_WORD, P_SHEET, P_CANT };
+enum { B_NONE, B_BACK, B_ACTION, B_NEWDOC, B_NEWSHEET, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_BOLD,
+       B_ITALIC, B_UNDER, B_STYLE, B_LIST, B_KEY /* + n */, B_ROW = B_KEY + KEYS /* + n */ };
 enum sheet { NO_SHEET, ASK_SAVE };
 enum after { AFTER_NOTHING, AFTER_VIEW, AFTER_OPEN };
 
@@ -81,7 +84,9 @@ static struct {
     struct dx_edit *edit;               /* once Edit has been tapped */
     struct dx_pos pos;                  /* the cursor in it */
     int anchor;                         /* the selection's other end in that paragraph, or -1 */
+    struct xl_book *book;               /* P_SHEET: the spreadsheet */
 } doc;
+static struct sheet_ui grid;            /* ... as it's on the screen */
 static int editing, keyboard;
 static size_t cursor;
 static int want_x = -1;                 /* up and down keep to this */
@@ -102,7 +107,7 @@ static struct wg_dialog dialog;
 static char toast[160];
 static uint32_t toast_until;
 
-static int scroll, vel, glide, pressed, dragged, press_x, press_y, press_scroll, last_y;
+static int scroll, vel, glide, pressed, dragged, press_x, press_y, press_scroll, last_y, last_x, vel_x;
 static uint32_t last_move;
 static int held;                        /* the button under the finger */
 static uint32_t down_since;             /* a finger down on a Word document's text */
@@ -388,7 +393,7 @@ static int text_width_px(void)
 
 static int tool_h(void)
 {
-    return !editing ? 0 : page == P_WORD ? 2 * TOOL_H - 12 : TOOL_H;
+    return !editing ? 0 : page == P_WORD || page == P_SHEET ? 2 * TOOL_H - 12 : TOOL_H;
 }
 
 static int view_bottom(void)
@@ -459,8 +464,6 @@ static int ext_is(const char *name, const char *ext)
 /* Why a kind of file can't be opened yet, or NULL if it may be text. */
 static const char *not_yet(const char *name)
 {
-    if (ext_is(name, "xlsx"))
-        return "LiteSuite can't open spreadsheets yet.";
     if (ext_is(name, "pptx"))
         return "LiteSuite can't open slides yet.";
     if (ext_is(name, "pdf"))
@@ -477,7 +480,8 @@ static void close_doc(void)
     dx_edit_free(doc.edit);
     page_free(doc.layout);
     docx_close(doc.word);
-    if (page == P_WORD)
+    xl_close(doc.book);
+    if (page == P_WORD || page == P_SHEET)
         page = P_HOME;
     memset(&doc, 0, sizeof(doc));
     editing = keyboard = may_pick = picking = 0;
@@ -550,6 +554,92 @@ static void open_word(const struct place *p)
              (unsigned)(k86_uptime_ms() - t0));
 }
 
+/* The spreadsheet's place on the screen, and whether it's being changed. */
+static void grid_follow(void)
+{
+    grid.area = (struct gfx_rect){ 0, BAR_H, canvas.w, view_bottom() - BAR_H };
+    grid.editing = editing;
+    grid.keyboard = editing && keyboard;
+}
+
+/* What the spreadsheet had to say, and the keyboard it asked for. */
+static void grid_after(void)
+{
+    if (editing)
+        keyboard = grid.keyboard;
+    if (grid.message) {
+        say(grid.message);
+        grid.message = 0;
+    }
+}
+
+static void show_book(struct xl_book *b)
+{
+    doc.book = b;
+    page = P_SHEET;
+    sheet_ui_init(&grid, b);
+    scroll = glide = 0;
+}
+
+static void open_sheet(const struct place *p)
+{
+    k86_loading(1);
+    draw();
+    uint32_t t0 = k86_uptime_ms();
+    const char *why = 0;
+    struct xl_book *book = 0;
+    uint8_t *bytes = malloc(SIZE_LIMIT + 1);
+    int n = bytes ? k86_read(p->vol, p->dir, p->name, bytes, SIZE_LIMIT + 1) : -ENOMEM;
+    if (n == -ENOENT) {
+        why = "It isn't there any more.";
+        for (int i = 0; i < nrecent; i++)
+            if (same_place(&recent[i], p))
+                forget_recent(i);
+    } else if (n < 0) {
+        why = n == -ENOMEM ? "There isn't enough memory." : disk_why(n);
+    } else if ((uint32_t)n > SIZE_LIMIT) {
+        why = "It's too big: LiteSuite opens spreadsheets up to 10 MB.";
+    } else {
+        uint8_t *fits = realloc(bytes, (size_t)n + 1);
+        book = xl_open(fits ? fits : bytes, (size_t)n, &why, still_here);       /* the bytes are its now */
+        bytes = 0;
+    }
+    free(bytes);
+    k86_loading(0);
+    if (!book) {
+        cant(p->name, why);
+        return;
+    }
+    doc.at = *p;
+    show_book(book);
+    list_add(recent, &nrecent, MAX_RECENT, p);
+    state_save();
+    if (book->sheet[grid.sheet].has_drawing)
+        say("Charts and pictures on this sheet aren't shown.");
+    k86_logf("litesuite: open %s (%d bytes, %d sheets, %d cells, %u ms)", p->name, n, book->nsheet, book->cells,
+             (unsigned)(k86_uptime_ms() - t0));
+}
+
+static void new_sheet(void)
+{
+    close_doc();
+    page = P_HOME;
+    size_t len = 0;
+    uint8_t *bytes = xl_blank(&len);
+    const char *why = 0;
+    struct xl_book *book = bytes ? xl_open(bytes, len, &why, 0) : 0;    /* the bytes are its now */
+    if (!book) {
+        say("There isn't enough memory.");
+        return;
+    }
+    show_book(book);
+    doc.untitled = 1;
+    doc.at.vol = home_vol;
+    snprintf(doc.at.name, sizeof(doc.at.name), "Untitled.xlsx");
+    editing = keyboard = 1;
+    k86_log("litesuite: new spreadsheet");
+}
+
 static void open_place(const struct place *at, int from_files)
 {
     struct place p = *at;               /* it may be in the recent list, which changes */
@@ -564,6 +654,10 @@ static void open_place(const struct place *at, int from_files)
     }
     if (ext_is(p.name, "docx")) {
         open_word(&p);
+        return;
+    }
+    if (ext_is(p.name, "xlsx")) {
+        open_sheet(&p);
         return;
     }
     k86_loading(1);
@@ -891,15 +985,30 @@ static void new_word(void)
 
 static int unsaved(void)
 {
+    if (page == P_SHEET)
+        return sheet_ui_dirty(&grid);
     return page == P_DOC ? buf_dirty(&doc.buf) : page == P_WORD && doc.edit && dx_dirty(doc.edit);
 }
 
 static void saved_now(void)
 {
-    if (page == P_DOC)
+    if (page == P_DOC) {
         buf_saved(&doc.buf);
-    else if (doc.edit)
+    } else if (page == P_SHEET) {
+        sheet_ui_cancel(&grid);                 /* what was thrown away, typed and all */
+        xl_saved(doc.book);
+    } else if (doc.edit) {
         dx_saved(doc.edit);
+    }
+}
+
+/* What's half typed goes in first. 0 if it can't: then nothing else should happen. */
+static int typed_in(void)
+{
+    if (page != P_SHEET || sheet_ui_commit(&grid))
+        return 1;
+    grid_after();
+    return 0;
 }
 
 #define NOT_TRUSTED (-1000)             /* the file we made didn't read back the same */
@@ -917,6 +1026,19 @@ static int write_word(const struct place *p)
     return err < 0 ? err : 0;
 }
 
+/* ... and the spreadsheet. */
+static int write_book(const struct place *p)
+{
+    k86_loading(1);
+    draw();
+    size_t len = 0;
+    uint8_t *bytes = xl_save(doc.book, &len, still_here);
+    int err = !bytes ? NOT_TRUSTED : len > SIZE_LIMIT ? -ENOSPC : k86_write(p->vol, p->dir, p->name, bytes, (uint32_t)len);
+    free(bytes);
+    k86_loading(0);
+    return err < 0 ? err : 0;
+}
+
 static const char *save_why(int err)
 {
     return err == NOT_TRUSTED ? "LiteSuite couldn't make a safe copy of this." : disk_why(err);
@@ -927,6 +1049,8 @@ static int write_to(const struct place *p, struct doc_format *format)
 {
     if (page == P_WORD)
         return write_word(p);
+    if (page == P_SHEET)
+        return write_book(p);
     size_t len = 0;
     uint8_t *bytes = doc_encode(buf_text(&doc.buf), doc.buf.len, format, &len);
     int err = !bytes ? -ENOMEM : len > 32u * 1024 * 1024 ? -ENOSPC : k86_write(p->vol, p->dir, p->name, bytes,
@@ -973,6 +1097,10 @@ static void carry_on(void)
 /* 1 when it's on the disk; 0 if it failed, or a name is being asked for first. */
 static int save(void)
 {
+    if (!typed_in()) {
+        after = AFTER_NOTHING;
+        return 0;
+    }
     if (doc.untitled) {
         ask_name("", 0);
         return 0;
@@ -1026,9 +1154,10 @@ static void save_as_named(void)
         ask_name(typed, "Give it a name.");
         return;
     }
-    if (page == P_WORD) {
-        if (!(strlen(name) > 5 && !strcmp(name + strlen(name) - 5, ".docx")))
-            strcat(name, ".docx");
+    if (page == P_WORD || page == P_SHEET) {
+        const char *ends = page == P_WORD ? ".docx" : ".xlsx";
+        if (!(strlen(name) > 5 && !strcmp(name + strlen(name) - 5, ends)))
+            strcat(name, ends);
     } else if (!strchr(name, '.')) {
         strcat(name, ".txt");
     }
@@ -1063,6 +1192,10 @@ static void rescue(void)
 {
     if (!unsaved() || (page == P_DOC && !doc.buf.len))
         return;
+    if (page == P_SHEET && !sheet_ui_commit(&grid))
+        sheet_ui_cancel(&grid);                 /* half a formula can't be kept */
+    if (!unsaved())
+        return;
     struct place to = doc.at;
     if (doc.untitled && documents_folder(to.dir, sizeof(to.dir)))
         return;
@@ -1095,21 +1228,25 @@ static struct gfx_rect button_rect(int id)
     struct gfx_rect none = { 0, 0, 0, 0 };
     if (id == B_BACK && page != P_HOME)
         return (struct gfx_rect){ MARGIN - 12, (BAR_H - BAR_D) / 2, BAR_D, BAR_D };
-    if (id == B_ACTION && (page == P_DOC || page == P_WORD)) {
+    if (id == B_ACTION && (page == P_DOC || page == P_WORD || page == P_SHEET)) {
         int w = text_width(action_label(), TEXT_BOLD) + 64;
         return (struct gfx_rect){ canvas.w - MARGIN + 12 - w, (BAR_H - BAR_D) / 2, w, BAR_D };
     }
-    if (page == P_HOME && id == B_FILES)
-        return (struct gfx_rect){ MARGIN, BAR_H + 16 + T()->row_h + 20, canvas.w - 2 * MARGIN, T()->row_h };
-    if (page == P_HOME && (id == B_NEWDOC || id == B_NEW)) {
-        int w = (canvas.w - 2 * MARGIN - 16) / 2;
-        return (struct gfx_rect){ MARGIN + (id == B_NEW ? w + 16 : 0), BAR_H + 16, w, T()->row_h };
+    if (page == P_HOME && id >= B_NEWDOC && id <= B_FILES) {
+        /* two rows of two: Document, Spreadsheet; Text file, Open from Files */
+        int w = (canvas.w - 2 * MARGIN - 16) / 2, k = id - B_NEWDOC;
+        return (struct gfx_rect){ MARGIN + (k % 2) * (w + 16), BAR_H + 16 + (k / 2) * (T()->row_h + 20), w, T()->row_h };
     }
     if (page == P_HOME && id >= B_ROW && id < B_ROW + nrecent) {
         struct gfx_rect r = { 0, BAR_H + 2 * T()->row_h + 124 + (id - B_ROW) * ROW_H, canvas.w, ROW_H };
         return r.y + r.h <= canvas.h ? r : none;
     }
-    if ((page == P_DOC || page == P_WORD) && editing && id >= B_UNDO && id <= B_RIGHT) {
+    if (page == P_SHEET && editing && id >= B_KEY && id < B_KEY + KEYS) {
+        int w = (canvas.w - 2 * MARGIN - (KEYS - 1) * 8) / KEYS, k = id - B_KEY;
+        int wider = k == KEYS - 1 ? canvas.w - 2 * MARGIN - (KEYS - 1) * (w + 8) : w;
+        return (struct gfx_rect){ MARGIN + k * (w + 8), view_bottom() + 12, wider, TOOL_H - 24 };
+    }
+    if ((page == P_DOC || page == P_WORD || page == P_SHEET) && editing && id >= B_UNDO && id <= B_RIGHT) {
         int w = (canvas.w - 2 * MARGIN - 3 * 12) / 4;
         return (struct gfx_rect){ MARGIN + (id - B_UNDO) * (w + 12), canvas.h - TOOL_H + 12, w, TOOL_H - 24 };
     }
@@ -1197,7 +1334,7 @@ static void bar_draw(void)
         chevron(b, -1, t->fg);
         x = b.x + b.w + 20;
     }
-    if (page == P_DOC || page == P_WORD) {
+    if (page == P_DOC || page == P_WORD || page == P_SHEET) {
         int dirty = unsaved(), on = !editing || dirty || doc.untitled;
         pill(B_ACTION, action_label(), editing && on ? t->accent_bg : t->button_bg,
              editing && on ? t->accent_fg : on ? t->fg : t->fg_dim);
@@ -1208,7 +1345,7 @@ static void bar_draw(void)
     }
     enum text_style st = page == P_HOME || text_width(title, TEXT_HEADING) <= right - x ? TEXT_HEADING : TEXT_BOLD;
     text_draw_fit(&canvas, x, (BAR_H - text_height(st)) / 2, title, right - x, st, t->fg);
-    if (page == P_DOC || page == P_WORD)
+    if (page == P_DOC || page == P_WORD || page == P_SHEET)
         gfx_fill_rect(&canvas, 0, BAR_H - 1, canvas.w, 1, t->border);
 }
 
@@ -1216,6 +1353,7 @@ static void home_draw(void)
 {
     const struct theme *t = T();
     pill(B_NEWDOC, "New document", t->accent_bg, t->accent_fg);
+    pill(B_NEWSHEET, "New spreadsheet", t->accent_bg, t->accent_fg);
     pill(B_NEW, "New text file", t->button_bg, t->fg);
     pill(B_FILES, "Open from Files", t->button_bg, t->fg);
     int y = BAR_H + 2 * t->row_h + 72;
@@ -1363,6 +1501,19 @@ static void word_draw(void)
          list ? t->accent_fg : t->fg);
 }
 
+static void sheet_draw(void)
+{
+    const struct theme *t = T();
+    grid_follow();
+    sheet_ui_draw(&grid, &canvas);
+    if (!editing)
+        return;
+    tools_draw(xl_can_undo(doc.book) || grid.typing, xl_can_redo(doc.book));
+    static const char *const keys[KEYS] = { "=", "+", TEXT_MINUS, TEXT_TIMES, TEXT_DIVIDE, "(", ")", ":", "SUM" };
+    for (int k = 0; k < KEYS; k++)
+        pill(B_KEY + k, keys[k], t->button_bg, t->fg);
+}
+
 static void draw(void)
 {
     const struct theme *t = T();
@@ -1373,6 +1524,8 @@ static void draw(void)
         doc_draw();
     else if (page == P_WORD)
         word_draw();
+    else if (page == P_SHEET)
+        sheet_draw();
     else
         paragraph(BAR_H + 300, cant_why, t->fg_dim);
     bar_draw();                                 /* after the text, which scrolls under it */
@@ -1381,6 +1534,8 @@ static void draw(void)
         if (w > canvas.w - 2 * MARGIN)
             w = canvas.w - 2 * MARGIN;
         int y = (page == P_DOC || page == P_WORD ? view_bottom() : canvas.h) - 76;
+        if (page == P_SHEET)
+            y = sheet_ui_bar_rect(&grid).y - 68;
         gfx_fill_round_rect(&canvas, (canvas.w - w) / 2, y, w, 56, 28, t->dialog_bg);
         text_draw_fit(&canvas, (canvas.w - w) / 2 + 24, y + (56 - text_height(TEXT_SMALL)) / 2, toast, w - 48,
                       TEXT_SMALL, t->fg);
@@ -1474,7 +1629,9 @@ static int started_by_files;            /* we were opened for a file: Back from 
 /* The bar's arrow. */
 static int go_back(void)
 {
-    if ((page == P_DOC || page == P_WORD) && editing) {
+    if ((page == P_DOC || page == P_WORD || page == P_SHEET) && editing) {
+        if (!typed_in())
+            return 0;
         if (unsaved()) {
             ask_about_changes(AFTER_VIEW);
         } else if (doc.untitled) {
@@ -1526,6 +1683,10 @@ static int press_button(int id)
     if (id == B_ACTION) {
         if (!editing && page == P_WORD) {
             word_edit();
+        } else if (!editing && page == P_SHEET) {
+            editing = 1;
+            keyboard = 0;                       /* it comes with a tap on a cell */
+            k86_log("litesuite: editing");
         } else if (!editing) {
             editing = keyboard = 1;
             /* the cursor starts where you're reading, not off the screen */
@@ -1538,6 +1699,9 @@ static int press_button(int id)
     } else if (id == B_NEWDOC) {
         started_by_files = 0;
         new_word();
+    } else if (id == B_NEWSHEET) {
+        started_by_files = 0;
+        new_sheet();
     } else if (id == B_NEW) {
         started_by_files = 0;
         new_doc();
@@ -1546,6 +1710,21 @@ static int press_button(int id)
     } else if (id >= B_ROW && id < B_ROW + nrecent) {
         started_by_files = 0;
         open_place(&recent[id - B_ROW], 0);
+    } else if (page == P_SHEET && ((id >= B_UNDO && id <= B_RIGHT) || (id >= B_KEY && id < B_KEY + KEYS))) {
+        grid_follow();
+        if (id == B_UNDO || id == B_REDO) {
+            sheet_ui_history(&grid, id == B_REDO);
+        } else if (id == B_LEFT || id == B_RIGHT) {
+            sheet_ui_key(&grid, id == B_LEFT ? KEY_LEFT : KEY_RIGHT);
+        } else {
+            static const char *const put[KEYS - 1] = { "=", "+", "-", "*", "/", "(", ")", ":" };
+            grid.keyboard = keyboard = 1;
+            if (id == B_KEY + KEYS - 1)
+                sheet_ui_sum(&grid);
+            else
+                sheet_ui_insert(&grid, put[id - B_KEY]);
+        }
+        grid_after();
     } else if (page == P_WORD && (id == B_UNDO || id == B_REDO)) {
         word_history(id == B_REDO);
     } else if (page == P_WORD && (id == B_LEFT || id == B_RIGHT)) {
@@ -1607,8 +1786,13 @@ static int pointer(const struct k86_event *ev)
         dragged = 0;
         press_x = p.x;
         press_y = last_y = p.y;
+        last_x = p.x;
         press_scroll = scroll;
-        vel = 0;
+        vel = vel_x = 0;
+        if (page == P_SHEET) {
+            grid_follow();
+            sheet_ui_drag_start(&grid, p.x, p.y);
+        }
         last_move = ev->time_ms;
         picking = 0;
         may_pick = !held && page == P_WORD && editing && p.y >= BAR_H && p.y < view_bottom();
@@ -1625,7 +1809,8 @@ static int pointer(const struct k86_event *ev)
             draw();
             return 0;
         }
-        if (!dragged && (abs(p.y - press_y) > TAP_SLOP || abs(p.x - press_x) > 3 * TAP_SLOP)) {
+        if (!dragged && (abs(p.y - press_y) > TAP_SLOP ||
+                         abs(p.x - press_x) > (page == P_SHEET ? 1 : 3) * TAP_SLOP)) {
             dragged = 1;
             may_pick = 0;
             if (held) {
@@ -1633,7 +1818,17 @@ static int pointer(const struct k86_event *ev)
                 draw();
             }
         }
-        if (dragged && (page == P_DOC || page == P_WORD)) {
+        if (dragged && page == P_SHEET) {         /* a spreadsheet goes both ways */
+            int dt = ev->time_ms - last_move ? (int)(ev->time_ms - last_move) : 1;
+            grid_follow();
+            sheet_ui_drag(&grid, p.x - last_x, p.y - last_y);
+            vel = (p.y - last_y) * 256 * GLIDE_MS / dt;
+            vel_x = (p.x - last_x) * 256 * GLIDE_MS / dt;
+            last_x = p.x;
+            last_y = p.y;
+            last_move = ev->time_ms;
+            draw();
+        } else if (dragged && (page == P_DOC || page == P_WORD)) {
             uint32_t dt = ev->time_ms - last_move ? ev->time_ms - last_move : 1;
             vel = (last_y - p.y) * 256 * GLIDE_MS / (int)dt;
             last_y = p.y;
@@ -1650,7 +1845,8 @@ static int pointer(const struct k86_event *ev)
     if (picking) {
         picking = 0;
     } else if (dragged) {
-        glide = (page == P_DOC || page == P_WORD) && ev->time_ms - last_move < 80 && abs(vel) > 256;
+        glide = (page == P_DOC || page == P_WORD || page == P_SHEET) && ev->time_ms - last_move < 80 &&
+                (abs(vel) > 256 || (page == P_SHEET && abs(vel_x) > 256));
     } else if (id) {
         if (inside(button_rect(id), p.x, p.y))
             end = press_button(id);
@@ -1661,6 +1857,15 @@ static int pointer(const struct k86_event *ev)
         keyboard = 1;
     } else if (page == P_WORD && editing && p.y >= BAR_H && p.y < view_bottom()) {
         word_tap(p.x, p.y);
+    } else if (page == P_SHEET && p.y >= BAR_H && p.y < view_bottom()) {
+        grid_follow();
+        int had = grid.keyboard;
+        sheet_ui_tap(&grid, p.x, p.y);
+        grid_after();
+        if (!had && editing && keyboard) {
+            grid_follow();                      /* the keyboard will cover some cells */
+            sheet_ui_show(&grid);
+        }
     }
     if (!end)
         draw();
@@ -1684,13 +1889,21 @@ static int key(const struct key_event *k)
     }
     if (k->key == KEY_ESC) {                    /* the phone's Back: the keyboard first */
         int end = 0;
-        if ((page == P_DOC || page == P_WORD) && editing && keyboard)
+        if ((page == P_DOC || page == P_WORD || page == P_SHEET) && editing && keyboard)
             keyboard = 0;
         else
             end = go_back();
         if (!end)
             draw();
         return end;
+    }
+    if (page == P_SHEET) {
+        grid_follow();
+        if (!sheet_ui_key(&grid, k->key) && editing && text_typable(k->ascii) && !(k->mods & (MOD_CTRL | MOD_ALT)))
+            sheet_ui_type(&grid, text_codepoint(k->ascii));
+        grid_after();
+        draw();
+        return 0;
     }
     if (page == P_WORD && editing) {
         uint32_t c = 0;
@@ -1814,7 +2027,15 @@ static void timer(void)
         if (pressed && !dragged && (picking = word_pick()))
             redraw = 1;
     }
-    if (glide) {
+    if (glide && page == P_SHEET) {
+        grid_follow();
+        sheet_ui_drag(&grid, vel_x / 256, vel / 256);
+        vel = vel * 15 / 16;
+        vel_x = vel_x * 15 / 16;
+        if (abs(vel) < 200 && abs(vel_x) < 200)
+            glide = 0;
+        redraw = 1;
+    } else if (glide) {
         scroll_to(scroll + vel / 256);
         vel = vel * 15 / 16;
         if (abs(vel) < 200)
@@ -1859,7 +2080,8 @@ int main(void)
 
     for (;;) {
         struct k86_event ev;
-        int typing = naming || ((page == P_DOC || page == P_WORD) && editing && keyboard && sheet == NO_SHEET);
+        int typing = naming || ((page == P_DOC || page == P_WORD || page == P_SHEET) && editing && keyboard &&
+                                sheet == NO_SHEET);
         k86_back_wanted(page != P_HOME || naming || sheet != NO_SHEET);
         k86_keyboard_wanted(typing);
         timer_follow();
@@ -1871,6 +2093,10 @@ int main(void)
         case K86_EVENT_KEY:     end = key(&ev.key); break;
         case K86_EVENT_TIMER:   timer(); break;
         case K86_EVENT_SCROLL:
+            if (page == P_SHEET) {
+                grid_follow();
+                sheet_ui_drag(&grid, 0, -ev.id * 120);
+            }
             scroll_to(scroll + ev.id * 120);
             draw();
             break;
@@ -1895,6 +2121,11 @@ int main(void)
                     show_cursor();
                 else
                     scroll_to(scroll);
+            }
+            if (page == P_SHEET) {
+                grid_follow();
+                if (editing && keyboard)
+                    sheet_ui_show(&grid);
             }
             if (page == P_DOC) {
                 if (wider)

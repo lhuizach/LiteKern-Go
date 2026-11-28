@@ -47,6 +47,7 @@ APP_SDK  := $(LBUILD)/sdk/sdk.o $(LBUILD)/sdk/audio.o $(LBUILD)/sdk/sfx.o $(LBUI
             $(patsubst %,$(LBUILD)/kernel/%.o,gfx widget theme text inflate) $(LBUILD)/gen/uifont.o
 APP_LIBS_camera := -pthread -lm      # the preview uses all four cores
 APP_EXTRA_litesuite := $(LBUILD)/gen/docfont.o $(LBUILD)/kernel/deflate.o
+APP_LIBS_litesuite := -lm
 APP_BINS := $(foreach p,$(APP_DIRS),$(LBUILD)/apps/$(notdir $(p))/$(notdir $(p)))
 ifneq ($(SELFTEST),)
 CFLAGS += -DLKX_SELFTEST_$(shell echo $(SELFTEST) | tr a-z A-Z)
