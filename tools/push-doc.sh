@@ -7,7 +7,7 @@
 # They wait in /extras/inbox; the next time LiteSuite opens (or goes to its first page) it moves
 # them into the Documents folder and lists them under Recent. Nothing on the phone is written over:
 # a second "essay.txt" becomes "essay (new).txt". Text files and Excel spreadsheets (.xlsx) go up to
-# 10 MB each, Word documents (.docx) up to 30 MB.
+# 10 MB each, Word documents (.docx) and PDFs up to 30 MB.
 set -euo pipefail
 [ $# -ge 1 ] || { echo "usage: bash tools/push-doc.sh FILE..." >&2; exit 2; }
 KEY=${LKX_PHONE_KEY:-$HOME/.ssh/litekern-phone}
@@ -17,7 +17,7 @@ SSH=(ssh -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -
 sent=0
 for f in "$@"; do
     [ -f "$f" ] || { echo "skip (not a file): $f" >&2; continue; }
-    case "${f,,}" in *.docx) limit=30 ;; *) limit=10 ;; esac
+    case "${f,,}" in *.docx|*.pdf) limit=30 ;; *) limit=10 ;; esac
     [ "$(stat -c %s "$f")" -le $((limit * 1024 * 1024)) ] || { echo "skip (over $limit MB): $f" >&2; continue; }
     base=$(basename "$f")
     printf 'copy: %s\n' "$base"
