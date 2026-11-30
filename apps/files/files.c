@@ -508,7 +508,7 @@ static void set_wallpaper(int where)
 /* A document LiteSuite opens: a Word document, or named as text, or text inside. */
 static int a_document(const struct k86_dirent *e)
 {
-    static const char *const kinds[] = { "txt", "md", "csv", "docx", "xlsx" };
+    static const char *const kinds[] = { "txt", "md", "csv", "docx", "xlsx", "pdf" };
     const char *dot = 0;
     for (const char *p = e->name; *p; p++)
         if (*p == '.')

@@ -41,3 +41,10 @@ rm -rf build-linux/litesuite-test/saved-xlsx
 mkdir -p build-linux/litesuite-test/saved-xlsx
 build-linux/litesuite-test/sheet_test build-linux/litesuite-test/xlsx build-linux/litesuite-test/saved-xlsx
 python3 tests/litesuite/check-xlsx.py build-linux/litesuite-test/saved-xlsx
+
+# PDF reading, with a stand-in for MuPDF's tool
+gcc -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -D_GNU_SOURCE -Iapps/litesuite \
+    tests/litesuite/pdf_test.c apps/litesuite/pdf.c -o build-linux/litesuite-test/pdf_test
+install -m 755 tests/litesuite/fake-mutool.py build-linux/litesuite-test/fake-mutool.py
+sed -i 's/\r$//' build-linux/litesuite-test/fake-mutool.py
+LKX_PDF_TOOL=$PWD/build-linux/litesuite-test/fake-mutool.py build-linux/litesuite-test/pdf_test

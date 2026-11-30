@@ -44,7 +44,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Text files (open, edit, save) | Done (owner, 27 Nov) | None. |
 | Word reading and editing (`.docx`) | Done (owner, 27 Nov) | None. |
 | Spreadsheets (`.xlsx`) | Done (owner, 30 Nov; small files are smooth) | Large files not tried. |
-| PDF reading | Started (30 Nov): first trial passed on a made-up PDF, MuPDF faster | Try real PDFs, then build the helper and viewer. See [LITESUITE-PLAN.md](LITESUITE-PLAN.md). |
+| PDF reading | Built (30 Nov): viewer checked on the PC, not on the phone yet | Push LiteSuite and Files to the phone (owner's yes), try real PDFs. See [LITESUITE-PLAN.md](LITESUITE-PLAN.md). |
 | Slides | Planned, later phase | Not started. |
 
 ## Camera

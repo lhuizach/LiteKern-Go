@@ -1,7 +1,8 @@
 /* LiteSuite: LiteKern Go's app for documents (docs/LITESUITE-PLAN.md): plain
  * text (.txt, .md, .csv and anything else that is text), Word documents
- * (.docx: docx.c reads them, dxedit.c changes them, page.c lays them out) and
- * spreadsheets (.xlsx: xlsx.c, formula.c, and sheetui.c on the screen).
+ * (.docx: docx.c reads them, dxedit.c changes them, page.c lays them out),
+ * spreadsheets (.xlsx: xlsx.c, formula.c, and sheetui.c on the screen) and
+ * PDFs, to read only (pdf.c: MuPDF's tool in the sandbox draws each page).
  * In a Word document: tap to place the cursor; hold on a word to select it and
  * drag for more, within its paragraph.
  *
@@ -22,6 +23,7 @@
 #include "docx.h"
 #include "dxedit.h"
 #include "page.h"
+#include "pdf.h"
 #include "sheetui.h"
 #include "kernel/errno.h"
 #include "kernel/text.h"
@@ -56,10 +58,12 @@
 #define ROW_H 104
 #define PICK_MS 450                     /* a finger held still picks the word */
 #define KEYS 9                          /* a spreadsheet's row of formula buttons */
+#define PDF_TICK_MS 60
+#define SWIPE 120                       /* a PDF one screen wide: this far sideways turns the page */
 
-enum page { P_HOME, P_DOC, P_WORD, P_SHEET, P_CANT };
+enum page { P_HOME, P_DOC, P_WORD, P_SHEET, P_PDF, P_CANT };
 enum { B_NONE, B_BACK, B_ACTION, B_NEWDOC, B_NEWSHEET, B_NEW, B_FILES, B_UNDO, B_REDO, B_LEFT, B_RIGHT, B_BOLD,
-       B_ITALIC, B_UNDER, B_STYLE, B_LIST, B_KEY /* + n */, B_ROW = B_KEY + KEYS /* + n */ };
+       B_ITALIC, B_UNDER, B_STYLE, B_LIST, B_PREV, B_NEXT, B_ZOOM, B_KEY /* + n */, B_ROW = B_KEY + KEYS /* + n */ };
 enum sheet { NO_SHEET, ASK_SAVE };
 enum after { AFTER_NOTHING, AFTER_VIEW, AFTER_OPEN };
 
@@ -87,6 +91,8 @@ static struct {
     struct xl_book *book;               /* P_SHEET: the spreadsheet */
 } doc;
 static struct sheet_ui grid;            /* ... as it's on the screen */
+static struct pdf pdf;                  /* P_PDF */
+static int ring;                        /* the loading ring is on for a PDF */
 static int editing, keyboard;
 static size_t cursor;
 static int want_x = -1;                 /* up and down keep to this */
@@ -330,8 +336,8 @@ static void import_inbox(void)
             continue;
         }
         size_t n = strlen(e->d_name);
-        int a_word_file = n > 5 && ext_is(e->d_name + n - 5, "docx") ? 1 : 0;
-        if ((uint64_t)st.st_size > (a_word_file ? WORD_LIMIT : SIZE_LIMIT) || documents_folder(docs, sizeof(docs))) {
+        int a_big_kind = (n > 5 && ext_is(e->d_name + n - 5, "docx")) || (n > 4 && ext_is(e->d_name + n - 4, "pdf"));
+        if ((uint64_t)st.st_size > (a_big_kind ? WORD_LIMIT : SIZE_LIMIT) || documents_folder(docs, sizeof(docs))) {
             failed++;
             continue;
         }
@@ -393,6 +399,8 @@ static int text_width_px(void)
 
 static int tool_h(void)
 {
+    if (page == P_PDF)
+        return TOOL_H;                          /* the page buttons, always */
     return !editing ? 0 : page == P_WORD || page == P_SHEET ? 2 * TOOL_H - 12 : TOOL_H;
 }
 
@@ -466,8 +474,6 @@ static const char *not_yet(const char *name)
 {
     if (ext_is(name, "pptx"))
         return "LiteSuite can't open slides yet.";
-    if (ext_is(name, "pdf"))
-        return "LiteSuite can't open PDFs yet.";
     if (ext_is(name, "doc") || ext_is(name, "xls") || ext_is(name, "ppt"))
         return "LiteSuite can't open old Office files. Save it as a newer one on a PC.";
     return 0;
@@ -477,11 +483,13 @@ static void close_doc(void)
 {
     if (page == P_DOC)
         buf_free(&doc.buf);
+    if (page == P_PDF)
+        pdf_close(&pdf);
     dx_edit_free(doc.edit);
     page_free(doc.layout);
     docx_close(doc.word);
     xl_close(doc.book);
-    if (page == P_WORD || page == P_SHEET)
+    if (page == P_WORD || page == P_SHEET || page == P_PDF)
         page = P_HOME;
     memset(&doc, 0, sizeof(doc));
     editing = keyboard = may_pick = picking = 0;
@@ -620,6 +628,86 @@ static void open_sheet(const struct place *p)
              (unsigned)(k86_uptime_ms() - t0));
 }
 
+static void open_pdf(const struct place *p)
+{
+    if (!pdf_available()) {
+        cant(p->name, "Reading PDFs isn't set up on this phone.");
+        return;
+    }
+    k86_loading(1);
+    draw();
+    const char *why = 0;
+    uint8_t *bytes = malloc(WORD_LIMIT + 1);
+    int n = bytes ? k86_read(p->vol, p->dir, p->name, bytes, WORD_LIMIT + 1) : -ENOMEM;
+    if (n == -ENOENT) {
+        why = "It isn't there any more.";
+        for (int i = 0; i < nrecent; i++)
+            if (same_place(&recent[i], p))
+                forget_recent(i);
+    } else if (n < 0) {
+        why = n == -ENOMEM ? "There isn't enough memory." : disk_why(n);
+    } else if ((uint32_t)n > WORD_LIMIT) {
+        why = "It's too big: LiteSuite opens PDFs up to 30 MB.";
+    } else if (n < 5 || memcmp(bytes, "%PDF-", 5)) {
+        why = "This isn't a PDF.";
+    } else {
+        pdf_open(&pdf, bytes, (size_t)n, canvas.w, k86_uptime_ms(), &why);
+    }
+    free(bytes);
+    k86_loading(0);
+    if (why) {
+        cant(p->name, why);
+        return;
+    }
+    doc.at = *p;
+    page = P_PDF;
+    k86_logf("litesuite: reading %s (%d bytes)", p->name, n);
+}
+
+/* What the PDF tool has done since last time. 1 if the screen should be drawn again. */
+static int pdf_follow(void)
+{
+    if (page != P_PDF)
+        return 0;
+    const char *why = 0;
+    switch (pdf_tick(&pdf, k86_uptime_ms(), &why)) {
+    case PDF_COUNTED:
+        list_add(recent, &nrecent, MAX_RECENT, &doc.at);
+        state_save();
+        k86_logf("litesuite: open %s (%d pages)", doc.at.name, pdf.pages);
+        return 1;
+    case PDF_PAGE:
+        k86_logf("litesuite: page %d of %d (%d x %d, %u ms)", pdf.shown_page, pdf.pages, pdf.w, pdf.h,
+                 (unsigned)(k86_uptime_ms() - pdf.started));
+        return 1;
+    case PDF_PAGE_FAILED:
+        k86_logf("litesuite: page %d couldn't be drawn", pdf.page);
+        say("That page couldn't be shown.");
+        return 1;
+    case PDF_CANT: {
+        char name[K86_NAME_MAX];
+        snprintf(name, sizeof(name), "%s", doc.at.name);
+        int from_files = doc.from_files;
+        close_doc();
+        doc.from_files = from_files;
+        cant(name, why);
+        return 1;
+    }
+    default:
+        return 0;
+    }
+}
+
+/* The loading ring turns while a page is being drawn. */
+static void ring_follow(void)
+{
+    int want = page == P_PDF && pdf_busy(&pdf);
+    if (want != ring) {
+        ring = want;
+        k86_loading(want);
+    }
+}
+
 static void new_sheet(void)
 {
     close_doc();
@@ -658,6 +746,10 @@ static void open_place(const struct place *at, int from_files)
     }
     if (ext_is(p.name, "xlsx")) {
         open_sheet(&p);
+        return;
+    }
+    if (ext_is(p.name, "pdf")) {
+        open_pdf(&p);
         return;
     }
     k86_loading(1);
@@ -1232,6 +1324,12 @@ static struct gfx_rect button_rect(int id)
         int w = text_width(action_label(), TEXT_BOLD) + 64;
         return (struct gfx_rect){ canvas.w - MARGIN + 12 - w, (BAR_H - BAR_D) / 2, w, BAR_D };
     }
+    if (page == P_PDF && id >= B_PREV && id <= B_ZOOM) {
+        /* Prev and Next either side of "2 / 5", then Zoom */
+        int w = 150, y = canvas.h - TOOL_H + 12;
+        int x = id == B_PREV ? MARGIN : id == B_NEXT ? canvas.w - MARGIN - 2 * w - 16 : canvas.w - MARGIN - w;
+        return (struct gfx_rect){ x, y, w, TOOL_H - 24 };
+    }
     if (page == P_HOME && id >= B_NEWDOC && id <= B_FILES) {
         /* two rows of two: Document, Spreadsheet; Text file, Open from Files */
         int w = (canvas.w - 2 * MARGIN - 16) / 2, k = id - B_NEWDOC;
@@ -1341,11 +1439,11 @@ static void bar_draw(void)
         right = button_rect(B_ACTION).x - 16;
         snprintf(title, sizeof(title), "%s%s", dirty ? TEXT_BULLET " " : "", doc.at.name);
     } else {
-        snprintf(title, sizeof(title), "%s", page == P_CANT ? cant_name : "LiteSuite");
+        snprintf(title, sizeof(title), "%s", page == P_CANT ? cant_name : page == P_PDF ? doc.at.name : "LiteSuite");
     }
     enum text_style st = page == P_HOME || text_width(title, TEXT_HEADING) <= right - x ? TEXT_HEADING : TEXT_BOLD;
     text_draw_fit(&canvas, x, (BAR_H - text_height(st)) / 2, title, right - x, st, t->fg);
-    if (page == P_DOC || page == P_WORD || page == P_SHEET)
+    if (page == P_DOC || page == P_WORD || page == P_SHEET || page == P_PDF)
         gfx_fill_rect(&canvas, 0, BAR_H - 1, canvas.w, 1, t->border);
 }
 
@@ -1514,6 +1612,35 @@ static void sheet_draw(void)
         pill(B_KEY + k, keys[k], t->button_bg, t->fg);
 }
 
+static void pdf_draw(void)
+{
+    const struct theme *t = T();
+    struct gfx_surface desk = gfx_sub(&canvas, (struct gfx_rect){ 0, BAR_H, canvas.w, view_bottom() - BAR_H });
+    gfx_fill_rect(&desk, 0, 0, desk.w, desk.h, 0x5e5c64u);
+    if (pdf.px) {
+        /* a picture smaller than the view sits in its middle */
+        int left = pdf.w < desk.w ? (desk.w - pdf.w) / 2 : -pdf.x;
+        int top = pdf.h < desk.h ? (desk.h - pdf.h) / 2 : -pdf.y;
+        int x0 = left > 0 ? left : 0, x1 = left + pdf.w < desk.w ? left + pdf.w : desk.w;
+        for (int y = top > 0 ? top : 0; x1 > x0 && y < desk.h && y < top + pdf.h; y++)
+            memcpy(desk.px + (size_t)y * (size_t)desk.stride + x0,
+                   pdf.px + (size_t)(y - top) * (size_t)pdf.w + (x0 - left), (size_t)(x1 - x0) * sizeof(*desk.px));
+    }
+    int y = view_bottom();
+    gfx_fill_rect(&canvas, 0, y, canvas.w, TOOL_H, t->headerbar_bg);
+    gfx_fill_rect(&canvas, 0, y, canvas.w, 1, t->headerbar_border);
+    pill(B_PREV, "Prev",t->button_bg, pdf.page > 1 ? t->fg : t->fg_dim);
+    pill(B_NEXT, "Next", t->button_bg, pdf.page < pdf.pages ? t->fg : t->fg_dim);
+    pill(B_ZOOM, pdf.zoom > 1 ? "Fit" : "Zoom", pdf.zoom > 1 ? t->accent_bg : t->button_bg,
+         pdf.zoom > 1 ? t->accent_fg : t->fg);
+    char where[32] = "";
+    if (pdf.pages)
+        snprintf(where, sizeof(where), "%d / %d", pdf.page, pdf.pages);
+    int from = button_rect(B_PREV).x + button_rect(B_PREV).w, to = button_rect(B_NEXT).x;
+    text_draw(&canvas, (from + to - text_width(where, TEXT_BOLD)) / 2, y + (TOOL_H - text_height(TEXT_BOLD)) / 2, where,
+              TEXT_BOLD, t->fg);
+}
+
 static void draw(void)
 {
     const struct theme *t = T();
@@ -1526,6 +1653,8 @@ static void draw(void)
         word_draw();
     else if (page == P_SHEET)
         sheet_draw();
+    else if (page == P_PDF)
+        pdf_draw();
     else
         paragraph(BAR_H + 300, cant_why, t->fg_dim);
     bar_draw();                                 /* after the text, which scrolls under it */
@@ -1533,7 +1662,7 @@ static void draw(void)
         int w = text_width(toast, TEXT_SMALL) + 48;
         if (w > canvas.w - 2 * MARGIN)
             w = canvas.w - 2 * MARGIN;
-        int y = (page == P_DOC || page == P_WORD ? view_bottom() : canvas.h) - 76;
+        int y = (page == P_DOC || page == P_WORD || page == P_PDF ? view_bottom() : canvas.h) - 76;
         if (page == P_SHEET)
             y = sheet_ui_bar_rect(&grid).y - 68;
         gfx_fill_round_rect(&canvas, (canvas.w - w) / 2, y, w, 56, 28, t->dialog_bg);
@@ -1707,6 +1836,10 @@ static int press_button(int id)
         new_doc();
     } else if (id == B_FILES) {
         k86_app_open("Files");
+    } else if (id == B_PREV || id == B_NEXT) {
+        pdf_goto(&pdf, pdf.page + (id == B_NEXT ? 1 : -1));
+    } else if (id == B_ZOOM) {
+        pdf_set_zoom(&pdf, pdf.zoom > 1 ? 1 : 2);
     } else if (id >= B_ROW && id < B_ROW + nrecent) {
         started_by_files = 0;
         open_place(&recent[id - B_ROW], 0);
@@ -1828,6 +1961,11 @@ static int pointer(const struct k86_event *ev)
             last_y = p.y;
             last_move = ev->time_ms;
             draw();
+        } else if (dragged && page == P_PDF) {    /* both ways */
+            pdf_pan(&pdf, p.x - last_x, p.y - last_y, canvas.w, view_bottom() - BAR_H);
+            last_x = p.x;
+            last_y = p.y;
+            draw();
         } else if (dragged && (page == P_DOC || page == P_WORD)) {
             uint32_t dt = ev->time_ms - last_move ? ev->time_ms - last_move : 1;
             vel = (last_y - p.y) * 256 * GLIDE_MS / (int)dt;
@@ -1844,6 +1982,9 @@ static int pointer(const struct k86_event *ev)
     held = B_NONE;
     if (picking) {
         picking = 0;
+    } else if (dragged && page == P_PDF && pdf.zoom == 1 && press_y >= BAR_H && abs(p.x - press_x) > SWIPE &&
+               abs(p.x - press_x) > 2 * abs(p.y - press_y)) {
+        pdf_goto(&pdf, pdf.page + (p.x < press_x ? 1 : -1));
     } else if (dragged) {
         glide = (page == P_DOC || page == P_WORD || page == P_SHEET) && ev->time_ms - last_move < 80 &&
                 (abs(vel) > 256 || (page == P_SHEET && abs(vel_x) > 256));
@@ -1896,6 +2037,18 @@ static int key(const struct key_event *k)
         if (!end)
             draw();
         return end;
+    }
+    if (page == P_PDF) {
+        if (k->key == KEY_LEFT || k->key == KEY_PAGEUP)
+            pdf_goto(&pdf, pdf.page - 1);
+        else if (k->key == KEY_RIGHT || k->key == KEY_PAGEDOWN)
+            pdf_goto(&pdf, pdf.page + 1);
+        else if (k->key == KEY_UP || k->key == KEY_DOWN)
+            pdf_pan(&pdf, 0, k->key == KEY_UP ? 120 : -120, canvas.w, view_bottom() - BAR_H);
+        else if (k->ascii == 'z')
+            pdf_set_zoom(&pdf, pdf.zoom > 1 ? 1 : 2);
+        draw();
+        return 0;
     }
     if (page == P_SHEET) {
         grid_follow();
@@ -2042,6 +2195,8 @@ static void timer(void)
             glide = 0;
         redraw = 1;
     }
+    if (pdf_follow())
+        redraw = 1;
     if (toast[0] && (int32_t)(now - toast_until) >= 0) {
         toast[0] = 0;
         redraw = 1;
@@ -2053,7 +2208,8 @@ static void timer(void)
 static void timer_follow(void)
 {
     static uint32_t was;
-    uint32_t want = glide ? GLIDE_MS : may_pick ? 50 : toast[0] ? 250 : 0;
+    uint32_t want = glide ? GLIDE_MS : may_pick ? 50 : page == P_PDF && pdf_busy(&pdf) ? PDF_TICK_MS
+                  : toast[0] ? 250 : 0;
     if (want != was) {
         was = want;
         k86_timer_set(want);
@@ -2073,6 +2229,7 @@ int main(void)
     else
         home_vol = 0;
     state_load();
+    pdf_close(&pdf);                            /* copies left by a run that was stopped */
     import_inbox();
     started_by_files = take_file();
     draw();
@@ -2084,6 +2241,7 @@ int main(void)
                                 sheet == NO_SHEET);
         k86_back_wanted(page != P_HOME || naming || sheet != NO_SHEET);
         k86_keyboard_wanted(typing);
+        ring_follow();
         timer_follow();
         if (k86_wait_event(&ev))
             return 1;
@@ -2127,6 +2285,10 @@ int main(void)
                 if (editing && keyboard)
                     sheet_ui_show(&grid);
             }
+            if (page == P_PDF) {
+                pdf_set_width(&pdf, canvas.w);
+                pdf_pan(&pdf, 0, 0, canvas.w, view_bottom() - BAR_H);
+            }
             if (page == P_DOC) {
                 if (wider)
                     buf_rewrap(&doc.buf, text_width_px());
@@ -2140,6 +2302,8 @@ int main(void)
         }
         case K86_EVENT_CLOSE:
             rescue();
+            if (page == P_PDF)
+                pdf_close(&pdf);
             return 0;
         default:
             break;

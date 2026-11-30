@@ -105,6 +105,9 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
   | 5, text and a smaller image | 0.29 s, 13 MB | 0.90 s, 14 MB |
 
   (Memory is each run's peak.) MuPDF was faster on every page; pages 2 and 5 were looked at and drawn correctly (MuPDF only). **No real PDF has been tried:** this one has no embedded fonts, JPEG or fax-style scans, transparency or large page count. MuPDF is the likely choice.
+- **Viewer built (30 Nov 2026), not yet on the phone.** `pdf.c` runs `mutool` once for each page through `/extras/enter.sh` (no long-running helper: the trial's times include opening the file, and LiteSuite links to nothing of MuPDF's). The PDF and the page's picture are copies in `/dev/shm`, removed on closing. One page at a time at the screen's width: Prev, Next, a swipe sideways to turn the page, **Zoom** (twice the width, drag to move), the loading ring while drawing, 60 s at most a page. 30 MB a file. A password-protected or damaged file says it can't be opened. No pinch zoom, text search or links. Files opens `.pdf` in LiteSuite.
+- Checked: `tests/litesuite/pdf_test.c` (66 checks with the compiler's memory checks) and a run through the screens on the PC, both with a stand-in for `mutool` (`fake-mutool.py`). On the phone, only the exact `mutool` commands were run (the test PDF: 5 pages counted, page 1 drawn at 720 and 1440 wide), and the phone build compiles. The viewer itself hasn't run there.
+- `mutool` is in the extras area, added by hand with `apk add mupdf-tools` (done on this phone). A newly made extras area won't have it: LiteSuite then says PDF reading isn't set up. Poppler (`poppler-utils`) is also still installed from the trial and isn't used.
 
 ### 6. Slides
 
