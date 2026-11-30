@@ -17,6 +17,7 @@
 #include "platform/platform.h"
 #include "platform/drive.h"
 #include "kernel/apps.h"
+#include "kernel/autolock.h"
 #include "kernel/console.h"
 #include "kernel/cursor.h"
 #include "kernel/desktop.h"
@@ -28,7 +29,6 @@
 #include "kernel/machine.h"
 #include "kernel/printk.h"
 #include "kernel/screen.h"
-#include "kernel/screensaver.h"
 #include "kernel/serial.h"
 #include "kernel/errno.h"
 #include "kernel/settings.h"
@@ -77,7 +77,7 @@ int plat_ready(void)
 }
 
 /* Sleep until input, an app's call, or someone's next turn (apps' timers,
- * the backend's script, the clock or the screen saver: `ms`). */
+ * the backend's script or the clock: `ms`). */
 void plat_wait(int ms)
 {
     struct pollfd fds[1 + 32 + 2];
@@ -160,10 +160,10 @@ static void locked_input(const struct key_event *keys, int nk, const struct mous
 }
 
 /* How long the loop may sleep: until the next second (the clock), sooner
- * when something asked to be woken more often (the screen saver). */
+ * when something asked to be woken more often (an app's fast timer). */
 static int sleep_ms(int busy)
 {
-    if (busy || (desktop_busy() && !screensaver_active()))
+    if (busy || desktop_busy())
         return 1;
     if (setup_active())
         return 12;                          /* the setup's animation */
@@ -206,7 +206,7 @@ void idle_step(int busy)
     setup_tick();
     charger_tick();
     lockscreen_tick();
-    screensaver_poll();
+    autolock_poll();
     net_poll();
     kmsg_poll();
     plat_key_light_tick();
@@ -220,8 +220,8 @@ void idle_step(int busy)
         plat_wait(sleep_ms(busy));
         return;
     }
-    if ((nk > 0 || nm > 0) && screensaver_input())
-        return;
+    if (nk > 0 || nm > 0)
+        autolock_input();
     if (setup_active()) {                   /* the first-run setup has the whole screen */
         for (int i = 0; i < nk / (int)sizeof(keys[0]); i++)
             setup_key(keys[i].key, keys[i].pressed);

@@ -84,7 +84,7 @@ click() { P+=" sleep:0.2 press:1 release"; }
 add() { P+=" $*"; }
 # The home screen (kernel/desktop.c): tap_app NAME taps that app's icon, wherever it is: the position
 # comes from tests/linux/appslot.py, which lays the apps out as the shell does, so adding an app
-# can't move the others out from under the tests. (Files, Gallery and Settings are in the dock, y 1168;
+# can't move the others out from under the tests. (Files, Gallery and Settings are in the dock, y 1188;
 # the others in 4 columns of 168 x 184 px tiles from y 352.) APPSET=tests adds the tests' misbehaving
 # apps (their image): `APPSET=tests tap_app Crash`.
 tap_app() {
@@ -248,13 +248,42 @@ check "the build's QWERTY layout" \
     "^kbd: key 0x002 '1'$" \
     "^kbd: key 0x032 'm'$"
 
-# The screen saver (SCREENSAVER=2): on after 2 s, a key ends it.
-SCREEN="corner=" run build-linux/saver/lkx-shell build/test-saver/litekernx.img "sleep:3.5 shot:build-linux/test/saver.png a sleep:1"
-out+=$'\n'$(python3 tests/lib/qemu_monitor.py check build-linux/test/saver.png corner=000000 2>&1 | sed 's/^screen:/saver-screen:/')
-check "the screen saver starts after the idle time, covers the desktop, a key ends it" \
-    '^screensaver: on \(idle 2 s\)$' \
-    '^saver-screen: corner 000000$' \
-    '^screensaver: off after [0-9]+ s: [1-9][0-9]* frames'
+# The auto-lock (SCREENSAVER=2, the old name): idle 2 s, it does what Power does. Once the screen is
+# dark it stops counting (one "autolock" line however long it's left).
+run build-linux/saver/lkx-shell build/test-saver/litekernx.img "sleep:7"
+out+=$'\n'"autolocks: $(grep -c '^autolock: ' <<<"$out")"
+check "the auto-lock: after the idle time it locks and turns the screen off, once" \
+    '^autolock: idle 2 s$' \
+    '^shell: lock \(idle\)$' \
+    '^lock: locked' \
+    '^screen: off$' \
+    '^autolocks: 1$'
+
+# The dark screen as on the phone (LKX_BLOCK_INPUT: only waking gets through). Home wakes it, still
+# locked; so does a double tap, and not a single one. After the wake, a swipe unlocks as usual.
+export LKX_BLOCK_INPUT=1
+run $SHELL_BIN build-linux/test/disk.img "sleep:0.5 phone_power sleep:1.2 vol_up phone_back sleep:0.3 phone_home sleep:0.8"
+check "Home turns the dark screen on, still locked; other keys don't" \
+    '^shell: lock \(Power\)$' \
+    '^screen: off$' \
+    '^lock: screen on \(Home\), still locked$' \
+    '!^shell: volume|^lock: unlocked'
+path; add sleep:0.5 phone_power sleep:1.2 gap:0.08 press:1 release sleep:1.0 press:1 release sleep:1.0
+go 360 900; add press:1; go 360 700; go 360 500; add release sleep:0.5
+run $SHELL_BIN build-linux/test/disk.img "$P"
+out+=$'\n'"wakes: $(grep -c '^lock: screen on' <<<"$out")"
+check "single taps, a second apart, and a swipe don't wake the dark screen" \
+    '^screen: off$' \
+    '^wakes: 0$'
+path; add sleep:0.5 phone_power sleep:1.2 gap:0.08 press:1 release press:1 release sleep:0.8
+go 360 900; add press:1; go 360 700; go 360 500; add release sleep:1.5
+run $SHELL_BIN build-linux/test/disk.img "$P"
+check "a double tap turns it on, still locked; then a swipe unlocks" \
+    '^lock: screen on \(double tap\), still locked$' \
+    '^screen: on$' \
+    '^lock: swiped up$' \
+    '^lock: unlocked$'
+unset LKX_BLOCK_INPUT
 
 # --- the apps, each its own Linux process (phase L2) ------------------------------------------
 open_app() { tap_app "$1"; }
@@ -490,10 +519,10 @@ check "Settings' choices are kept across a restart" \
     '^settings: loaded( for User)?: light, '
 
 # The PIN: Lock Screen (360,300), Set PIN (360,412: under Lock Now and Run Setup Again), 1234 twice (the
-# keyboard comes up for it). Then Power locks; a swipe up asks for the PIN.
+# keyboard comes up for it). Then Power locks; Power wakes it and a swipe up asks for the PIN.
 cp build/litekernx.img build-linux/test/pin.img
 path; open_app "Settings"; go 360 300; click; add sleep:1; go 360 412; click; add sleep:0.8 1 2 3 4 ret sleep:0.5 1 2 3 4 ret sleep:2
-add phone_power sleep:1.5 press:1; go 360 300; go 360 200; go 360 100; add release sleep:1 1 2 3 4 ret sleep:2
+add phone_power sleep:1.5 phone_power sleep:0.5 press:1; go 360 300; go 360 200; go 360 100; add release sleep:1 1 2 3 4 ret sleep:2
 add phone_home sleep:0.8; tap_app "Gallery"; add sleep:1.5
 run $SHELL_BIN build-linux/test/pin.img "$P" --keyboard qwerty
 check "after a PIN is set, the home folder exists for the apps (Gallery, Camera)" \

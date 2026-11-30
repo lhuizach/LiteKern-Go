@@ -49,6 +49,7 @@
 #define KEY_VOLUME_UP       (KEY_PHONE | 4)
 #define KEY_VOLUME_DOWN     (KEY_PHONE | 5)
 #define KEY_PHONE_BACK      (KEY_PHONE | 6)  /* to the app as KEY_ESC, or it closes it */
+#define KEY_PHONE_WAKE      (KEY_PHONE | 7)  /* no real key: a double tap on the dark screen (platform/devices.c) */
 
 /* kbd0 ioctl */
 #define KBD_GET_DROPPED 1       /* arg: uint32_t *, events lost to a full queue */

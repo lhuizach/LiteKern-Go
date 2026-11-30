@@ -62,7 +62,7 @@ def main():
     if name in dock:
         slot = dock.index(name)
         w = 678 // len(dock)                    # the dock is 678 px wide (20 px in each side), shared equally
-        print(20 + slot * w + w // 2, 1168)     # three: 133, 359, 585; four: 109, 279, 449, 619
+        print(20 + slot * w + w // 2, 1188)     # three: 133, 359, 585; four: 109, 279, 449, 619
         return
     grid = [n for n in names if n not in dock]
     g = grid.index(name)

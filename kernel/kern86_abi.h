@@ -39,9 +39,10 @@
 #define SYS_FS_READ         17  /* ebx: volume, ecx: folder path, edx: name, esi: buffer,
                                  * edi: length (<= 32 MiB). Reads from the start; returns the
                                  * bytes read */
-#define SYS_SCREENSAVER_SET 18  /* ebx: seconds without input before the screen saver
-                                 * starts (0 = never, at most 3600); or ecx = 1: show it
-                                 * now (a preview; any input ends it) */
+#define SYS_SCREENSAVER_SET 18  /* ebx: seconds without input before the auto-lock (it locks
+                                 * and turns the screen off; 0 = never, at most 3600). The
+                                 * name is from the screen saver it replaced; ecx = 1 (its
+                                 * preview) is now -EINVAL */
 #define SYS_TIMER_SET       20  /* ebx: milliseconds between K86_EVENT_TIMER events, 0 = off.
                                  * The app is woken when one is due; it never wakes sooner than
                                  * the kernel gets a turn (at least once a second) */
@@ -170,7 +171,7 @@ struct k86_appearance {
     } accents[K86_MAX_ACCENTS];
     int32_t nwallpapers;
     char wallpapers[K86_MAX_WALLPAPERS][32];
-    int32_t screensaver_s;  /* seconds without input before it starts; 0 = never */
+    int32_t screensaver_s;  /* seconds without input before the auto-lock; 0 = never */
 };
 
 /* The hardware probe (SYS_HW_PROBE): one line of its report each. */
@@ -207,7 +208,7 @@ struct k86_lock {
     char wallpaper[32];         /* "desktop", "none", a wallpaper's name, or "Custom" (its own
                                  * picture: SYS_WALLPAPER_IMAGE with K86_WALLPAPER_LOCK) */
     int32_t clock24;            /* 1: 14:05; 0: 2:05 PM */
-    int32_t on_wake;            /* lock when the screen saver ends */
+    int32_t on_wake;            /* unused (the auto-lock always locks) */
     int32_t has_picture;        /* read only: it has a picture of its own to show */
     int32_t clock_font;         /* 0..K86_CLOCK_FONTS - 1 */
     int32_t clock_style;        /* 0 one line, 1 stacked, 2 outline, 3 glass */

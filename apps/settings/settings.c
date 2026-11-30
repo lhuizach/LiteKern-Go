@@ -8,9 +8,9 @@
  *
  * Display: the brightness, the style (dark or light, as two little window
  * previews), the accent colour, the background (the wallpapers in the
- * ramdisk, or none) and when the screen saver starts (or a preview).
- * Lock Screen: Lock Now, the PIN (pin.c), its clock, locking when the
- * screen saver ends, and its own background. A tap applies it at once: the
+ * ramdisk, or none) and the auto-lock: idle that long, it locks and goes dark.
+ * Lock Screen: Lock Now, the PIN (pin.c), its clock and its own
+ * background. A tap applies it at once: the
  * kernel redraws the shell, sends every window K86_EVENT_THEME, and saves
  * it (kernel/settings.h). The Users page (users.c) is kept but hidden: the
  * phone has one user (UI-PLAN.md). Actions are logged ("user: settings:
@@ -118,8 +118,8 @@ static const char *const saver_label[] = { "Off", "1 min", "2 min", "5 min", "10
 #define NSAVER 6
 
 /* Things to tap: kind + index, and where they are (in the page, before scrolling). */
-enum kind { K_STYLE, K_ACCENT, K_WALLPAPER, K_NONE_WALLPAPER, K_SAVER, K_PREVIEW, K_LOCK_NOW, K_CLOCK_EDIT, K_CLOCK24,
-            K_ON_WAKE, K_LOCK_DESKTOP, K_LOCK_PICTURE, K_PIN_SET, K_PIN_CHANGE, K_PIN_REMOVE, K_RESET_SCREEN, K_SETUP };
+enum kind { K_STYLE, K_ACCENT, K_WALLPAPER, K_NONE_WALLPAPER, K_SAVER, K_LOCK_NOW, K_CLOCK_EDIT, K_CLOCK24,
+            K_LOCK_DESKTOP, K_LOCK_PICTURE, K_PIN_SET, K_PIN_CHANGE, K_PIN_REMOVE, K_RESET_SCREEN, K_SETUP };
 struct spot {
     enum kind kind;
     int index;
@@ -205,12 +205,11 @@ static void layout(void)
         y += size + SECTION_GAP;
         y = add_label(y, "Background");
         y = tiles(y, 0) + SECTION_GAP - 24;
-        y = add_label(y, "Screen Saver");
+        y = add_label(y, "Auto-Lock");       /* idle this long: locked, the screen off */
         int chip = (w - 2 * 16) / 3;
         for (int i = 0; i < NSAVER; i++)
             add_spot(K_SAVER, i, (struct gfx_rect){ MARGIN + i % 3 * (chip + 16), y + i / 3 * (bs + 16), chip, bs });
-        add_spot(K_PREVIEW, 0, (struct gfx_rect){ MARGIN, y + 2 * (bs + 16), chip, bs });
-        y += 3 * (bs + 16);
+        y += 2 * (bs + 16);
     } else if (page == P_LOCK) {
         add_spot(K_LOCK_NOW, 0, (struct gfx_rect){ MARGIN, y, w, bs });
         y += bs + 16;
@@ -229,8 +228,6 @@ static void layout(void)
         add_spot(K_CLOCK_EDIT, 0, (struct gfx_rect){ MARGIN, y, w, bs });
         y += bs + 16;
         add_spot(K_CLOCK24, 0, (struct gfx_rect){ MARGIN, y, w, t->row_h });
-        y += t->row_h;
-        add_spot(K_ON_WAKE, 0, (struct gfx_rect){ MARGIN, y, w, t->row_h });
         y += t->row_h + SECTION_GAP;
         y = add_label(y, "Background");
         y = tiles(y, 1);
@@ -410,9 +407,6 @@ static void spots_draw(void)
         case K_SAVER:
             pill(r, saver_label[s->index], app.screensaver_s == saver_s[s->index], lit, 0);
             break;
-        case K_PREVIEW:
-            pill(r, "Preview", 0, lit, 0);
-            break;
         case K_LOCK_NOW:
             pill(r, "Lock Now", 0, lit, 1);
             break;
@@ -436,9 +430,6 @@ static void spots_draw(void)
             break;
         case K_CLOCK24:
             draw_switch(r, "24-hour clock", lock.clock24, lit);
-            break;
-        case K_ON_WAKE:
-            draw_switch(r, "Lock when the screen saver ends", lock.on_wake, lit);
             break;
         }
     }
@@ -633,13 +624,8 @@ static void choose(const struct spot *s)
         clockedit_open(&canvas, &lock);
         return;
     case K_CLOCK24:
-    case K_ON_WAKE:
-        if (s->kind == K_CLOCK24)
-            lock.clock24 = !lock.clock24;
-        else
-            lock.on_wake = !lock.on_wake;
-        k86_logf("settings: lock screen %s %s", s->kind == K_CLOCK24 ? "24-hour clock" : "lock on wake",
-                 (s->kind == K_CLOCK24 ? lock.clock24 : lock.on_wake) ? "on" : "off");
+        lock.clock24 = !lock.clock24;
+        k86_logf("settings: lock screen 24-hour clock %s", lock.clock24 ? "on" : "off");
         k86_lock_settings(&lock, 1);
         spots_draw();
         return;
@@ -660,14 +646,10 @@ static void choose(const struct spot *s)
         k86_appearance_set(-1, -1, "");
         break;
     case K_SAVER:
-        k86_logf("settings: screen saver %s", saver_label[s->index]);
+        k86_logf("settings: auto-lock %s", saver_label[s->index]);
         k86_screensaver_set(saver_s[s->index]);
         k86_appearance(&app);
         spots_draw();                       /* no theme change: redraw here */
-        return;
-    case K_PREVIEW:
-        k86_log("settings: screen saver preview");
-        k86_screensaver_preview();
         return;
     }
     k86_appearance(&app);                   /* the redraw comes with K86_EVENT_THEME */

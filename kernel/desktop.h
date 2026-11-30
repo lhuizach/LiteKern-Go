@@ -25,6 +25,7 @@
 #define LKX_DESKTOP_H
 
 #include <stdint.h>
+#include "kernel/gfx.h"
 #include "kernel/input.h"
 
 struct app;
@@ -44,7 +45,17 @@ int desktop_layout_text(char *out, int max);
 /* 1 once desktop_start() has finished. */
 int desktop_started(void);
 
-/* Something else owns the whole screen (the screen saver, 1): the shell
+/* What a press of Power does: lock and turn the screen off (kernel/autolock.h calls it too). */
+void desktop_lock_screen_off(void);
+
+/* The status bar's battery (icon and "87%") for the lock screen: where it goes with its right edge at
+ * `right`, and drawing it into s, which shows the screen from (ox, oy). bg: what's behind the icon. */
+struct k86_machine;
+struct gfx_rect desktop_battery_rect(int percent, int right);
+void desktop_battery_draw(struct gfx_surface *s, int ox, int oy, struct gfx_rect r, const struct k86_machine *m,
+                          uint32_t bg);
+
+/* Something else owns the whole screen (the lock screen, 1): the shell
  * stops drawing, keeping track of what changed. 0 hands the screen back:
  * everything is redrawn, the pointer included. */
 void desktop_cover(int on);

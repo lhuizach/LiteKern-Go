@@ -26,7 +26,7 @@ Build-time choices: the defaults, until the user changes them in Settings. What 
 ```
 wsl make STYLE=light ACCENT=teal WALLPAPER=dusk SPLASH=log
 ```
-The screen saver (glowing ribbons, `kernel/screensaver.h`) starts after 5 minutes without input; `SCREENSAVER=<seconds>` changes that, and `SCREENSAVER=0` turns it off. To see it straight away: `wsl make run SCREENSAVER=5`.
+The auto-lock (`kernel/autolock.h`, in place of the old screen saver) locks the phone and turns the screen off after 5 minutes without input, as a press of Power does; `SCREENSAVER=<seconds>` (the old name) changes that, and `SCREENSAVER=0` turns it off. To see it straight away: `wsl make run SCREENSAVER=5`.
 
 The keyboard is French AZERTY (`kernel/keymap.c`, shared by the PS/2 driver and the Linux build); `KEYBOARD=qwerty` builds the US layout. `tests/kernel/test-kernel.sh` builds with qwerty, because QEMU types by key position with US names, and checks AZERTY on its own build.
 

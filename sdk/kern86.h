@@ -96,16 +96,10 @@ static inline int k86_appearance_set(int style, int accent, const char *wallpape
     return k86_call(SYS_APPEARANCE_SET, (uintptr_t)style, (uintptr_t)accent, (uintptr_t)wallpaper, 0);
 }
 
-/* Seconds without input before the screen saver starts; 0 turns it off. */
+/* Seconds without input before the phone locks and the screen goes off (the auto-lock); 0: never. */
 static inline int k86_screensaver_set(int seconds)
 {
     return k86_call(SYS_SCREENSAVER_SET, (uintptr_t)seconds, 0, 0, 0);
-}
-
-/* Show the screen saver now (any input ends it). */
-static inline int k86_screensaver_preview(void)
-{
-    return k86_call(SYS_SCREENSAVER_SET, 0, 1, 0, 0);
 }
 
 static inline int k86_wallpaper_thumb(const char *name, uint32_t *out, int w, int h)

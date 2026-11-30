@@ -2,21 +2,22 @@
  *
  * A big clock and the date over a dimmed wallpaper of its own, with the
  * power menu (Restart, Shut Down) at the top right. It's drawn by the
- * kernel's shell, like the screen saver: while it shows, apps keep running
+ * kernel's shell: while it shows, apps keep running
  * but get no input, and their windows aren't drawn (the desktop is covered,
  * kernel/desktop.h). A click or a key unlocks it, or, if the user has a
  * password (kernel/users.h), shows the password prompt. Logging in (at
  * boot, when there's more than one user or a password) it starts with
  * everyone to choose from instead of the clock.
  *
- * It locks from the power menu's Lock, Super+L, SYS_LOCK, or when the
- * screen saver ends if lock-on-wake is set. Its choices are kept with the
- * other settings (kernel/settings.h).
+ * It locks from the Power key, the power menu's Lock, Super+L, SYS_LOCK, or
+ * the auto-lock (kernel/autolock.h). Its choices are kept with the other
+ * settings (kernel/settings.h).
  *
  * LiteKern Go (UI-PLAN.md): a swipe up unlocks, or with a password shows
  * the PIN pad (a password is the PIN). Notifications show as cards under
  * the clock, titles only. The picker and the power button are hidden: one
- * user, and holding Power opens the power menu (Restart, Power off). */
+ * user, and holding Power opens the power menu (Restart, Power off). The
+ * battery is at the top right. */
 #ifndef LKX_LOCKSCREEN_H
 #define LKX_LOCKSCREEN_H
 
@@ -32,7 +33,7 @@
 struct lock_settings {
     char wallpaper[32];
     int clock24;                /* 1: 14:05; 0: 2:05 PM */
-    int on_wake;                /* lock when the screen saver ends */
+    int on_wake;                /* unused: the auto-lock, which replaced the screen saver, always locks */
     int clock_font;             /* K86_CLOCK_FONTS: Bold, Light, Thin, Condensed, Mono, Serif, Slim */
     int clock_style;            /* 0 one line, 1 stacked, 2 outline, 3 glass */
     int clock_opacity;          /* 20-100, % */
@@ -53,8 +54,10 @@ void lockscreen_pointer(int x, int y, uint8_t buttons);
 /* Every pass of the input loop: the clock (redrawn when the minute changes). */
 void lockscreen_tick(void);
 
-/* The screen saver ended over it: draw it again. */
+/* Draw it again (the screen came on for the charger). */
 void lockscreen_redraw(void);
+/* While it's active: the screen off, the lock staying (a short Power, or the auto-lock; why: for the log). */
+void lockscreen_screen_off(const char *why);
 
 const struct lock_settings *lockscreen_settings(void);
 /* Change them (Settings, or settings.txt at boot). A wallpaper it can't

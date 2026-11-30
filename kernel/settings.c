@@ -6,7 +6,7 @@
 #include "kernel/lockscreen.h"
 #include "kernel/pmm.h"
 #include "kernel/printk.h"
-#include "kernel/screensaver.h"
+#include "kernel/autolock.h"
 #include "kernel/storage.h"
 #include "kernel/string.h"
 #include "kernel/theme.h"
@@ -294,7 +294,7 @@ static int apply(int top, int at_boot)
         user_dir[0] = '\0';
     theme_set(style, accent);               /* -1: keeps the build's */
     if (saver != 0xffffffffu)
-        screensaver_set_timeout(saver);
+        autolock_set_timeout(saver);
     if (!strcmp(lock.wallpaper, LOCK_PICTURE) && settings_load_lock_picture())
         memcpy(lock.wallpaper, "desktop", 8);   /* its picture is gone: the desktop's */
     lockscreen_configure(&lock);
@@ -313,11 +313,11 @@ static int apply(int top, int at_boot)
         wm_theme_changed();
     }
     memcpy(user_dir, keep, sizeof(keep));
-    kprintf("settings: loaded%s%s: %s, accent %s, wallpaper %s, screen saver %u s\n", user_dir[0] && !top ? " for " : "",
+    kprintf("settings: loaded%s%s: %s, accent %s, wallpaper %s, auto-lock %u s\n", user_dir[0] && !top ? " for " : "",
             user_dir[0] && !top ? user_dir : "", theme_is_light() ? "light" : "dark",
             theme_accent(theme_accent_index(), 0), wallpaper[0] == 1 ? "none" : wallpaper[0] ? wallpaper : "(the build's)",
-            screensaver_timeout());
-    kprintf("settings: lock screen: wallpaper %s, %s-hour clock, lock when the screen saver ends: %s\n",
+            autolock_timeout());
+    kprintf("settings: lock screen: wallpaper %s, %s-hour clock, lock on wake: %s\n",
             lockscreen_settings()->wallpaper, lockscreen_settings()->clock24 ? "24" : "12",
             lockscreen_settings()->on_wake ? "yes" : "no");
     return 0;
@@ -421,7 +421,7 @@ void settings_save(void)
               "home-clock-show %d\nhome-clock-font %d\nhome-clock-style %d\nhome-clock-opacity %d\n"
               "home-clock-stretch %d\nhome-clock-size %d\nhome-clock-x %d\nhome-clock-y %s\nhome-clock-date %d\nhome-layout %s\nhome-style %s\n",
               theme_is_light() ? "light" : "dark", theme_accent(theme_accent_index(), 0),
-              wp[0] ? wp : "none", screensaver_timeout(), lock->wallpaper, lock->clock24 ? "24" : "12",
+              wp[0] ? wp : "none", autolock_timeout(), lock->wallpaper, lock->clock24 ? "24" : "12",
               lock->on_wake ? "yes" : "no", lock->clock_font, lock->clock_style, lock->clock_opacity,
               lock->clock_stretch, lock->clock_x, clock_y, home->show, home->font, home->style, home->opacity,
               home->stretch, home->size, home->x, home_y, home->date, layout_text, style_text);

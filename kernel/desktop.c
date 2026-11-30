@@ -19,7 +19,7 @@
 #include "kernel/screen.h"
 #include "kernel/lockscreen.h"
 #include "kernel/panicscreen.h"
-#include "kernel/screensaver.h"
+#include "kernel/autolock.h"
 #include "kernel/machine.h"
 #include "kernel/net.h"
 #include "kernel/settings.h"
@@ -754,9 +754,9 @@ static struct gfx_rect net_rect(void)
 static struct k86_machine machine_shown = { .battery = -1 };
 static int battery_present(void) { return machine_shown.battery >= 0; }
 
-static void battery_text(char out[8])
+static void battery_text(int p, char out[8])
 {
-    int p = machine_shown.battery, n = 0;
+    int n = 0;
     if (p >= 100)
         out[n++] = '1';
     if (p >= 10)
@@ -769,7 +769,7 @@ static void battery_text(char out[8])
 static struct gfx_rect battery_rect(void)
 {
     char text[8];
-    battery_text(text);
+    battery_text(machine_shown.battery, text);
     int w = 10 + 2 * (21 + 6) + text_width(text, TEXT_BOLD) + 10;      /* 2x icons (BAR_SCALE) */
     int right = (net_present() ? net_rect().x : power_rect().x) - 4;
     return (struct gfx_rect){ right - w, power_rect().y, w, BAR_BUTTON_H };
@@ -864,9 +864,9 @@ static struct gfx_rect menu_item_rect(int k)
 #define HOME_ICON 112
 #define HOME_TOP 352            /* the first row of icons, under the clock and date */
 #define DOCK_W_INSET 20
-#define DOCK_BAND_H 176
-#define DOCK_BOTTOM 24
-#define DOCK_R 64
+#define DOCK_BAND_H 152         /* its top is 32 px under the grid's last row (HOME_TOP + 4 rows) */
+#define DOCK_BOTTOM 16
+#define DOCK_R 60
 #define SWIPE_SLOP 24           /* px a finger moves before it's a swipe, not a tap */
 
 static struct spring pager;     /* how far the pages are turned: FX(page * screen width) */
@@ -2048,8 +2048,28 @@ static void draw_battery(struct gfx_rect r, const struct k86_machine *m, uint32_
                     }
     }
     char text[8];
-    battery_text(text);
+    battery_text(m->battery, text);
     text_draw(VS, VX(x + B(27)), VY(r.y + (r.h - text_height(TEXT_BOLD)) / 2), text, TEXT_BOLD, bar_fg);
+}
+
+struct gfx_rect desktop_battery_rect(int percent, int right)
+{
+    char text[8];
+    battery_text(percent, text);
+    int w = 10 + 2 * (21 + 6) + text_width(text, TEXT_BOLD) + 10;
+    return (struct gfx_rect){ right - w, power_rect().y, w, BAR_BUTTON_H };
+}
+
+void desktop_battery_draw(struct gfx_surface *s, int ox, int oy, struct gfx_rect r, const struct k86_machine *m,
+                          uint32_t bg)
+{
+    struct gfx_view v = { *s, ox, oy }, *keep = V;
+    uint32_t keep_fg = bar_fg;
+    V = &v;
+    bar_fg = SHELL_FG;
+    draw_battery(r, m, bg);
+    bar_fg = keep_fg;
+    V = keep;
 }
 
 static __attribute__((unused)) uint32_t hit_bg(struct hit h, uint32_t base)
@@ -2514,7 +2534,7 @@ static void draw_home(void)
             draw_icon(&builtin_apps[ed_app], r, 255);
     }
     /* A handle above the dock: all apps are up there. Dots when there's more than a page. */
-    int n = home_pages(), gap = 24, cy = d.y - 24;
+    int n = home_pages(), gap = 24, cy = d.y - 16;     /* in the middle of the gap over the dock */
     if (n > 1) {
         int cx0 = S()->w / 2 - (n - 1) * gap / 2;
         for (int p = 0; p < n; p++)
@@ -6708,7 +6728,7 @@ static void panic_tick(void)
             panic_start();
         return;
     }
-    screensaver_input();                /* the screen saver never starts, and the screen stays on */
+    autolock_input();                   /* never locks, and the screen stays on */
     if (panic_restart_until) {
         if ((int32_t)(now - panic_restart_until) >= 0)
             panic_end();
@@ -6729,10 +6749,37 @@ static void panic_tick(void)
     }
 }
 
+/* What a press of Power does: lock, then the screen off (the next press wakes it, still locked).
+ * The auto-lock does it too. */
+static void lock_screen_off(const char *why)
+{
+    menu_set(0);
+    shell_flush();
+    kprintf("shell: lock (%s)\n", why);
+    lockscreen_lock();
+    machine_screen(0);
+}
+
+void desktop_lock_screen_off(void)
+{
+    if (lockscreen_active())
+        lockscreen_screen_off("idle");
+    else
+        lock_screen_off("idle");
+}
+
 static int phone_key(const struct key_event *k)
 {
     if (panic_on)
         return panic_key(k);
+    /* Home or a double tap on a dark screen that isn't locked: only wake it (kernel/lockscreen.c does the locked one). */
+    if (!machine_screen_on() && (k->key == KEY_PHONE_HOME || k->key == KEY_PHONE_WAKE)) {
+        if (k->pressed) {
+            kprintf("shell: screen on (%s)\n", k->key == KEY_PHONE_HOME ? "Home" : "double tap");
+            machine_screen(1);
+        }
+        return 1;
+    }
     if (k->key == KEY_PHONE_HOME) {
         if (k->pressed && !home_down_ms) {
             home_down_ms = uptime_ms() | 1;
@@ -6756,13 +6803,8 @@ static int phone_key(const struct key_event *k)
                 screenshot();
             }
         } else if (!k->pressed) {
-            if (power_down_ms && !power_held) {
-                menu_set(0);
-                shell_flush();
-                kprintf("shell: lock (Power)\n");
-                lockscreen_lock();
-                machine_screen(0);              /* the screen off; the next Power wakes it, still locked */
-            }
+            if (power_down_ms && !power_held)
+                lock_screen_off("Power");
             power_down_ms = 0;
             power_held = 0;
         }

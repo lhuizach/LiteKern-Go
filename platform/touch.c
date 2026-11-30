@@ -107,3 +107,41 @@ int touch_fingers(const struct touch *t, int *x1, int *y1, int *x2, int *y2)
     }
     return n;
 }
+
+static int further(int x1, int y1, int x2, int y2, int d)
+{
+    int dx = x1 - x2, dy = y1 - y2;
+    return dx * dx + dy * dy > d * d;
+}
+
+int dtap_feed(struct dtap *d, int x, int y, int down, uint32_t now_ms)
+{
+    if (down && !d->down) {
+        uint32_t gap = now_ms - d->first_up_ms;
+        d->down = 1;
+        d->spoilt = d->have_first && gap < DTAP_GAP_MIN_MS;
+        d->second = d->have_first && !d->spoilt && gap <= DTAP_GAP_MS &&
+                    !further(x, y, d->first_x, d->first_y, DTAP_NEAR);
+        d->have_first = 0;
+        d->x = x;
+        d->y = y;
+        d->down_ms = now_ms;
+        return 0;
+    }
+    if (!d->down)
+        return 0;                       /* a move or a lift of a touch it never saw land */
+    if (further(x, y, d->x, d->y, DTAP_SLOP))
+        d->spoilt = 1;
+    if (down)
+        return 0;
+    d->down = 0;
+    if (d->spoilt || now_ms - d->down_ms > DTAP_TAP_MS)
+        return 0;
+    if (d->second)
+        return 1;
+    d->have_first = 1;
+    d->first_x = d->x;
+    d->first_y = d->y;
+    d->first_up_ms = now_ms;
+    return 0;
+}

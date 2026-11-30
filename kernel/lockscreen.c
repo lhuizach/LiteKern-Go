@@ -12,7 +12,6 @@
 #include "kernel/ramdisk.h"
 #include "kernel/rtc.h"
 #include "kernel/screen.h"
-#include "kernel/screensaver.h"
 #include "kernel/setup.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
@@ -81,9 +80,10 @@ static struct {
     const char *message;                /* under the field: what went wrong */
     int swiping, y0, lift;              /* a swipe up: where it started, how far (<= 0) */
     int pad_held;                       /* the PIN pad's key under the finger, or -1 */
+    struct k86_machine machine;         /* the battery on show (battery -1: none) */
     uint32_t power_down_ms;             /* Power is held since (0: it isn't) */
     int power_held;
-} ls = { .set = { "desktop", 1, 0, 0, 0, 100, 100, 50, -1 }, .pad_held = -1 };
+} ls = { .set = { "desktop", 1, 0, 0, 0, 100, 100, 50, -1 }, .pad_held = -1, .machine = { .battery = -1 } };
 
 /* H_PAD + k: the PIN pad's k-th key; H_AVATAR + i: the picker's i-th. */
 enum { H_NONE, H_RESTART, H_SHUTDOWN, H_PAD, H_AVATAR = H_PAD + PAD_KEYS };
@@ -761,6 +761,33 @@ static void draw_pick(struct gfx_surface *s, int ox, int oy)
     }
 }
 
+/* The battery at the top right, where the status bar has it. It stays put during a swipe. */
+static struct gfx_rect batt_rect(void)
+{
+    return desktop_battery_rect(ls.machine.battery, S()->w - theme_get()->margin);
+}
+
+static void draw_batt(struct gfx_surface *s, int ox, int oy)
+{
+    if (ls.machine.battery < 0)
+        return;
+    struct gfx_rect r = batt_rect();
+    int px = r.x + 28 - ox, py = r.y + r.h / 2 - oy;     /* inside the icon's case: what's behind it */
+    uint32_t bg = px >= 0 && px < s->w && py >= 0 && py < s->h
+                      ? s->px[(size_t)py * (size_t)s->stride + (size_t)px] : 0;
+    desktop_battery_draw(s, ox, oy, r, &ls.machine, bg);
+}
+
+/* Read it again; 1 if what's on show changed. */
+static int batt_read(void)
+{
+    struct k86_machine m;
+    machine_status(&m);
+    int changed = m.battery != ls.machine.battery || m.charging != ls.machine.charging;
+    ls.machine = m;
+    return changed;
+}
+
 /* Everything, into s, which shows the screen from (ox, oy). */
 static void draw_into(struct gfx_surface *s, int ox, int oy)
 {
@@ -779,6 +806,7 @@ static void draw_into(struct gfx_surface *s, int ox, int oy)
         const char *hint = ls.view == V_PICK ? "Choose who you are" : "Swipe up to unlock";
         centred(s, ox, coy, S()->h - 64, hint, TEXT_BODY, gfx_mix(WHITE, 0, 190));
     }
+    draw_batt(s, ox, oy);
     if (ls.menu_open) {                     /* Power held: Restart, Power off */
         gfx_darken(s, 0, 0, s->w, s->h, 120);
         struct gfx_rect m = menu_rect();
@@ -1012,8 +1040,7 @@ static int start(int animate_from_desktop)
     if (fe)
         kprintf("lock: the clock's font couldn't be read (%d); a smaller clock\n", fe);
     /* The curtain needs the desktop as it is, and the finished lock screen. */
-    int animate = animate_from_desktop && !screensaver_active() && !screen_buffer(&ls.under) &&
-                  !screen_buffer(&ls.frame);
+    int animate = animate_from_desktop && !screen_buffer(&ls.under) && !screen_buffer(&ls.frame);
     if (animate)
         gfx_blit(&ls.under, 0, 0, S(), 0, 0, S()->w, S()->h);
     desktop_cover(1);
@@ -1028,6 +1055,7 @@ static int start(int animate_from_desktop)
     ls.power_held = 0;
     if (read_time(&ls.shown))
         ls.shown.year = 0;
+    batt_read();
     if (animate) {
         draw_into(&ls.frame, 0, 0);
         slide(1);
@@ -1191,8 +1219,11 @@ void lockscreen_tick(void)
     /* Left alone on the clock for LOCK_OFF_MS (counted from when the screen came on): the screen goes off, the lock stays. */
     static int was_on;
     int on = machine_screen_on();
-    if (on && !was_on)
+    if (on && !was_on) {
         ls.last_input = uptime_ms();
+        if (batt_read())
+            draw_all();                     /* the battery as it is now, not as it was when it went dark */
+    }
     was_on = on;
     if (on && !setup_active() && ls.view == V_CLOCK && !ls.menu_open && !ls.power_down_ms && uptime_ms() - ls.last_input > LOCK_OFF_MS) {
         kprintf("lock: screen off (5 s alone)\n");
@@ -1207,6 +1238,13 @@ void lockscreen_tick(void)
     if (uptime_ms() - ls.last_tick < 1000)
         return;
     ls.last_tick = uptime_ms();
+    struct gfx_rect was = batt_rect();
+    if (on && batt_read()) {                /* not while it's dark: nothing to see, and it costs a little */
+        if (ls.menu_open)
+            draw_all();
+        else
+            draw_rect(gfx_rect_union(was, batt_rect()));
+    }
     struct rtc_time t;
     if (read_time(&t) || (t.minute == ls.shown.minute && t.hour == ls.shown.hour && t.day == ls.shown.day))
         return;
@@ -1271,22 +1309,35 @@ static void prompt_key(const struct key_event *k)
         draw_rect(middle_rect());
 }
 
-/* The phone's keys: Power held opens the power menu; Back closes it, or
- * leaves the PIN pad for the clock. Home and a short Power do nothing yet
- * (the screen can't go off in the VM). */
+/* The screen off, the lock staying: the power menu closed, back to the clock. */
+void lockscreen_screen_off(const char *why)
+{
+    kprintf("lock: screen off (%s)\n", why);
+    if (ls.menu_open)
+        set_menu(0);
+    show(V_CLOCK);
+    machine_screen(0);
+}
+
+/* The phone's keys: a short Power turns the screen off and on, held it opens
+ * the power menu; Home, or a double tap on the dark screen (platform/touch.h),
+ * turns it on; Back closes the menu, or leaves the PIN pad for the clock. */
 static void phone_key(const struct key_event *k)
 {
+    if (k->key == KEY_PHONE_HOME || k->key == KEY_PHONE_WAKE) {
+        if (k->pressed && !machine_screen_on()) {
+            kprintf("lock: screen on (%s), still locked\n", k->key == KEY_PHONE_HOME ? "Home" : "double tap");
+            machine_screen(1);
+        }
+        return;
+    }
     if (k->key == KEY_PHONE_POWER) {
         if (k->pressed && !ls.power_down_ms) {
             ls.power_down_ms = uptime_ms() | 1;
         } else if (!k->pressed) {
             if (ls.power_down_ms && !ls.power_held) {
                 if (machine_screen_on()) {  /* a short press: the screen off, the lock stays */
-                    kprintf("lock: screen off (Power)\n");
-                    if (ls.menu_open)
-                        set_menu(0);
-                    show(V_CLOCK);
-                    machine_screen(0);
+                    lockscreen_screen_off("Power");
                 } else {                    /* ... and the next one: on, still locked */
                     kprintf("lock: screen on (Power), still locked\n");
                     machine_screen(1);

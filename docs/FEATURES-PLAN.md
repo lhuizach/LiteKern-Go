@@ -1,6 +1,6 @@
 # Features plan
 
-Status as of 28 Nov 2026. Each feature shows where it stands and what we're doing next. Details live in the linked docs. Update this file when a feature changes state.
+Status as of 30 Nov 2026. Each feature shows where it stands and what we're doing next. Details live in the linked docs. Update this file when a feature changes state.
 
 Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image, not fully confirmed), **Built** (on PC, not on the phone yet), **Planned**, **Parked** (deliberately later).
 
@@ -70,11 +70,16 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 
 | Feature | Status | What we're doing next |
 |---|---|---|
-| Folders, apps menu | Done (owner, 19 Nov) | Folder rename is not built. Full test suite not rerun since folders and the new apps menu. Rerun it. |
+| Folders, apps menu | Done (owner, 19 Nov) | Folder rename is not built. Full suite rerun 30 Nov: all 62 pass. |
 | Drive over USB (MTP "Phone" folder) | Done (owner, 27 Nov) | Unverified: speed and how long the screen pauses during large copies. |
 | Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
 | First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
 | Cover screen | Done (owner, 26 Nov) | None. |
+| Space between the grid and the dock | Built (30 Nov) | Rebuild the system and write it (owner's yes). |
+| Battery percentage on the lock screen | Built (30 Nov) | Same. |
+| Auto-lock in place of the screen saver | Built (30 Nov) | Same. Check that it fires on the phone. |
+| Home button and double tap wake the screen | Built (30 Nov) | Unverified on the phone: that the touch chip reports with the panel off, double-tap timing, and pocket wakes. |
+| Battery optimisation | Planned, for later (owner) | Not started. |
 | Airplane mode, sound modes | Done (owner, 26 Nov) | None. |
 | USB-OTG | Planned | Not started. |
 

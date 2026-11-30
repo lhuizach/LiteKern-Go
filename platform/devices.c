@@ -11,6 +11,7 @@
  *   boot0   kernel/block.h, on a disk image file: the ramdisk (apps,
  *           wallpapers, fonts) and the FAT32 partition (settings, users, files) */
 #include "platform/platform.h"
+#include "platform/touch.h"
 #include "kernel/block.h"
 #include "kernel/driver.h"
 #include "kernel/errno.h"
@@ -19,6 +20,7 @@
 #include "kernel/keymap.h"
 #include "kernel/printk.h"
 #include "kernel/rtc.h"
+#include "kernel/timing.h"
 #include "defaults.h"
 
 #include <fcntl.h>
@@ -111,12 +113,14 @@ static int px = -1, py = -1;        /* where the pointer was last reported (-1: 
 static uint8_t held;
 
 static int screen_is_off;
+static struct dtap wake_taps;       /* a double tap on the dark screen wakes it */
 
 void plat_screen_power(int on)
 {
     if (on == !screen_is_off)
         return;
     screen_is_off = !on;
+    memset(&wake_taps, 0, sizeof(wake_taps));
     kprintf("screen: %s\n", on ? "on" : "off");
     if (be && be->blank)
         be->blank(!on);
@@ -127,18 +131,16 @@ int plat_screen_on(void)
     return !screen_is_off;
 }
 
-/* Dark, the touchscreen and the keys do nothing (but Power, which wakes it):
- * only where the backend can really blank the panel. */
+/* Dark, the touchscreen and the keys do nothing but wake it (Power, Home, a
+ * double tap): only where the backend can really blank the panel (the tests'
+ * headless one can be told to act like it, LKX_BLOCK_INPUT). */
 static int input_blocked(void)
 {
-    return screen_is_off && be && be->blank;
+    return screen_is_off && be && (be->blank || getenv("LKX_BLOCK_INPUT"));
 }
 
-void plat_key(uint16_t key, int pressed)
+static void queue_key(uint16_t key, int pressed)
 {
-    if (!key || (input_blocked() && key != KEY_PHONE_POWER))
-        return;
-    plat_key_light_poke();
     if (khead - ktail == QUEUE) {
         ktail++;
         kdropped++;
@@ -146,11 +148,30 @@ void plat_key(uint16_t key, int pressed)
     keys[khead++ % QUEUE] = keymap_event(key, pressed);
 }
 
-void plat_pointer(int x, int y, uint8_t buttons)
+void plat_key(uint16_t key, int pressed)
 {
-    if (input_blocked())
+    if (!key || (input_blocked() && key != KEY_PHONE_POWER && key != KEY_PHONE_HOME))
         return;
     plat_key_light_poke();
+    queue_key(key, pressed);
+}
+
+void plat_pointer(int x, int y, uint8_t buttons)
+{
+    if (input_blocked()) {
+        if (!held) {                /* touches only count towards a double tap */
+            if (dtap_feed(&wake_taps, x, y, buttons & MOUSE_LEFT, uptime_ms())) {
+                queue_key(KEY_PHONE_WAKE, 1);       /* at the second lift: nothing of the touch is left over */
+                queue_key(KEY_PHONE_WAKE, 0);
+            }
+            return;
+        }
+        if (buttons)
+            return;
+        x = px, y = py;             /* down since before it went dark: its lift still gets through, or it sticks */
+    } else {
+        plat_key_light_poke();
+    }
     if (px < 0) {                   /* the desktop's pointer starts at the centre */
         px = fw / 2;
         py = fh / 2;

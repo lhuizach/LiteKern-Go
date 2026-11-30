@@ -47,9 +47,59 @@ static int check(const char *name, const char *want)
     return !ok;
 }
 
+/* dtap_feed: steps of "time x y down", and how many double taps they make. */
+static int taps(const char *name, const int (*s)[4], int n, int want)
+{
+    struct dtap d;
+    memset(&d, 0, sizeof(d));
+    int hits = 0, at = -1;
+    for (int i = 0; i < n; i++)
+        if (dtap_feed(&d, s[i][1], s[i][2], s[i][3], (uint32_t)s[i][0])) {
+            hits++;
+            at = i;
+        }
+    int ok = hits == want && (!want || !s[at][3]);          /* on a lift */
+    printf("%s  %s\n", ok ? "PASS" : "FAIL", name);
+    return !ok;
+}
+#define TAPS(name, want, ...) do { \
+        static const int s[][4] = { __VA_ARGS__ }; \
+        bad += taps(name, s, (int)(sizeof(s) / sizeof(s[0])), want); \
+    } while (0)
+
+static int double_taps(void)
+{
+    int bad = 0;
+    TAPS("double tap: two quick taps", 1,
+         { 1000, 300, 600, 1 }, { 1080, 300, 600, 0 }, { 1200, 320, 610, 1 }, { 1270, 320, 610, 0 });
+    TAPS("double tap: one tap isn't one", 0, { 1000, 300, 600, 1 }, { 1080, 300, 600, 0 });
+    TAPS("double tap: too long apart", 0,
+         { 1000, 300, 600, 1 }, { 1080, 300, 600, 0 }, { 1600, 300, 600, 1 }, { 1680, 300, 600, 0 });
+    TAPS("double tap: too far apart", 0,
+         { 1000, 100, 600, 1 }, { 1080, 100, 600, 0 }, { 1200, 400, 600, 1 }, { 1270, 400, 600, 0 });
+    TAPS("double tap: a long press first doesn't count", 0,
+         { 1000, 300, 600, 1 }, { 1500, 300, 600, 0 }, { 1600, 300, 600, 1 }, { 1680, 300, 600, 0 });
+    TAPS("double tap: nor a long second one", 0,
+         { 1000, 300, 600, 1 }, { 1080, 300, 600, 0 }, { 1200, 300, 600, 1 }, { 1700, 300, 600, 0 });
+    TAPS("double tap: nor a swipe that comes back", 0,
+         { 1000, 300, 600, 1 }, { 1040, 300, 700, 1 }, { 1080, 300, 600, 0 }, { 1200, 300, 600, 1 },
+         { 1270, 300, 600, 0 });
+    TAPS("double tap: nor one finger landing as another lifts", 0,
+         { 1000, 300, 600, 1 }, { 1080, 300, 600, 0 }, { 1080, 320, 610, 1 }, { 1200, 320, 610, 0 });
+    TAPS("double tap: nor a lift it never saw land", 0,
+         { 1000, 300, 600, 0 }, { 1100, 300, 600, 1 }, { 1180, 300, 600, 0 });
+    TAPS("double tap: the third tap starts again", 1,
+         { 1000, 300, 600, 1 }, { 1080, 300, 600, 0 }, { 1200, 300, 600, 1 }, { 1270, 300, 600, 0 },
+         { 1400, 300, 600, 1 }, { 1470, 300, 600, 0 });
+    TAPS("double tap: across the clock's wrap", 1,
+         { -150, 300, 600, 1 }, { -80, 300, 600, 0 }, { 20, 300, 600, 1 }, { 90, 300, 600, 0 });
+    return bad;
+}
+
 int main(void)
 {
     int bad = 0;
+    bad += double_taps();
     touch_init(&t);
     land(0, 1, 10, 20);
     bad += check("a finger lands", "D10,20 ");

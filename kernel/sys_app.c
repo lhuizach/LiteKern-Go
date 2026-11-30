@@ -15,7 +15,7 @@
 #include "kernel/kern86_abi.h"
 #include "kernel/printk.h"
 #include "kernel/rtc.h"
-#include "kernel/screensaver.h"
+#include "kernel/autolock.h"
 #include "kernel/settings.h"
 #include "kernel/storage.h"
 #include "kernel/string.h"
@@ -278,24 +278,21 @@ static int appearance(uintptr_t out)
         a->naccents++;
     }
     a->nwallpapers = wallpaper_list(a->wallpapers, K86_MAX_WALLPAPERS);
-    a->screensaver_s = (int32_t)screensaver_timeout();
+    a->screensaver_s = (int32_t)autolock_timeout();
     return 0;
 }
 
 static int screensaver_set(uintptr_t seconds, uintptr_t preview)
 {
-    if (preview) {                      /* show it now; any input ends it */
-        kprintf("appearance: screen saver preview\n");
-        screensaver_start();
-        return 0;
-    }
+    if (preview)                        /* the screen saver's preview: gone with it */
+        return -EINVAL;
     if (seconds > 3600)
         return -EINVAL;
-    screensaver_set_timeout(seconds);
+    autolock_set_timeout(seconds);
     if (seconds)
-        kprintf("appearance: screen saver after %u s\n", (uint32_t)seconds);
+        kprintf("appearance: auto-lock after %u s\n", (uint32_t)seconds);
     else
-        kprintf("appearance: screen saver off\n");
+        kprintf("appearance: auto-lock off\n");
     settings_save();
     return 0;
 }
