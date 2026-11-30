@@ -94,7 +94,17 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - **Unverified.** First step is a trial on the phone: is it packaged for this Alpine, how long does a page take, how much memory. Stop and report if it's too slow.
 - The helper lives in the extras area, so it doesn't make the system image bigger.
 - **Packages (checked 30 Nov 2026 on pkgs.alpinelinux.org, Alpine 3.21 aarch64):** both engines are there. MuPDF 1.24.10 (community, AGPL-3.0-or-later; `mupdf-tools` plus `mupdf-libs`, 31.8 MiB download, 45.8 MiB installed). Poppler 24.02.0 (main, GPL-2.0-or-later; `poppler` and `poppler-utils` are about 1.2 MiB to download, not counting their dependencies; some may already be in the sandbox for the browser).
-- **Trial:** `bash phone/sandbox/pdf-trial.sh --install FILE.pdf` (`--install` needs the owner's yes) prints each engine's time and peak memory for a few pages at 720 px wide. Each run opens the file afresh, so a helper that keeps it open should be no slower per page, but that isn't measured. Use real school PDFs: one mostly text, one with pictures or scans. **Not run yet** (the phone didn't answer over USB on 30 Nov 2026).
+- **Trial:** `bash phone/sandbox/pdf-trial.sh --install FILE.pdf` (`--install` needs the owner's yes) prints each engine's time and peak memory for a few pages at 720 px wide. Each run opens the file afresh, so a helper that keeps it open should be no slower per page, but that isn't measured. Use real school PDFs: one mostly text, one with pictures or scans.
+- **First trial result (30 Nov 2026, over Wi-Fi; both engines are now installed in the phone's sandbox).** A made-up 5-page, 2.6 MB test PDF, one run a page, drawn 720 px wide:
+
+  | Page | MuPDF | Poppler |
+  |---|---|---|
+  | 1, text | 0.19 s, 9 MB | 0.31 s, 13 MB |
+  | 2, 1,500 long curves (a stress test) and a little text | 7.63 s, 9 MB | 10.18 s, 14 MB |
+  | 3, full-page grey image, 200 dpi | 0.29 s, 13 MB | 0.90 s, 14 MB |
+  | 5, text and a smaller image | 0.29 s, 13 MB | 0.90 s, 14 MB |
+
+  (Memory is each run's peak.) MuPDF was faster on every page; pages 2 and 5 were looked at and drawn correctly (MuPDF only). **No real PDF has been tried:** this one has no embedded fonts, JPEG or fax-style scans, transparency or large page count. MuPDF is the likely choice.
 
 ### 6. Slides
 
