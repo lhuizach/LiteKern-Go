@@ -20,33 +20,32 @@ Pictures stay in Files and Gallery. Music stays in Music.
 These weren't answered, so the order assumes them:
 
 - **He mostly needs Word documents** (homework). If it's spreadsheets or PDFs, move that phase up.
-- **Files get onto the phone from a PC** at first. The Browser has no downloads and R3lay saves no attachments, so each of those would be its own job. Phase 1 adds `tools/push-doc.sh` (like `push-music.sh`).
+- **Files get onto the phone from a PC** at first. The Browser has no downloads and R3lay saves no attachments, so each of those would be its own job. Over the USB cable, copy them into the phone's **Send to LiteSuite** folder. `tools/push-doc.sh` (from phase 1, like `push-music.sh`) sends them over ssh.
 
 ## Rules for the whole app
 
 1. **Never damage a file.** LiteSuite changes only what the user edited. The first save of a file it didn't create goes to a copy (`Name (edited).docx`); after that it saves to the copy. The disk code (`fat_write`) already writes the new contents apart and only then points the file at them, so a flat battery can't leave half a file.
 2. **Never lose a character.** Text is held as Unicode (UTF-8) inside the app and converted only to draw it. A character the font can't show is drawn as a placeholder box, but is saved exactly as it was.
 3. **Say what isn't shown.** If a document has something LiteSuite can't display (a chart, a text box), it shows a labelled grey block there, and saving keeps the original.
-4. **Stay small.** 2 GB of RAM: set a size limit per type (to be measured; start at 10 MB), and say so when a file is over it.
+4. **Stay small.** 2 GB of RAM: each type has a size limit, and LiteSuite says so when a file is over it. Today it's 30 MB for Word files (mostly their pictures) and 10 MB for the rest, spreadsheets included. These haven't been measured on the phone.
 5. **Waits use `k86_loading()`**, the system's one loading animation.
 
 ## Look
 
 The same style as the new Files app: no shell header bar (`"bare": 1`), a bar of its own with a large title and a round back button.
 
-- **Home:** recent files, a New button (text or document; spreadsheet from phase 4), and Open (goes to Files).
+- **Home:** four buttons (New document, New spreadsheet, New text file, Open from Files) and the recent files.
 - **Viewer:** the document, scrolled by dragging, pinch to zoom later. An Edit button.
 - **Editor:** tap to place the cursor, the system keyboard, one row of tools above it (bold, italic, underline, heading, list, undo). Save in the top bar; Back asks before throwing changes away.
 
 ## Opening from Files
 
-Files opens text files in its own small viewer today (up to 64 KB). From phase 1:
+Built in phase 1. Before it, Files had its own small text viewer (up to 64 KB); that has been removed, and its picture viewer stays.
 
 - A tap on a supported file in Files opens it in LiteSuite. Each phase adds its types to the list.
-- This needs a new system call, `k86_open_with("LiteSuite", volume, folder, name)`. The shell keeps the request; LiteSuite reads it with `k86_take_open()` when it starts, and gets a new event if it's already open.
+- It uses `k86_open_with("LiteSuite", volume, folder, name)`. The shell keeps the request; LiteSuite reads it with `k86_take_open()` when it starts, and gets an event if it's already open.
 - If LiteSuite has unsaved changes, it asks before switching to the new file.
 - Back from a file opened this way returns to Files.
-- Files' own text viewer is then removed. Its picture viewer stays.
 
 ## Phases
 
@@ -104,7 +103,7 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - **File names are plain ASCII only** on the phone's disk (`fat_bad_name` in `kernel/fat32.c`). LiteSuite takes the accents off names ("œuvres à lire" becomes "oeuvres a lire"); the text inside keeps every character. Accented names would need the disk code to handle Unicode long names.
 - A 10 MB text file (260,000 screen lines) opens in about 0.3 s on the PC. Not measured on the phone.
 - Unsaved changes are lost if the phone is turned off or runs flat while editing: there is no autosave. Closing the app keeps them as "Name (unsaved).txt".
-- Getting a file back to the PC isn't built (`push-doc.sh` only sends).
+- Getting a file back to the PC wasn't built in phase 1 (`push-doc.sh` only sends). Since 27 Nov 2026 it can be copied from the **Phone** folder over USB (refused while a phone with a PIN is locked).
 
 ## What phase 2 does
 
