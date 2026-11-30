@@ -172,7 +172,7 @@ check "Ethernet: found, an address from DHCP, the icon in the status bar" \
 
 # Wi-Fi, simulated (lkx-start's test hook, lkx.test=hwsim on the test copy's
 # command line): an access point "LiteKern Test", WPA2, password "apple pie".
-# Settings (its icon), Wi-Fi (the list's first row, 360,216): the network
+# Settings (its icon), Wi-Fi (the list's first row, 360,220): the network
 # listed (its row, 360,316) once a scan finds it; a tap on it asks for the password: a wrong one
 # is refused and not kept, a tap asks again, the right one joins, gets an
 # address, and is remembered on the stick.
@@ -184,7 +184,7 @@ else
     mtype -i $img@@$FAT ::/syslinux/syslinux.cfg | sed 's/^\(    APPEND .*\)$/\1 lkx.test=hwsim/' > $T/syslinux.cfg
     mcopy -o -i $img@@$FAT $T/syslinux.cfg ::/syslinux/syslinux.cfg
 fi
-path; tap_app 2; add sleep:4; go 360 216; click; add sleep:10; go 360 316; click; add sleep:1.5     # 4 s: Settings is up; 10 s: the scan finds it
+path; tap_app 2; add sleep:4; go 360 220; click; add sleep:10; go 360 428; click; add sleep:1.5     # 4 s: Settings is up; 10 s: the scan finds it
 add w r o n g w r o n g ret sleep:12; click; add sleep:1.5 a p p l e spc p i e ret
 KEYS="$P" KEYS_DONE='^net: Wi-Fi connected to LiteKern Test' KEYS_WAIT=30 SCREEN="corner=" SHOT=wifi \
     boot_until $img "$ready_re" 120
@@ -206,11 +206,11 @@ check "Wi-Fi: a remembered network is joined by itself after a restart" \
 
 # --- the machine and scrolling ------------------------------------------------------------------
 # Linux's messages in the Log; London's time. Settings, Date and Time (its
-# row, 360,568): QEMU's wheel (a notch down: mouse_move's dz -1) reaches the
+# row, 360,660): QEMU's wheel (a notch down: mouse_move's dz -1) reaches the
 # time zones through Linux (evdev) and scrolls a row, so Paris is the third
-# (360,453).
-path; tap_app 2; go 360 568; click; add sleep:1.5; go 360 700; add sleep:0.3 move:0,0,-1 sleep:0.8
-go 360 453; click; add sleep:1
+# (360,565).
+path; tap_app 2; go 360 660; click; add sleep:1.5; go 360 800; add sleep:0.3 move:0,0,-1 sleep:0.8
+go 360 565; click; add sleep:1
 KEYS="$P" KEYS_DONE='^machine: time zone Paris' boot_until $T/disk.img "$ready_re" 120
 check "the Log has Linux's messages; QEMU's wheel scrolls the time zones; one is picked" \
     "^linux: \(Linux's warnings while starting; its news from now on\)$" \

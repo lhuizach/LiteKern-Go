@@ -2,13 +2,15 @@
  *
  * It opens on a list of pages, each with what it's set to now: Wi-Fi
  * (network.c), Display, Lock Screen, Battery and Date and Time (system.c)
- * and About Phone. A tap opens one; the header's back arrow, or the phone's
- * Back key, goes back to the list. Display and Lock Screen are one column
- * of sections that scroll with a drag.
+ * and About Phone. A tap opens one; the top bar's back button (ui.c), or the
+ * phone's Back key, goes up a level. Display and Lock Screen are one column
+ * of sections that scroll with a drag. Auto-Lock is a page under Display.
+ * The list and Auto-Lock are made of the kit's rows; the other pages will be
+ * (docs/SETTINGS-PLAN.md).
  *
  * Display: the brightness, the style (dark or light, as two little window
  * previews), the accent colour, the background (the wallpapers in the
- * ramdisk, or none) and the auto-lock: idle that long, it locks and goes dark.
+ * ramdisk, or none) and the auto-lock's page: idle that long, it locks and goes dark.
  * Lock Screen: Lock Now, the PIN (pin.c), its clock and its own
  * background. A tap applies it at once: the
  * kernel redraws the shell, sends every window K86_EVENT_THEME, and saves
@@ -26,6 +28,7 @@
 #include "apps/settings/clockedit.h"
 #include "apps/settings/pin.h"
 #include "apps/settings/system.h"
+#include "apps/settings/ui.h"
 
 #define MARGIN 32
 #define THUMB_W 160
@@ -34,16 +37,18 @@
 #define KNOB_R 22
 #define SECTION_GAP 40
 #define SLOP 24                         /* px a finger moves before it's a drag (a scroll) */
-#define BACK_ID 100                     /* the header's back arrow */
 
-enum page { P_HOME, P_WIFI, P_DISPLAY, P_LOCK, P_BATTERY, P_TIME, P_ABOUT, NPAGES };
+enum page { P_HOME, P_WIFI, P_DISPLAY, P_LOCK, P_BATTERY, P_TIME, P_ABOUT, P_AUTOLOCK, NPAGES };
 static const char *const titles[NPAGES] = { "Settings", "Wi-Fi", "Display", "Lock Screen", "Battery",
-                                            "Date and Time", "About Phone" };
-static const char *const names[NPAGES] = { "home", "wifi", "display", "lock", "battery", "time", "about" };
-#define NHOME (NPAGES - 1)              /* the list: every page but itself */
+                                            "Date and Time", "About Phone", "Auto-Lock" };
+static const char *const names[NPAGES] = { "home", "wifi", "display", "lock", "battery", "time", "about",
+                                           "autolock" };
+static const enum page parents[NPAGES] = { [P_AUTOLOCK] = P_DISPLAY };      /* the rest: the main list */
+#define NHOME P_ABOUT                   /* the list's pages: P_WIFI to P_ABOUT */
 
 static struct k86_window win;
-static struct gfx_surface canvas;
+static struct gfx_surface whole;         /* the window */
+static struct gfx_surface canvas;       /* under the top bar: what the pages draw on */
 static struct k86_appearance app;
 static struct k86_lock lock;
 static struct k86_machine machine;
@@ -67,16 +72,10 @@ static void copy(char *dst, const char *src, int size)
 
 /* --- the list of pages ------------------------------------------------------------------- */
 
-static struct wg_list home;
+static struct ui_list menu;             /* the main list's rows, or Auto-Lock's */
 static char details[NHOME][64];
 
-static void home_row(void *ctx, int i, struct wg_row *out)
-{
-    (void)ctx;
-    *out = (struct wg_row){ titles[i + 1], details[i], WG_ICON_NONE };
-}
-
-/* What each page is set to now, under its name. */
+/* What each page is set to now, beside its name. */
 static void home_details(void)
 {
     struct k86_net net;
@@ -99,33 +98,56 @@ static void home_details(void)
     copy(details[P_ABOUT - 1], about_phone_name(), 64);
 }
 
-static void home_layout(void)
+static const int saver_s[] = { 0, 60, 120, 300, 600, 1800 };
+static const char *const saver_label[] = { "Off", "1 min", "2 min", "5 min", "10 min", "30 min" };
+static const char *const saver_choice[] = { "Off", "1 minute", "2 minutes", "5 minutes", "10 minutes",
+                                            "30 minutes" };
+#define NSAVER 6
+
+static int kit_page(void)
 {
-    home.r = (struct gfx_rect){ MARGIN, 24, canvas.w - 2 * MARGIN, NHOME * theme_get()->row_h };
+    return page == P_HOME || page == P_AUTOLOCK;
 }
 
-static void home_draw(void)
+static void menu_build(void)
 {
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, theme_get()->window_bg);
-    wg_list_draw(&canvas, &home);
-    k86_present(0, 0, canvas.w, canvas.h);
+    static const enum ui_icon icons[NHOME] = { UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_LOCK, UI_ICON_BATTERY,
+                                               UI_ICON_CLOCK, UI_ICON_PHONE };
+    ui_clear(&menu, canvas.w);
+    if (page == P_AUTOLOCK) {
+        for (int i = 0; i < NSAVER; i++)
+            ui_add(&menu, (struct ui_row){ .kind = UI_CHOICE, .id = i, .label = saver_choice[i],
+                                           .on = app.screensaver_s == saver_s[i] });
+        ui_note(&menu, "Left alone this long, the phone locks itself.");
+        return;
+    }
+    for (int i = 0; i < NHOME; i++) {
+        enum page p = (enum page)(i + 1);
+        if (p == P_DISPLAY || p == P_BATTERY || p == P_ABOUT)
+            ui_gap(&menu);              /* the groups */
+        ui_add(&menu, (struct ui_row){ .kind = UI_NAV, .id = p, .label = titles[p], .value = details[i],
+                                       .icon = icons[i] });
+    }
+}
+
+static void menu_draw(void)
+{
+    menu_build();
+    ui_draw(&menu, &canvas);
+    ui_present_page(0);
 }
 
 /* --- the scrolling pages: Display and Lock Screen ----------------------------------------- */
 
-static const int saver_s[] = { 0, 60, 120, 300, 600, 1800 };
-static const char *const saver_label[] = { "Off", "1 min", "2 min", "5 min", "10 min", "30 min" };
-#define NSAVER 6
-
 /* Things to tap: kind + index, and where they are (in the page, before scrolling). */
-enum kind { K_STYLE, K_ACCENT, K_WALLPAPER, K_NONE_WALLPAPER, K_SAVER, K_LOCK_NOW, K_CLOCK_EDIT, K_CLOCK24,
+enum kind { K_STYLE, K_ACCENT, K_WALLPAPER, K_NONE_WALLPAPER, K_AUTOLOCK, K_LOCK_NOW, K_CLOCK_EDIT, K_CLOCK24,
             K_LOCK_DESKTOP, K_LOCK_PICTURE, K_PIN_SET, K_PIN_CHANGE, K_PIN_REMOVE, K_RESET_SCREEN, K_SETUP };
 struct spot {
     enum kind kind;
     int index;
     struct gfx_rect r;
 };
-static struct spot spots[2 + K86_MAX_ACCENTS + K86_MAX_WALLPAPERS + 3 + NSAVER + 1 + 8];
+static struct spot spots[2 + K86_MAX_ACCENTS + K86_MAX_WALLPAPERS + 3 + 1 + 1 + 8];
 static int nspots, pressed = -1;
 
 /* Section titles, and a line of text under one. */
@@ -205,11 +227,8 @@ static void layout(void)
         y += size + SECTION_GAP;
         y = add_label(y, "Background");
         y = tiles(y, 0) + SECTION_GAP - 24;
-        y = add_label(y, "Auto-Lock");       /* idle this long: locked, the screen off */
-        int chip = (w - 2 * 16) / 3;
-        for (int i = 0; i < NSAVER; i++)
-            add_spot(K_SAVER, i, (struct gfx_rect){ MARGIN + i % 3 * (chip + 16), y + i / 3 * (bs + 16), chip, bs });
-        y += 2 * (bs + 16);
+        add_spot(K_AUTOLOCK, 0, (struct gfx_rect){ UI_SIDE, y, canvas.w - 2 * UI_SIDE, UI_ROW_H });
+        y += UI_ROW_H;
     } else if (page == P_LOCK) {
         add_spot(K_LOCK_NOW, 0, (struct gfx_rect){ MARGIN, y, w, bs });
         y += bs + 16;
@@ -261,7 +280,7 @@ static void style_preview(struct gfx_rect r, int light, int selected, int lit)
     if (selected)
         ring(r, 16, t->accent_bg);
     else if (lit)
-        ring(r, 16, gfx_mix(t->ink, t->window_bg, 60));
+        ring(r, 16, gfx_mix(t->ink, ui_bg(), 60));
     gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, 16, win_bg);
     gfx_fill_round_rect(&canvas, r.x, r.y, r.w, 3 * u + 16, 16, head);     /* its header bar */
     gfx_fill_rect(&canvas, r.x, r.y + 3 * u, r.w, 16, win_bg);
@@ -323,7 +342,7 @@ static void spots_draw(void)
         k86_machine(&machine);            /* the brightness may have been changed in the control centre */
     const struct theme *t = theme_get();
     static const char *const styles[] = { "Dark", "Light" };
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, ui_bg());
     for (int i = 0; i < nlabels; i++)
         text_draw(&canvas, MARGIN, labels[i].y - scroll, labels[i].text, TEXT_BOLD, t->fg);
     if (bright_r.w) {
@@ -368,10 +387,10 @@ static void spots_draw(void)
             uint32_t c = app.accents[s->index].colour;
             if (app.accent == s->index) {
                 gfx_fill_circle(&canvas, cx, cy, DOT_R + 6, c);
-                gfx_fill_circle(&canvas, cx, cy, DOT_R + 3, t->window_bg);
+                gfx_fill_circle(&canvas, cx, cy, DOT_R + 3, ui_bg());
             } else if (lit) {
-                gfx_fill_circle(&canvas, cx, cy, DOT_R + 5, gfx_mix(t->ink, t->window_bg, 60));
-                gfx_fill_circle(&canvas, cx, cy, DOT_R + 2, t->window_bg);
+                gfx_fill_circle(&canvas, cx, cy, DOT_R + 5, gfx_mix(t->ink, ui_bg(), 60));
+                gfx_fill_circle(&canvas, cx, cy, DOT_R + 2, ui_bg());
             }
             gfx_fill_circle(&canvas, cx, cy, DOT_R, c);
             break;
@@ -384,12 +403,12 @@ static void spots_draw(void)
             if (selected)
                 ring(r, 12, t->accent_bg);
             else if (lit)
-                ring(r, 12, gfx_mix(t->ink, t->window_bg, 60));
+                ring(r, 12, gfx_mix(t->ink, ui_bg(), 60));
             int thumb_of = s->kind == K_WALLPAPER ? s->index : s->kind == K_LOCK_DESKTOP ? desktop_preset() : -1;
             if (thumb_of >= 0 && have_thumb[thumb_of]) {
                 struct gfx_surface thumb = { thumbs[thumb_of], THUMB_W, THUMB_H, THUMB_W };
                 gfx_blit_scaled(&canvas, r, &thumb, (struct gfx_rect){ 0, 0, THUMB_W, THUMB_H }, 255, 0);
-                gfx_round_corners(&canvas, r.x, r.y, r.w, r.h, 12, t->window_bg);
+                gfx_round_corners(&canvas, r.x, r.y, r.w, r.h, 12, ui_bg());
             } else {
                 gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, 12,
                                     s->kind == K_LOCK_PICTURE ? gfx_mix(t->accent_bg, 0x202634, 90)
@@ -404,9 +423,16 @@ static void spots_draw(void)
             text_draw_fit(&canvas, r.x, r.y + r.h + 10, name, r.w, TEXT_BODY, selected ? t->fg : t->fg_dim);
             break;
         }
-        case K_SAVER:
-            pill(r, saver_label[s->index], app.screensaver_s == saver_s[s->index], lit, 0);
+        case K_AUTOLOCK: {               /* a row of the kit's on its own card: opens its page */
+            const char *now = "";
+            for (int k = 0; k < NSAVER; k++)
+                if (app.screensaver_s == saver_s[k])
+                    now = saver_label[k];
+            gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, 28,
+                                lit ? gfx_mix(t->ink, ui_card_colour(), 24) : ui_card_colour());
+            ui_row_draw(&canvas, r, &(struct ui_row){ .kind = UI_NAV, .label = "Auto-Lock", .value = now });
             break;
+        }
         case K_LOCK_NOW:
             pill(r, "Lock Now", 0, lit, 1);
             break;
@@ -434,7 +460,7 @@ static void spots_draw(void)
         }
     }
     pin_draw();
-    k86_present(0, 0, canvas.w, canvas.h);
+    ui_present_page(pin_dim());
 }
 
 /* --- About Phone --------------------------------------------------------------------------- */
@@ -444,7 +470,8 @@ static void spots_draw(void)
 static void draw(void)
 {
     switch (page) {
-    case P_HOME:    home_draw(); break;
+    case P_HOME:
+    case P_AUTOLOCK: menu_draw(); break;
     case P_WIFI:    network_page_draw(); break;
     case P_BATTERY:
     case P_TIME:    system_page_draw(); break;
@@ -466,13 +493,8 @@ static void header(void)
     struct k86_header h;
     memset(&h, 0, sizeof(h));
     copy(h.title, titles[page], sizeof(h.title));
-    if (page != P_HOME) {
-        h.nbuttons = 1;
-        h.buttons[0].side = 0;
-        h.buttons[0].icon = 1;              /* the back arrow */
-        h.buttons[0].id = BACK_ID;
-    }
-    k86_header(&h);
+    k86_header(&h);                         /* the window's name; the bar that shows is ours */
+    ui_bar_set(titles[page], page != P_HOME);
 }
 
 /* The timer: a frame at a time while a list glides after a flick, else
@@ -482,14 +504,14 @@ static void set_scroll(int s);
 
 static struct wg_list *page_list(void)
 {
-    return page == P_HOME ? &home : page == P_WIFI ? network_page_list() : page == P_TIME ? system_page_list() : 0;
+    return page == P_WIFI ? network_page_list() : page == P_TIME ? system_page_list() : 0;
 }
 
 static void timer_follow(void)
 {
     static uint32_t was = 1;
     struct wg_list *l = page_list();
-    uint32_t want = (l && wg_list_gliding(l)) || glide ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
+    uint32_t want = (l && wg_list_gliding(l)) || glide || (kit_page() && ui_gliding(&menu)) ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
     if (want != was)
         k86_timer_set(want);
     was = want;
@@ -499,6 +521,10 @@ static void timer(void)
 {
     uint32_t now = k86_uptime_ms();
     struct wg_list *l = page_list();
+    if (kit_page() && ui_gliding(&menu)) {
+        ui_tick(&menu, now);
+        menu_draw();
+    }
     if (l && wg_list_gliding(l)) {
         wg_list_tick(l, now);
         draw();
@@ -530,23 +556,28 @@ static void show_page(enum page p)
 {
     if (p == page)
         return;
+    static int display_scroll;              /* kept while Auto-Lock is open over Display */
     pin_cancel();
+    int restore = page == P_AUTOLOCK && p == P_DISPLAY ? display_scroll : 0;
+    if (page == P_DISPLAY && p == P_AUTOLOCK)
+        display_scroll = scroll;
     page = p;
     k86_logf("settings: page %s", names[page]);
     if (page == P_ABOUT)
         about_open(&canvas, app.wallpaper);
     header();
     next_refresh = k86_uptime_ms() + 2000;  /* Wi-Fi and Battery refresh themselves */
-    scroll = 0;
+    scroll = restore;
+    glide = 0;
     pressed = -1;
     lock_msg[0] = '\0';
     reload();
     switch (page) {
     case P_HOME:
+    case P_AUTOLOCK:
         home_details();
-        home_layout();
-        wg_list_select(&home, -1);
-        home_draw();
+        ui_reset(&menu);
+        menu_draw();
         break;
     case P_WIFI:
         network_page_open(&canvas);
@@ -645,11 +676,8 @@ static void choose(const struct spot *s)
         k86_log("settings: background none");
         k86_appearance_set(-1, -1, "");
         break;
-    case K_SAVER:
-        k86_logf("settings: auto-lock %s", saver_label[s->index]);
-        k86_screensaver_set(saver_s[s->index]);
-        k86_appearance(&app);
-        spots_draw();                       /* no theme change: redraw here */
+    case K_AUTOLOCK:
+        show_page(P_AUTOLOCK);
         return;
     }
     k86_appearance(&app);                   /* the redraw comes with K86_EVENT_THEME */
@@ -737,19 +765,24 @@ static void spots_pointer(const struct k86_event *ev)
         spots_draw();
 }
 
-static void home_pointer(const struct k86_event *ev)
+/* A row of the main list or Auto-Lock was chosen, or none (then redraw if it changed). */
+static void menu_chose(int id)
 {
-    struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
-    enum wg_list_result r = wg_list_pointer(&home, &p);
-    if (r == WG_LIST_ACTIVATE && home.selected >= 0) {
-        show_page((enum page)(home.selected + 1));
+    if (id != UI_NONE && page == P_HOME) {
+        show_page((enum page)id);
         return;
     }
-    if (home.dirty)
-        home_draw();
+    if (id != UI_NONE) {
+        k86_logf("settings: auto-lock %s", saver_label[id]);
+        k86_screensaver_set(saver_s[id]);
+        k86_appearance(&app);               /* no theme change: redraw here */
+        menu.dirty = 1;
+    }
+    if (menu.dirty)
+        menu_draw();
 }
 
-/* Back (Esc): a dialog first, then the list of pages. */
+/* Back (Esc): a dialog first, then up a level. */
 static int busy(void)
 {
     return pin_active() || (page == P_WIFI && network_page_busy()) || (page == P_ABOUT && about_editing());
@@ -768,15 +801,13 @@ static void key(const struct key_event *k)
     if (page == P_ABOUT && about_key(k))
         return;
     if (k->pressed && k->key == KEY_ESC && page != P_HOME) {
-        show_page(P_HOME);
+        show_page(parents[page]);
         return;
     }
     switch (page) {
     case P_HOME:
-        if (wg_list_key(&home, k) == WG_LIST_ACTIVATE && home.selected >= 0)
-            show_page((enum page)(home.selected + 1));
-        else if (home.dirty)
-            home_draw();
+    case P_AUTOLOCK:
+        menu_chose(ui_key(&menu, k));
         break;
     case P_WIFI:    network_page_key(k); break;
     case P_BATTERY:
@@ -799,31 +830,51 @@ static void key(const struct key_event *k)
 
 static void relayout(void)
 {
-    home_layout();
     pin_layout();
     switch (page) {
     case P_WIFI:    network_page_layout(); break;
     case P_BATTERY:
     case P_TIME:    system_page_layout(); break;
+    case P_HOME:
+    case P_AUTOLOCK: break;                     /* built as they're drawn */
     default:        layout(); break;
     }
+}
+
+/* The window's size: the bar's, and the body's under it. */
+static void resize(int w, int h)
+{
+    whole.w = w;
+    whole.h = h;
+    ui_bind(&whole);
+    canvas = ui_body();
+}
+
+/* A pointer event for the top bar (1: dealt with, and *back says its button was
+ * tapped), or else moved into the body's coordinates, for the page. */
+static int bar_takes(struct k86_event *ev, int *back)
+{
+    if (ui_bar_pointer(ev, back))
+        return 1;
+    ev->y -= UI_BAR_H;
+    return 0;
 }
 
 int main(void)
 {
     if (k86_window_open(&win))
         return 1;
-    canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
-    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
+    whole = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    resize(win.w, win.h);
+    k86_window_bare(1);                         /* no header bar of the shell's: ui.c draws ours */
     network_page_available();               /* logs what there is */
     reload();
     for (int i = 0; i < app.nwallpapers; i++)
         have_thumb[i] = k86_wallpaper_thumb(app.wallpapers[i], thumbs[i], THUMB_W, THUMB_H) == 0;
-    home = (struct wg_list){ .selected = -1, .hover = -1, .row = home_row, .last_click_row = -1, .count = NHOME };
+    ui_reset(&menu);
     header();
     home_details();
-    home_layout();
-    home_draw();
+    menu_draw();
     k86_log("settings: open");
 
     for (;;) {
@@ -835,9 +886,15 @@ int main(void)
                 return 1;
             if (ev.type == K86_EVENT_CLOSE)
                 return 0;
-            if (ev.type == K86_EVENT_RESIZE) {
-                canvas.w = ev.x;
-                canvas.h = ev.y;
+            if (ev.type == K86_EVENT_RESIZE)
+                resize(ev.x, ev.y);
+            if (ev.type == K86_EVENT_POINTER) {
+                int back;
+                if (bar_takes(&ev, &back)) {
+                    if (!back)
+                        continue;
+                    ev = (struct k86_event){ .type = K86_EVENT_KEY, .key = { .pressed = 1, .key = KEY_ESC } };
+                }
             }
             if (clockedit_event(&ev)) {             /* it's done */
                 k86_lock_settings(&lock, 0);
@@ -852,11 +909,17 @@ int main(void)
         if (k86_wait_event(&ev))
             return 1;
         switch (ev.type) {
-        case K86_EVENT_POINTER:
+        case K86_EVENT_POINTER: {
+            int back;
+            if (bar_takes(&ev, &back)) {
+                if (back)                           /* as the phone's Back: a dialog first */
+                    key(&(struct key_event){ .pressed = 1, .key = KEY_ESC });
+                break;
+            }
             if (pin_active())
                 pin_pointer(&ev);
-            else if (page == P_HOME)
-                home_pointer(&ev);
+            else if (kit_page())
+                menu_chose(ui_pointer(&menu, &ev));
             else if (page == P_WIFI)
                 network_page_pointer(&ev);
             else if (page == P_BATTERY || page == P_TIME)
@@ -866,8 +929,14 @@ int main(void)
             else if (page == P_ABOUT)
                 about_pointer(&ev);
             break;
+        }
         case K86_EVENT_SCROLL:
-            if (page == P_WIFI)
+            ev.y -= UI_BAR_H;
+            if (kit_page()) {
+                ui_wheel(&menu, ev.id);
+                if (menu.dirty)
+                    menu_draw();
+            } else if (page == P_WIFI)
                 network_page_scroll(&ev);
             else if (page == P_BATTERY || page == P_TIME)
                 system_page_scroll(&ev);
@@ -876,10 +945,6 @@ int main(void)
             break;
         case K86_EVENT_KEY:
             key(&ev.key);
-            break;
-        case K86_EVENT_HEADER:
-            if (ev.id == BACK_ID)
-                show_page(P_HOME);
             break;
         case K86_EVENT_TIMER:
             timer();
@@ -891,8 +956,7 @@ int main(void)
             draw();
             break;
         case K86_EVENT_RESIZE:
-            canvas.w = ev.x;
-            canvas.h = ev.y;
+            resize(ev.x, ev.y);
             relayout();
             draw();
             break;

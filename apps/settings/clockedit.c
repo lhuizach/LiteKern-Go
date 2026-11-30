@@ -3,6 +3,7 @@
  * and stretch. Drag the clock on the picture to move it. Changes are saved as they're
  * made: when a finger lifts, for the sliders and a drag. Logged for the tests. */
 #include "apps/settings/clockedit.h"
+#include "apps/settings/ui.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -16,7 +17,6 @@
 #define SLIDER_H 12
 #define KNOB_R 22
 #define ROW_H 76
-#define BACK_ID 100
 #define PREVIEW_EVERY_MS 70
 
 static const char *const fonts[K86_CLOCK_FONTS] = { "Bold", "Light", "Thin", "Condensed", "Mono", "Serif", "Slim" };
@@ -97,7 +97,7 @@ static void draw(void)
     const struct theme *t = T();
     struct gfx_rect p = picture_rect(), res = reset_rect();
     struct gfx_surface pic = { picture, PW, PH, PW };
-    gfx_fill_rect(cv, 0, 0, cv->w, cv->h, t->window_bg);
+    gfx_fill_rect(cv, 0, 0, cv->w, cv->h, ui_bg());
     gfx_blit(cv, p.x, p.y, &pic, 0, 0, PW, PH);
     gfx_rect_outline(cv, p.x - 1, p.y - 1, PW + 2, PH + 2, t->border);
     for (int i = 0; i < K86_CLOCK_FONTS; i++)
@@ -108,7 +108,7 @@ static void draw(void)
     slider(1, "Stretch", l->clock_stretch, 100, 250);
     slider(2, "Height", l->clock_y < 0 ? AUTO_Y : l->clock_y, 5, 95);
     chip(res, "Reset", 0);
-    k86_present(0, 0, cv->w, cv->h);
+    ui_present_page(0);
 }
 
 static void refresh(void)
@@ -135,11 +135,8 @@ void clockedit_open(struct gfx_surface *canvas, struct k86_lock *lock)
     held = 0;
     memset(&h, 0, sizeof(h));
     memcpy(h.title, "Clock", 6);
-    h.nbuttons = 1;
-    h.buttons[0].side = 0;
-    h.buttons[0].icon = 1;
-    h.buttons[0].id = BACK_ID;
     k86_header(&h);
+    ui_bar_set("Clock Style", 1);
     k86_log("settings: clock editor");
     refresh();
 }
@@ -230,12 +227,6 @@ int clockedit_event(const struct k86_event *ev)
     switch (ev->type) {
     case K86_EVENT_POINTER:
         pointer(ev);
-        break;
-    case K86_EVENT_HEADER:
-        if (ev->id == BACK_ID) {
-            close_it();
-            return 1;
-        }
         break;
     case K86_EVENT_KEY:
         if (ev->key.pressed && ev->key.key == KEY_ESC) {

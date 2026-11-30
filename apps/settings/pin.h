@@ -13,6 +13,7 @@ void pin_start(struct gfx_surface *canvas, int what, int has_pin, int user, void
                void (*draw)(void));
 int pin_active(void);
 void pin_draw(void);
+int pin_dim(void);                      /* how dark its dialog makes what is round it (the top bar) */
 void pin_layout(void);                  /* the window was resized (the keyboard came up) */
 void pin_cancel(void);
 void pin_pointer(const struct k86_event *ev);

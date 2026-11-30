@@ -5,6 +5,7 @@
 /* Long values are cut to fit on purpose. */
 #pragma GCC diagnostic ignored "-Wformat-truncation"
 #include "apps/settings/about.h"
+#include "apps/settings/ui.h"
 #include <string.h>
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -260,13 +261,13 @@ void about_draw(void)
 {
     const struct theme *t = T();
     int y = 28, cx = cv->w / 2;
-    gfx_fill_rect(cv, 0, 0, cv->w, cv->h, t->window_bg);
+    gfx_fill_rect(cv, 0, 0, cv->w, cv->h, ui_bg());
     draw_phone(cx - PHONE_W / 2, y - scroll);
     y += PHONE_H + 28;
     name_y = y;
     if (editing) {
         entry.r = (struct gfx_rect){ SIDE + 40, y - scroll, cv->w - 2 * SIDE - 80, t->row_h };
-        entry.under = t->window_bg;
+        entry.under = ui_bg();
         wg_entry_draw(cv, &entry);
         y += t->row_h + 8;
         const char *hint = "Enter to save, Back to cancel";
@@ -310,7 +311,7 @@ void about_draw(void)
         text_draw(cv, cx - text_width(a, TEXT_HEADING) / 2, by + 48, a, TEXT_HEADING, t->accent_fg);
         text_draw(cv, cx - text_width(b, TEXT_BODY) / 2, by + 118, b, TEXT_BODY, t->accent_fg);
     }
-    k86_present(0, 0, cv->w, cv->h);
+    ui_present_page(0);
 }
 
 static void set_scroll(int s)

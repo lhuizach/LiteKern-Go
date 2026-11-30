@@ -8,6 +8,7 @@
  * Display page (settings.c). Actions are logged ("user: settings: system
  * ...") for the tests. */
 #include "apps/settings/system.h"
+#include "apps/settings/ui.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -63,6 +64,7 @@ void system_page_layout(void)
 {
     int y = 24 + text_height(TEXT_BODY) + 24;
     zones.r = (struct gfx_rect){ MARGIN, y, c->w - 2 * MARGIN, c->h - 24 - y };
+    zones.under = ui_bg();
 }
 
 /* "72%, on battery" and "Empty in 3 h 10 min" (empty if unknown). */
@@ -92,7 +94,7 @@ void system_page_draw(void)
     const struct theme *t = theme_get();
     char a[96], b[96];
     int w = c->w - 2 * MARGIN, bh = text_height(TEXT_BODY);
-    gfx_fill_rect(c, 0, 0, c->w, c->h, t->window_bg);
+    gfx_fill_rect(c, 0, 0, c->w, c->h, ui_bg());
     if (which == SYSTEM_BATTERY) {
         system_battery_lines(&m, a, b, sizeof(a));
         int low = m.battery >= 0 && m.battery <= 10 && m.charging == K86_BATTERY_DISCHARGING;
@@ -121,7 +123,7 @@ void system_page_draw(void)
     }
     if (status[0])
         text_draw_fit(c, MARGIN, c->h - text_height(TEXT_SMALL) - 8, status, w, TEXT_SMALL, t->fg_dim);
-    k86_present(0, 0, c->w, c->h);
+    ui_present_page(0);
 }
 
 static void reload(void)

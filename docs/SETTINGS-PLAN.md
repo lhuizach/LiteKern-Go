@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **planned (30 Nov 2026). No app code changed.**
+Status: **phase 1 works on the phone (owner, 30 Nov 2026; pushed over Wi-Fi, so not yet in the system image).** Phases 2 to 6 are not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
@@ -34,7 +34,7 @@ Single screens at full size are in [`mockups/settings/`](mockups/settings/). The
 python3 docs/mockups/settings/render.py
 ```
 
-The mockups' icons and slider are drawn by [`mock.c`](mockups/settings/mock.c) itself. The status bar is whatever PC screenshot is passed to `render.py` (without one, a black strip). Nothing here has been seen on the phone.
+The mockups' icons and slider are drawn by [`mock.c`](mockups/settings/mock.c) itself. The status bar is whatever PC screenshot is passed to `render.py` (without one, a black strip). The mockups themselves were drawn on the PC.
 
 ### Layout and organisation
 
@@ -109,6 +109,8 @@ The Users page (`users.c`) stays hidden, as now.
 One small row kit replaces today's four ways of drawing a page (the `spots` array, `wg_list` pages, About's cards, the Network page's buttons): a page describes its groups and rows, and the kit lays them out, draws, hit-tests and scrolls them. It lives in `apps/settings/` (`ui.c`, `ui.h`, `icons.c`). `kernel/widget.c` and `kernel/theme.c` are shared with other apps, so they only change if something clearly belongs there. The mockups use a few colours the theme doesn't have (card, divider, switch off); those go in the kit.
 
 Each phase ends with a working app, `bash tools/check-app.sh settings`, new headless screenshots, and updated tap positions in `tests/linux/test-linux.sh` (and `test-image.sh` for Wi-Fi), which tap today's rows by coordinate. Every phase moves some of them.
+
+Phase 1 is `ui.c` (the bar and the rows) and `icons.c`. The kit has only the row kinds phase 1 uses (opens a page, choice) and the footnote; switch, action, destructive and information rows, captions and second lines come with the pages that need them. Display's Auto-Lock row is one kit row placed on the old page, so it sits 24 px from the edges while the rest of Display is still at 32 px until phase 2. The other pages have the new bar and, in light, the greyer background, but are otherwise unchanged. The tap positions in `test-image.sh` were moved but that test was not run.
 
 | Phase | What | Shell changes |
 |---|---|---|

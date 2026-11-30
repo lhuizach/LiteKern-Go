@@ -498,13 +498,13 @@ check "Back and Home go home, the app kept open: Calculator comes back as it was
     '!lkx: Calculator exited|crashed|PANIC' \
     '!shell: Back \(to'
 
-# Settings (apps/settings): a list of pages from y 80, rows 88 (Wi-Fi 124,
-# Display 212, Lock Screen 300, Battery 388, Date and Time 476, About 564);
-# Back goes back to it. Display: the Light card
-# (530,228), saved; after a restart it's still light.
+# Settings (apps/settings): its own bar (112 px, the back button at 60,112), then the
+# list of pages in cards of 96 px rows (Wi-Fi 220, Display 344, Lock Screen 440,
+# Battery 564, Date and Time 660, About 784); Back goes up a level. Display: the
+# Light card (530,340), saved; after a restart it's still light.
 cp build/litekernx.img build-linux/test/settings.img
-path; open_app "Settings"; go 360 212; click; add sleep:1; go 530 228; click; add sleep:1 phone_back sleep:0.8
-go 360 564; click; add sleep:0.8 phone_back sleep:0.5 phone_back sleep:1
+path; open_app "Settings"; go 360 344; click; add sleep:1; go 530 340; click; add sleep:1 phone_back sleep:0.8
+go 360 784; click; add sleep:0.8 phone_back sleep:0.5 phone_back sleep:1
 run $SHELL_BIN build-linux/test/settings.img "$P"
 check "Settings: the list of pages, Display's style saved, About, Back to the list, then Back goes home" \
     '^user: settings: page display$' \
@@ -518,10 +518,10 @@ run $SHELL_BIN build-linux/test/settings.img "sleep:0.5"
 check "Settings' choices are kept across a restart" \
     '^settings: loaded( for User)?: light, '
 
-# The PIN: Lock Screen (360,300), Set PIN (360,412: under Lock Now and Run Setup Again), 1234 twice (the
+# The PIN: Lock Screen (360,440), Set PIN (360,524: under Lock Now and Run Setup Again), 1234 twice (the
 # keyboard comes up for it). Then Power locks; Power wakes it and a swipe up asks for the PIN.
 cp build/litekernx.img build-linux/test/pin.img
-path; open_app "Settings"; go 360 300; click; add sleep:1; go 360 412; click; add sleep:0.8 1 2 3 4 ret sleep:0.5 1 2 3 4 ret sleep:2
+path; open_app "Settings"; go 360 440; click; add sleep:1; go 360 524; click; add sleep:0.8 1 2 3 4 ret sleep:0.5 1 2 3 4 ret sleep:2
 add phone_power sleep:1.5 phone_power sleep:0.5 press:1; go 360 300; go 360 200; go 360 100; add release sleep:1 1 2 3 4 ret sleep:2
 add phone_home sleep:0.8; tap_app "Gallery"; add sleep:1.5
 run $SHELL_BIN build-linux/test/pin.img "$P" --keyboard qwerty
@@ -537,9 +537,9 @@ check "Settings sets a PIN; the lock screen then asks for it" \
     '^lock: PIN for User$' \
     '^lock: unlocked$' \
     '!refused|crashed|PANIC'
-# After a restart, it's needed to log in; then Remove PIN (530,412) takes
+# After a restart, it's needed to log in; then Remove PIN (530,524) takes
 # the PIN once, and the next start needs none.
-path; add sleep:0.6 ret sleep:0.3 1 2 3 4 ret sleep:2; open_app "Settings"; go 360 300; click; add sleep:1; go 530 412; click
+path; add sleep:0.6 ret sleep:0.3 1 2 3 4 ret sleep:2; open_app "Settings"; go 360 440; click; add sleep:1; go 530 524; click
 add sleep:0.8 1 2 3 4 ret sleep:2
 run $SHELL_BIN build-linux/test/pin.img "$P" --keyboard qwerty
 check "the PIN at the next start; Remove PIN" \
@@ -554,8 +554,8 @@ check "no PIN: the next start goes straight in" \
 
 # The machine (phase L4), with a battery and backlight of our own (folders
 # shaped like Linux's /sys): the battery in the status bar and on the Battery
-# page (360,388); Display's brightness slider (54..666 at y 155) dragged to
-# 60% writes the backlight (9 of 15); Date and Time (360,476): Paris (449).
+# page (360,564); Display's brightness slider (54..666 at y 267) dragged to
+# 60% writes the backlight (9 of 15); Date and Time (360,660): Paris (561).
 # Both are kept on the disk for the next start.
 F=build-linux/test/fake
 rm -rf $F; mkdir -p $F/ps/BAT0 $F/bl/acpi_video0
@@ -564,9 +564,9 @@ printf 'firmware\n' >$F/bl/acpi_video0/type; printf '15\n' >$F/bl/acpi_video0/ma
 printf '3\n' >$F/bl/acpi_video0/brightness
 export LKX_POWER_SUPPLY=$PWD/$F/ps LKX_BACKLIGHT=$PWD/$F/bl
 cp build/litekernx.img build-linux/test/machine.img
-path; open_app "Settings"; go 360 388; click; add sleep:1 phone_back sleep:0.5; go 360 212; click; add sleep:1
-go 176 155; add sleep:0.2 press:1; go 300 155; go 423 155; add release sleep:1 phone_back sleep:0.5
-go 360 476; click; add sleep:1; go 360 449; click; add sleep:1
+path; open_app "Settings"; go 360 564; click; add sleep:1 phone_back sleep:0.5; go 360 344; click; add sleep:1
+go 176 267; add sleep:0.2 press:1; go 300 267; go 423 267; add release sleep:1 phone_back sleep:0.5
+go 360 660; click; add sleep:1; go 360 561; click; add sleep:1
 SCREEN="has=ffffff@560,5,700,50" run $SHELL_BIN build-linux/test/machine.img "$P"
 out+=$'\n'"backlight: $(cat $F/bl/acpi_video0/brightness)"
 check "the battery in the status bar and Settings; the brightness; a time zone" \
@@ -582,6 +582,23 @@ run $SHELL_BIN build-linux/test/machine.img "sleep:0.5"
 check "the time zone and brightness are kept across a restart" \
     '^machine: time zone Paris, Brussels; the clock says '
 unset LKX_POWER_SUPPLY LKX_BACKLIGHT
+
+# Auto-Lock: Display's last row (found by scrolling to the end: 360,1208) opens its page;
+# "2 minutes" (360,408); the bar's back button goes to Display, as it was scrolled, then
+# to the list; there Back goes home.
+cp build/litekernx.img build-linux/test/autolock.img
+path; open_app "Settings"; go 360 344; click; add sleep:1 wheel:20 sleep:0.8; go 360 1208; click; add sleep:0.8
+go 360 408; click; add sleep:0.8; go 60 112; click; add sleep:0.8; go 360 1208; click; add sleep:0.8
+go 60 112; click; add sleep:0.8; go 60 112; click; add sleep:0.8 phone_back sleep:1
+run $SHELL_BIN build-linux/test/autolock.img "$P"
+check "Settings' bar: Auto-Lock's page, back up a level at a time, Display kept where it was" \
+    '^user: settings: page autolock$' \
+    '^user: settings: auto-lock 2 min$' \
+    '^user: settings: page home$' \
+    '^shell: Back leaves Settings open, goes home$' \
+    '!refused|crashed|PANIC'
+out=$(grep -c '^user: settings: page autolock$' <<<"$out")
+check "Settings' bar: Display's Auto-Lock row is in the same place after coming back" '^2$'
 
 # Blocksmith: F5 runs the starter project, a click on the stage, Esc, Ctrl+S
 # saves it as "Test" (SYS_FS_WRITE).

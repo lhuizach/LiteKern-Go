@@ -9,6 +9,7 @@
  * and the list refresh every 2 s while the page shows. Actions are logged
  * ("user: settings: network ...") for the tests. */
 #include "apps/settings/network.h"
+#include "apps/settings/ui.h"
 #include "kernel/errno.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
@@ -117,8 +118,11 @@ void network_page_layout(void)
     int bar_y = c->h - t->button_size - 24 - text_height(TEXT_SMALL) - 8;
     list.r = (struct gfx_rect){ x, list_y, w, bar_y - 16 - list_y };
     int bw = (w - (NBAR - 1) * 12) / NBAR;
-    for (int i = 0; i < NBAR; i++)
+    for (int i = 0; i < NBAR; i++) {
         bar[i]->r = (struct gfx_rect){ x + i * (bw + 12), bar_y, bw, t->button_size };
+        bar[i]->under = ui_bg();
+    }
+    list.under = ui_bg();
     if (asking)
         wg_dialog_layout(&dialog, c->w, c->h);
 }
@@ -139,7 +143,7 @@ void network_page_draw(void)
 {
     const struct theme *t = theme_get();
     char line[120];
-    gfx_fill_rect(c, 0, 0, c->w, c->h, t->window_bg);
+    gfx_fill_rect(c, 0, 0, c->w, c->h, ui_bg());
     int y = 24;
     copy(line, "Wi-Fi: ", sizeof(line));
     append(line, state_name(net.wifi, 1), sizeof(line));
@@ -170,7 +174,7 @@ void network_page_draw(void)
                       status_bad ? t->destructive : t->fg_dim);
     if (asking)
         wg_dialog_show(c, &dialog);
-    k86_present(0, 0, c->w, c->h);
+    ui_present_page(asking ? WG_DIALOG_DIM(dialog.appear) : 0);
 }
 
 void network_page_open(struct gfx_surface *canvas)
@@ -247,7 +251,7 @@ static void password_done(void)
     if (n < 8 || n > 63) {
         wg_dialog_set_body(&dialog, "A Wi-Fi password is 8 to 63 characters.", 1);
         wg_dialog_draw(c, &dialog);
-        k86_present(dialog.r.x, dialog.r.y, dialog.r.w, dialog.r.h);
+        ui_present(dialog.r.x, dialog.r.y, dialog.r.w, dialog.r.h);
         return;
     }
     asking = 0;
@@ -278,7 +282,7 @@ static void dialog_result(int ch)
         password_done();
     } else if (dialog.dirty) {
         wg_dialog_draw(c, &dialog);
-        k86_present(dialog.r.x, dialog.r.y, dialog.r.w, dialog.r.h);
+        ui_present(dialog.r.x, dialog.r.y, dialog.r.w, dialog.r.h);
     }
 }
 
