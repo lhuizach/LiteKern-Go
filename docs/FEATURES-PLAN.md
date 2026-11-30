@@ -44,7 +44,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Text files (open, edit, save) | Done (owner, 27 Nov) | None. |
 | Word reading and editing (`.docx`) | Done (owner, 27 Nov) | None. |
 | Spreadsheets (`.xlsx`) | Done (owner, 30 Nov; small files are smooth) | Large files not tried. |
-| PDF reading | Works on the phone (owner, 30 Nov, test PDF); pushed over ssh, lost at a restart | Rebuild the system and write it (owner's yes), try real PDFs. See [LITESUITE-PLAN.md](LITESUITE-PLAN.md). |
+| PDF reading | Works on the phone (owner, 30 Nov, test PDF); in the system written 30 Nov | Check it after a restart, try real PDFs. See [LITESUITE-PLAN.md](LITESUITE-PLAN.md). |
 | Slides | Planned, later phase | Not started. |
 
 ## Camera
@@ -75,10 +75,10 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
 | First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
 | Cover screen | Done (owner, 26 Nov) | None. |
-| Space between the grid and the dock | Built (30 Nov) | Rebuild the system and write it (owner's yes). |
-| Battery percentage on the lock screen | Built (30 Nov) | Same. |
-| Auto-lock in place of the screen saver | Built (30 Nov) | Same. Check that it fires on the phone. |
-| Home button and double tap wake the screen | Built (30 Nov) | Unverified on the phone: that the touch chip reports with the panel off, double-tap timing, and pocket wakes. |
+| Space between the grid and the dock | On phone (30 Nov) | Owner to check after a restart. |
+| Battery percentage on the lock screen | On phone (30 Nov) | Owner to check after a restart. |
+| Auto-lock in place of the screen saver | On phone (30 Nov) | Check that it fires on the phone. |
+| Home button and double tap wake the screen | On phone (30 Nov) | Unverified on the phone: that the touch chip reports with the panel off, double-tap timing, and pocket wakes. |
 | Battery optimisation | Planned, for later (owner) | Not started. |
 | Airplane mode, sound modes | Done (owner, 26 Nov) | None. |
 | USB-OTG | Planned | Not started. |
