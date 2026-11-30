@@ -93,6 +93,8 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - Borrow an engine (MuPDF or Poppler) in the Alpine sandbox, driven by a helper like `lkx-gld` or `lkx-webd`: the app asks for a page and gets pixels back.
 - **Unverified.** First step is a trial on the phone: is it packaged for this Alpine, how long does a page take, how much memory. Stop and report if it's too slow.
 - The helper lives in the extras area, so it doesn't make the system image bigger.
+- **Packages (checked 30 Nov 2026 on pkgs.alpinelinux.org, Alpine 3.21 aarch64):** both engines are there. MuPDF 1.24.10 (community, AGPL-3.0-or-later; `mupdf-tools` plus `mupdf-libs`, 31.8 MiB download, 45.8 MiB installed). Poppler 24.02.0 (main, GPL-2.0-or-later; `poppler` and `poppler-utils` are about 1.2 MiB to download, not counting their dependencies; some may already be in the sandbox for the browser).
+- **Trial:** `bash phone/sandbox/pdf-trial.sh --install FILE.pdf` (`--install` needs the owner's yes) prints each engine's time and peak memory for a few pages at 720 px wide. Each run opens the file afresh, so a helper that keeps it open should be no slower per page, but that isn't measured. Use real school PDFs: one mostly text, one with pictures or scans. **Not run yet** (the phone didn't answer over USB on 30 Nov 2026).
 
 ### 6. Slides
 

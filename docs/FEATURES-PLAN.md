@@ -44,7 +44,8 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Text files (open, edit, save) | Done (owner, 27 Nov) | None. |
 | Word reading and editing (`.docx`) | Done (owner, 27 Nov) | None. |
 | Spreadsheets (`.xlsx`) | Done (owner, 30 Nov; small files are smooth) | Large files not tried. |
-| PDF and slides | Planned, later phases | Not started. |
+| PDF reading | Started (30 Nov): engines are packaged, trial script written, not run | Run `phone/sandbox/pdf-trial.sh` on the phone, then choose the engine. See [LITESUITE-PLAN.md](LITESUITE-PLAN.md). |
+| Slides | Planned, later phase | Not started. |
 
 ## Camera
 
