@@ -1,6 +1,6 @@
 # LiteSuite plan
 
-One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is on the phone and the owner says it all works (27 Nov 2026). Phase 4 (spreadsheets) is checked on the PC and written to the phone (28 Nov 2026), not yet tried there by the owner. Phases 5 and 6 are not started.
+One app to read, edit and save the files the brother actually meets: text, Word, spreadsheets, PDF and slides. Written 27 Nov 2026. Phases 0 and 1 are on the phone and the owner says they work (27 Nov 2026). Phase 2 (reading Word) is on the phone and the owner says it works (27 Nov 2026). Phase 3 (editing Word) is on the phone and the owner says it all works (27 Nov 2026). Phase 4 (spreadsheets) is on the phone and the owner says it works (30 Nov 2026). The same day the owner reported the open checks as all good: the files work, and small spreadsheets and Word documents are smooth. Large files haven't been tried. Phases 5 and 6 are not started.
 
 ## What it covers
 
@@ -112,7 +112,7 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - Fonts: LiteKern's own, whatever the document asked for (`assets/fonts/doc-font.*`: regular, bold, italic, bold italic, shrunk to the size wanted; sizes are held to 20 to 64 px).
 - Not shown, each with a grey block saying so: charts, diagrams, drawings, equations, EMF/WMF pictures, tables inside table cells. **Not shown and not said:** headers, footers, page numbers, comments, columns, text wrapping around pictures.
 - Limits: 30 MB a file; a very long one is cut off with a note (2 million characters).
-- Tests: `bash tests/litesuite/test.sh` reads samples made by `tests/litesuite/make-docx.py` and 7,500 damaged copies, with the compiler's memory checks. **No file made by Word itself has been tried yet.**
+- Tests: `bash tests/litesuite/test.sh` reads samples made by `tests/litesuite/make-docx.py` and 7,500 damaged copies, with the compiler's memory checks. The owner's check of real files passed (30 Nov 2026).
 
 ## What phase 3 does
 
@@ -122,7 +122,7 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - Locked paragraphs ("LiteSuite can't change this part."): pictures, footnotes, fields, tracked changes, page breaks, hidden text, comments, text boxes, equations. Anything LiteSuite couldn't write back exactly is locked. Table cells with ordinary text can be edited.
 - In a changed paragraph, Word's spell-check marks and revision numbers are dropped. Links and bookmarks are kept.
 - A document too long to show in full can't be edited.
-- Tests: `edit_test.c` (with the compiler's memory checks: random editing, damaged files, layout compared pixel for pixel with a fresh one) and `check-docx.py`, a second reader. **Not yet opened in Word or LibreOffice**, so the "done when" line above isn't met. Speed on the phone is unmeasured.
+- Tests: `edit_test.c` (with the compiler's memory checks: random editing, damaged files, layout compared pixel for pixel with a fresh one) and `check-docx.py`, a second reader. The owner's check on 30 Nov 2026 passed, which meets the "done when" line above. On the phone, small documents are smooth; large ones haven't been tried.
 
 ## What phase 4 does
 
@@ -132,7 +132,7 @@ The fonts hold Latin-1 plus 4 extra symbols. Latin-1 already has é è ê ç à 
 - Formulas: `+ - * / ^ & %`, comparisons, brackets, cells, ranges, whole columns and rows, other sheets; SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, ROUND, ABS, INT, SQRT. English names only. Any other formula in a file shows the file's own answer, says so in the bar, and is never rewritten; typing one is refused, as is a formula that needs its own answer.
 - **Not done:** inserting or deleting rows and columns, copy and paste, fill down, changing how cells look, adding sheets, frozen headings, row heights, wrapped text, theme colours, borders, filters. Hidden rows are shown. Charts and pictures aren't shown (it says so). Array formulas and data tables are locked.
 - Limits: 10 MB, 200,000 cells.
-- Tests: `sheet_test.c` (with the compiler's memory checks: formulas, formats, typing, saving samples from `make-xlsx.py`, random editing, 3,000 damaged files, the screen hammered with random taps) and `check-xlsx.py`, a second reader. **No file made by Excel has been tried, and no saved file has been opened in Excel or LibreOffice.** Speed on the phone is unmeasured.
+- Tests: `sheet_test.c` (with the compiler's memory checks: formulas, formats, typing, saving samples from `make-xlsx.py`, random editing, 3,000 damaged files, the screen hammered with random taps) and `check-xlsx.py`, a second reader. The owner's check of real files passed (30 Nov 2026). On the phone, small spreadsheets are smooth; large ones haven't been tried.
 
 ## Testing
 

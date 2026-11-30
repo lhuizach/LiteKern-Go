@@ -1,0 +1,95 @@
+# Features plan
+
+Status as of 28 Nov 2026. Each feature shows where it stands and what we're doing next. Details live in the linked docs. Update this file when a feature changes state.
+
+Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image, not fully confirmed), **Built** (on PC, not on the phone yet), **Planned**, **Parked** (deliberately later).
+
+## Brother's extras
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Traffic Racer (3D view via `lkx-gld`) | On phone (23 Nov) | Owner to drive it: check tilt direction, frame rate and braking. Decide the next step for real 3D (below). |
+| Adreno GPU for apps | Planned | Kernel side works; Mesa works in the sandbox. Apps still draw on the CPU. Decide whether a GL path for apps is worth it, or use our own software 3D renderer. |
+| Snake | Done | None. |
+| Brickfit (block puzzle) | Done | None. |
+| Stackfall (falling blocks) | Done (owner says it works) | None. |
+| Melon Knife | Done (owner, 28 Nov) | None. |
+| R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
+| Class Charts | Planned, not started | Unverified whether its login and data can be reached. Check before building. |
+| Weather | Done | None. |
+| Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
+
+## Email and accounts
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Email (Gmail IMAP/SMTP, Mail app, OS sender) | Planned | See [EMAIL-PLAN.md](EMAIL-PLAN.md). Next: PC test of Gmail with curl. |
+| LiteAccount (Supabase Auth) | Planned | See [ACCOUNT-PLAN.md](ACCOUNT-PLAN.md). Owner to create the Supabase project. |
+| Google sign-in (OAuth) | Planned | See [ACCOUNT-PLAN.md](ACCOUNT-PLAN.md). Owner to create the Google Cloud project. Check the device-flow question first. |
+
+## Browser
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Browser on WPE WebKit with GPU compositing | Done (about 45% faster than software) | Rebuild the system image so the GPU change reaches the phone. |
+| Pinch zoom | Planned | Not started. |
+| Tabs | Planned | Not started. |
+| Desktop-site button | Planned | Not started. |
+| Dock Web icon | Planned | Still opens NetSurf. Point it at the Browser app. |
+
+## Office (LiteSuite)
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Text files (open, edit, save) | Done (owner, 27 Nov) | None. |
+| Word reading and editing (`.docx`) | Done (owner, 27 Nov) | None. |
+| Spreadsheets (`.xlsx`) | Done (owner, 30 Nov; small files are smooth) | Large files not tried. |
+| PDF and slides | Planned, later phases | Not started. |
+
+## Camera
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Rear and front cameras, photos | Done | None. |
+| Front camera autofocus | Planned | No autofocus yet. |
+| Lens shading and white balance | Planned | Tuning not started. |
+| Digital zoom | Parked | Later. |
+| JPEG for the big photo mode | Parked | Later. |
+| Faster photo saving | Parked | Later. |
+
+## Sound and media
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Speaker, earpiece, mic, headphones | Done | None. |
+| System sounds, keyboard sounds | Done (owner, 28 Nov, keyboard sounds work) | Watch for lag when typing fast; no report yet. |
+| Bluetooth audio | Planned, not built | Not started. |
+
+## Home screen and system
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Folders, apps menu | Done (owner, 19 Nov) | Folder rename is not built. Full test suite not rerun since folders and the new apps menu. Rerun it. |
+| Drive over USB (MTP "Phone" folder) | Done (owner, 27 Nov) | Unverified: speed and how long the screen pauses during large copies. |
+| Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
+| First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
+| Cover screen | Done (owner, 26 Nov) | None. |
+| Airplane mode, sound modes | Done (owner, 26 Nov) | None. |
+| USB-OTG | Planned | Not started. |
+
+## Family controls
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Parental controls | Planned, with open decisions | See `docs/FAMILY-PLAN.md`. The owner needs to answer the open decisions first. |
+
+## Stock restore
+
+| Feature | Status | What we're doing next |
+|---|---|---|
+| Restore to Android | Untested | The owner chose to skip testing it (7 Nov). Revisit when there's a reason. See CLAUDE.md. |
+
+## Not planned
+
+- Calls and mobile data: hard on mainline Linux, not planned early.
+- Android APK games and Waydroid: heavy on 2 GB RAM and unverified on this kernel.
