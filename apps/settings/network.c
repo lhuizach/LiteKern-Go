@@ -1,31 +1,35 @@
 /* LiteKern X — Settings: the Network page (kernel/net.h, the Linux port's
- * phase L5). LiteKern Go: the Wi-Fi page, one column, the buttons along
- * the bottom.
+ * phase L5). LiteKern Go: the Wi-Fi page, in the kit's cards and rows (ui.h).
  *
- * What's connected (Wi-Fi, Ethernet, the address), then the Wi-Fi networks
- * in range, strongest first, with Connect, Forget and Rescan. Connect asks
- * for the password of a secured network it doesn't know (or whose password
- * was refused); one it remembers joins with the password it has. The state
- * and the list refresh every 2 s while the page shows. Actions are logged
- * ("user: settings: network ...") for the tests. */
+ * A switch for Wi-Fi, the network joined, then the others in range, strongest
+ * first, and "Look for networks again". A tap joins an open network, asks for
+ * the password of a secured one it doesn't know (or whose password was
+ * refused), and opens a panel for one that's saved or joined: Connect, its IP
+ * address, Forget. The panel slides up over the dimmed page. A wired port,
+ * where there is one, has a row too. The state and the list refresh every 2 s
+ * while the page shows, but not under a finger, a panel or the password box.
+ * Actions are logged ("user: settings: network ...") for the tests. */
 #include "apps/settings/network.h"
-#include "apps/settings/ui.h"
 #include "kernel/errno.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
-#include "kernel/widget.h"
+
+#define ID_SWITCH 1
+#define ID_RESCAN 2
+#define ID_NET    100                   /* + the network's index */
+#define DIM 130                         /* how much darker the page is behind the panel */
+#define PANEL_R 40
+#define PANEL_HEAD 164                  /* the handle, the name and the line under it */
+#define SLIDE_MS 180
 
 static struct gfx_surface *c;
 static struct k86_net net;
 static struct k86_wifi wifi[K86_WIFI_MAX];
 static int nwifi;
-static struct wg_list list;
-static struct wg_button b_connect, b_forget, b_rescan;
-static struct wg_button *const bar[] = { &b_connect, &b_forget, &b_rescan };
-#define NBAR 3
+static struct ui_list list;
 static char status[96];
-static int status_bad, list_y;
+static int status_bad, touching;
 static struct wg_dialog dialog;
 static int asking;                      /* the password dialog shows */
 static char asking_for[K86_SSID_MAX];
@@ -55,163 +59,279 @@ int network_page_available(void)
     return yes;
 }
 
-static int sel(void) { return list.selected; }
+/* --- what there is -------------------------------------------------------------------------- */
 
-/* --- the list ------------------------------------------------------------------------------- */
-
-static char details[K86_WIFI_MAX][48];
+static int wifi_is_on(void)
+{
+    return net.wifi != K86_NET_NONE && net.wifi != K86_NET_OFF;
+}
 
 static const char *strength(int pct)
 {
     return pct >= 75 ? "excellent" : pct >= 50 ? "good" : pct >= 25 ? "fair" : "weak";
 }
 
-static void row(void *ctx, int i, struct wg_row *out)
+static int bars(int pct)
 {
-    (void)ctx;
-    const struct k86_wifi *w = &wifi[i];
-    char *d = details[i];
-    int wrong = net.wifi == K86_NET_WRONG_KEY && !strcmp(net.ssid, w->ssid);
-    copy(d, w->connected ? "Connected" : wrong ? "Wrong password" : w->known ? "Saved"
-                                       : w->secure ? "Secured" : "Open", 48);
-    append(d, ", signal ", 48);
-    append(d, strength(w->signal), 48);
-    *out = (struct wg_row){ w->ssid, d, WG_ICON_NONE };
+    return pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : 1;
 }
 
-static void enable(void)
+/* The one joined, or being joined. */
+static int is_current(const struct k86_wifi *w)
 {
-    int s = sel();
-    wg_button_set_disabled(&b_connect, s < 0 || wifi[s].connected);
-    wg_button_set_disabled(&b_forget, s < 0 || !wifi[s].known);
-    wg_button_set_disabled(&b_rescan, net.wifi == K86_NET_NONE);
+    return w->connected || ((net.wifi == K86_NET_UP || net.wifi == K86_NET_CONNECTING) && !strcmp(net.ssid, w->ssid));
 }
 
-/* Read the state and the networks; keep the selection on the same network. */
+static int is_refused(const struct k86_wifi *w)
+{
+    return net.wifi == K86_NET_WRONG_KEY && !strcmp(net.ssid, w->ssid);
+}
+
+/* Read the state and the networks; 1 if anything changed. */
 static int reload(void)
 {
-    char keep[K86_SSID_MAX] = "";
-    if (sel() >= 0 && sel() < nwifi)
-        copy(keep, wifi[sel()].ssid, sizeof(keep));
     struct k86_net before = net;
-    struct k86_wifi old[K86_WIFI_MAX];
+    static struct k86_wifi old[K86_WIFI_MAX];
     int nold = nwifi;
     memcpy(old, wifi, sizeof(old));
+    memset(&net, 0, sizeof(net));
     k86_net_status(&net);
-    int n = net.wifi != K86_NET_NONE ? k86_net_scan(wifi, K86_WIFI_MAX) : 0;
+    memset(wifi, 0, sizeof(wifi));
+    int n = wifi_is_on() ? k86_net_scan(wifi, K86_WIFI_MAX) : 0;
     nwifi = n < 0 ? 0 : n > K86_WIFI_MAX ? K86_WIFI_MAX : n;
-    wg_list_set_count(&list, nwifi);
-    int pick = -1;
-    for (int i = 0; i < nwifi && keep[0]; i++)
-        if (!strcmp(wifi[i].ssid, keep))
-            pick = i;
-    wg_list_select(&list, pick);
-    enable();
     return memcmp(&before, &net, sizeof(net)) || nold != nwifi || memcmp(old, wifi, sizeof(old));
 }
 
-void network_page_layout(void)
+/* --- the page -------------------------------------------------------------------------------- */
+
+static char subs[K86_WIFI_MAX][64];
+
+static void network_row(int i)
 {
-    const struct theme *t = theme_get();
-    int x = 32, w = c->w - 2 * x;
-    list_y = 24 + 2 * (text_height(TEXT_BODY) + 6) + 16;
-    int bar_y = c->h - t->button_size - 24 - text_height(TEXT_SMALL) - 8;
-    list.r = (struct gfx_rect){ x, list_y, w, bar_y - 16 - list_y };
-    int bw = (w - (NBAR - 1) * 12) / NBAR;
-    for (int i = 0; i < NBAR; i++) {
-        bar[i]->r = (struct gfx_rect){ x + i * (bw + 12), bar_y, bw, t->button_size };
-        bar[i]->under = ui_bg();
+    const struct k86_wifi *w = &wifi[i];
+    char *d = subs[i];
+    int current = is_current(w), refused = is_refused(w);
+    if (current && net.wifi == K86_NET_UP && net.address[0]) {
+        copy(d, net.address, 64);
+        append(d, ", signal ", 64);
+        append(d, strength(w->signal), 64);
+    } else {
+        copy(d, current ? "Connecting..." : refused ? "Wrong password" : w->known ? "Saved"
+                        : w->secure ? "Secured" : "Open", 64);
     }
-    list.under = ui_bg();
-    if (asking)
-        wg_dialog_layout(&dialog, c->w, c->h);
+    ui_add(&list, (struct ui_row){ .kind = UI_NETWORK, .id = ID_NET + i, .label = w->ssid, .sub = d,
+                                   .bars = bars(w->signal), .locked = w->secure, .bad = refused });
 }
 
-static const char *state_name(int s, int wifi_kind)
+static const char *wired_words(void)
 {
-    switch (s) {
-    case K86_NET_NONE:       return wifi_kind ? "none on this machine" : "no port";
-    case K86_NET_OFF:        return wifi_kind ? "switched off (quick settings switches it on)" : "no cable";
-    case K86_NET_DOWN:       return "not connected";
-    case K86_NET_CONNECTING: return "connecting...";
-    case K86_NET_UP:         return "connected";
-    default:                 return "the password was refused";
-    }
+    return net.wired == K86_NET_OFF ? "No cable" : net.wired == K86_NET_UP ? net.address
+           : net.wired == K86_NET_CONNECTING ? "Connecting..." : "Not connected";
 }
+
+static void build(void)
+{
+    ui_clear(&list, c->w);
+    if (net.wifi != K86_NET_NONE) {
+        ui_add(&list, (struct ui_row){ .kind = UI_SWITCH, .id = ID_SWITCH, .label = "Wi-Fi", .on = wifi_is_on() });
+    }
+    if (net.wired != K86_NET_NONE) {    /* a wired port: none on the phone */
+        ui_gap(&list);
+        ui_add(&list, (struct ui_row){ .kind = UI_VALUE, .id = UI_NONE, .label = "Ethernet", .value = wired_words() });
+    }
+    if (!wifi_is_on()) {
+        ui_note(&list, net.wifi == K86_NET_NONE ? "No Wi-Fi on this phone." : "Wi-Fi is switched off.", 0);
+        return;
+    }
+    for (int i = 0; i < nwifi; i++)
+        if (is_current(&wifi[i])) {
+            ui_caption(&list, net.wifi == K86_NET_UP ? "Connected" : "Joining");
+            network_row(i);
+        }
+    int others = 0;
+    for (int i = 0; i < nwifi; i++)
+        if (!is_current(&wifi[i])) {
+            if (!others++)
+                ui_caption(&list, "Other networks");
+            network_row(i);
+        }
+    ui_gap(&list);
+    ui_add(&list, (struct ui_row){ .kind = UI_ACTION, .id = ID_RESCAN, .label = "Look for networks again" });
+    ui_note(&list, status[0] ? status : !nwifi ? "Looking for networks..."
+                                      : "Tap a saved network to connect or forget it.", status[0] && status_bad);
+}
+
+static void paint(void)                 /* the page, not yet shown */
+{
+    build();
+    ui_draw(&list, c);
+}
+
+/* --- the panel for a saved or joined network ------------------------------------------------- */
+
+enum act { A_NONE = -1, A_CONNECT, A_FORGET, A_CLOSE, A_OUTSIDE };
+
+static int panel;                       /* it shows */
+static int slide;                       /* 0..256: how far up it is */
+static struct k86_wifi chosen;
+static int chosen_current;
+static int panel_pressed = A_NONE;
+static uint32_t under[720 * 1280];      /* the dimmed page behind it */
+
+struct panel_row {
+    enum act act;                       /* A_NONE: only tells */
+    struct ui_row row;
+    struct gfx_rect r;                  /* in the body, with the panel all the way up */
+};
+static struct panel_row prow[4];
+static int nprow, panel_h;
+
+static void panel_layout(void)
+{
+    static char address[24];
+    int y = PANEL_HEAD, w = c->w - 2 * UI_SIDE;
+    nprow = 0;
+#define ROW(a, ...) (prow[nprow++] = (struct panel_row){ a, { __VA_ARGS__ }, { UI_SIDE, y, w, UI_ROW_H } }, y += UI_ROW_H)
+    if (chosen_current && net.address[0]) {
+        copy(address, net.address, sizeof(address));
+        ROW(A_NONE, .kind = UI_VALUE, .label = "IP address", .value = address);
+    }
+    if (!chosen_current)
+        ROW(A_CONNECT, .kind = UI_ACTION, .label = "Connect");
+    if (chosen.known)
+        ROW(A_FORGET, .kind = UI_DANGER, .label = "Forget This Network");
+    if (nprow)
+        y += 28;
+    ROW(A_CLOSE, .kind = UI_ACTION, .label = "Close");
+#undef ROW
+    panel_h = y + 28;
+    for (int i = 0; i < nprow; i++)
+        prow[i].r.y += c->h - panel_h;
+}
+
+static void panel_draw(void)
+{
+    const struct theme *t = theme_get();
+    int dy = (256 - slide) * panel_h / 256, top = c->h - panel_h + dy;
+    for (int y = 0; y < c->h; y++)
+        memcpy(c->px + y * c->stride, under + y * c->w, (size_t)c->w * 4);
+    uint32_t bg = t->light ? ui_bg() : 0x2a2a2f, card = ui_card_colour();
+    gfx_fill_round_rect(c, 0, top, c->w, panel_h + PANEL_R, PANEL_R, bg);
+    gfx_fill_round_rect(c, c->w / 2 - 40, top + 16, 80, 8, 4, t->fg_dim);
+    int tw = text_width(chosen.ssid, TEXT_HEADING), room = c->w - 2 * UI_SIDE;
+    text_draw_fit(c, tw < room ? (c->w - tw) / 2 : UI_SIDE, top + 48, chosen.ssid, room, TEXT_HEADING, t->fg);
+    char line[64];
+    copy(line, chosen_current ? "Connected" : "Saved", sizeof(line));
+    append(line, ", signal ", sizeof(line));
+    append(line, strength(chosen.signal), sizeof(line));
+    text_draw(c, (c->w - text_width(line, TEXT_SMALL)) / 2, top + 108, line, TEXT_SMALL, t->fg_dim);
+    for (int i = 0; i < nprow; i++) {   /* rows that follow on share a card */
+        int end = i;
+        while (end + 1 < nprow && prow[end + 1].r.y == prow[end].r.y + UI_ROW_H)
+            end++;
+        struct gfx_rect box = prow[i].r;
+        box.y += dy;
+        box.h = prow[end].r.y + UI_ROW_H - prow[i].r.y;
+        gfx_fill_rect(c, box.x, box.y, box.w, box.h, card);
+        for (int k = i; k <= end; k++) {
+            struct gfx_rect r = prow[k].r;
+            r.y += dy;
+            if (prow[k].act != A_NONE && panel_pressed == (int)prow[k].act)
+                gfx_fill_rect(c, r.x, r.y, r.w, r.h, ui_lit_colour());
+            if (k > i)
+                gfx_fill_rect(c, r.x + UI_PAD, r.y, r.w - UI_PAD, 1, ui_divider_colour());
+            ui_row_draw(c, r, &prow[k].row);
+        }
+        gfx_round_corners(c, box.x, box.y, box.w, box.h, UI_RADIUS, bg);
+        i = end;
+    }
+    ui_present_page(DIM);
+}
+
+static void panel_open(int i)
+{
+    chosen = wifi[i];
+    chosen_current = is_current(&wifi[i]);
+    panel = 1;
+    panel_pressed = A_NONE;
+    paint();                            /* the page as it is, dimmed once */
+    gfx_darken(c, 0, 0, c->w, c->h, DIM);
+    for (int y = 0; y < c->h && (y + 1) * c->w <= (int)(sizeof(under) / 4); y++)
+        memcpy(under + y * c->w, c->px + y * c->stride, (size_t)c->w * 4);
+    panel_layout();
+    k86_logf("settings: network panel %s", chosen.ssid);
+    slide = 0;
+    wg_animate(&slide, 0, 256, SLIDE_MS, panel_draw, k86_uptime_ms);
+}
+
+static void panel_close(void)
+{
+    wg_animate(&slide, 256, 0, SLIDE_MS * 2 / 3, panel_draw, k86_uptime_ms);
+    panel = 0;
+}
+
+/* --- drawing --------------------------------------------------------------------------------- */
 
 void network_page_draw(void)
 {
-    const struct theme *t = theme_get();
-    char line[120];
-    gfx_fill_rect(c, 0, 0, c->w, c->h, ui_bg());
-    int y = 24;
-    copy(line, "Wi-Fi: ", sizeof(line));
-    append(line, state_name(net.wifi, 1), sizeof(line));
-    if (net.ssid[0] && net.wifi >= K86_NET_CONNECTING) {
-        append(line, " (", sizeof(line));
-        append(line, net.ssid, sizeof(line));
-        append(line, ")", sizeof(line));
+    if (panel) {
+        panel_draw();
+        return;
     }
-    text_draw_fit(c, list.r.x, y, line, list.r.w, TEXT_BODY, net.wifi == K86_NET_WRONG_KEY ? t->destructive : t->fg_dim);
-    y += text_height(TEXT_BODY) + 6;
-    copy(line, "Ethernet: ", sizeof(line));
-    append(line, state_name(net.wired, 0), sizeof(line));
-    if (net.address[0]) {
-        append(line, ". Address: ", sizeof(line));
-        append(line, net.address, sizeof(line));
-    }
-    text_draw_fit(c, list.r.x, y, line, list.r.w, TEXT_BODY, t->fg_dim);
-    wg_list_draw(c, &list);
-    if (!nwifi) {
-        const char *empty = net.wifi == K86_NET_NONE ? "No Wi-Fi on this phone."
-                          : net.wifi == K86_NET_OFF ? "Wi-Fi is switched off." : "Looking for networks...";
-        text_draw(c, list.r.x + 24, list.r.y + 24, empty, TEXT_BODY, t->fg_dim);
-    }
-    for (int i = 0; i < NBAR; i++)
-        wg_button_draw(c, bar[i]);
-    if (status[0])
-        text_draw_fit(c, list.r.x, c->h - text_height(TEXT_SMALL) - 8, status, list.r.w, TEXT_SMALL,
-                      status_bad ? t->destructive : t->fg_dim);
+    paint();
     if (asking)
         wg_dialog_show(c, &dialog);
     ui_present_page(asking ? WG_DIALOG_DIM(dialog.appear) : 0);
 }
 
+void network_page_layout(void)
+{
+    if (asking)
+        wg_dialog_layout(&dialog, c->w, c->h);
+}
+
 void network_page_open(struct gfx_surface *canvas)
 {
     c = canvas;
-    if (!list.row) {
-        list = (struct wg_list){ .selected = -1, .hover = -1, .row = row, .last_click_row = -1 };
-        b_connect = (struct wg_button){ .label = "Connect", .style = WG_BUTTON_SUGGESTED };
-        b_forget = (struct wg_button){ .label = "Forget" };
-        b_rescan = (struct wg_button){ .label = "Rescan" };
-    }
-    network_page_layout();
+    ui_reset(&list);
+    asking = panel = touching = 0;
+    status[0] = '\0';
+    memset(&net, 0, sizeof(net));
+    nwifi = 0;
     reload();
     network_page_draw();
 }
 
 void network_page_tick(void)
 {
-    if (asking || !reload())
+    if (asking || panel || touching || !reload())
         return;
     if (!strcmp(status, "Connecting...") && net.wifi == K86_NET_UP)
         copy(status, "Connected.", sizeof(status));
     else if (!strcmp(status, "Connecting...") && net.wifi == K86_NET_WRONG_KEY)
-        status[0] = '\0';                   /* the line above says why */
+        status[0] = '\0';                   /* the row says why */
     network_page_draw();
 }
 
 /* --- joining --------------------------------------------------------------------------------- */
 
+static void say(const char *what, int bad)
+{
+    copy(status, what, sizeof(status));
+    status_bad = bad;
+}
+
 static void join(const char *ssid, const char *password)
 {
     int err = k86_net_join(ssid, password);
     k86_logf("settings: network join %s: %s", ssid, err ? "refused" : "asked");
-    copy(status, err == -EINVAL ? "A Wi-Fi password is 8 to 63 characters." : err ? "That didn't work." : "Connecting...",
-         sizeof(status));
-    status_bad = err != 0;
+    say(err == -EINVAL ? "A Wi-Fi password is 8 to 63 characters." : err ? "That didn't work." : "Connecting...",
+        err != 0);
     reload();
+    if (!err && net.wifi == K86_NET_UP)
+        say("Connected.", 0);
+    else if (!err && net.wifi == K86_NET_WRONG_KEY)
+        status[0] = '\0';
     network_page_draw();
 }
 
@@ -219,7 +339,7 @@ static void ask_password(const char *ssid, const char *error)
 {
     copy(asking_for, ssid, sizeof(asking_for));
     copy(body, "The password for ", sizeof(body));
-    append(body, ssid, sizeof(body));
+    append(body, asking_for, sizeof(body));
     append(body, ".", sizeof(body));
     wg_dialog_init(&dialog, "Wi-Fi Password", body, "Connect", WG_BUTTON_SUGGESTED, 1);
     dialog.entry.secret = 1;
@@ -229,19 +349,6 @@ static void ask_password(const char *ssid, const char *error)
     wg_dialog_layout(&dialog, c->w, c->h);
     dialog.appear = 0;                      /* it fades in, the card rising */
     wg_animate(&dialog.appear, 0, 256, 180, network_page_draw, k86_uptime_ms);
-}
-
-static void connect_selected(void)
-{
-    int s = sel();
-    if (s < 0)
-        return;
-    const struct k86_wifi *w = &wifi[s];
-    int wrong = net.wifi == K86_NET_WRONG_KEY && !strcmp(net.ssid, w->ssid);
-    if (w->secure && (!w->known || wrong))
-        ask_password(w->ssid, wrong ? "That password was refused. Type it again." : 0);
-    else
-        join(w->ssid, "");                  /* open, or remembered: no password to ask */
 }
 
 static void password_done(void)
@@ -258,17 +365,46 @@ static void password_done(void)
     join(asking_for, p);
 }
 
-static void forget_selected(void)
+static void forget(const char *ssid)
 {
-    int s = sel();
-    if (s < 0)
-        return;
-    int err = k86_net_forget(wifi[s].ssid);
-    k86_logf("settings: network forget %s: %s", wifi[s].ssid, err ? "refused" : "done");
-    copy(status, err ? "That didn't work." : "Forgotten.", sizeof(status));
-    status_bad = err != 0;
+    int err = k86_net_forget(ssid);
+    k86_logf("settings: network forget %s: %s", ssid, err ? "refused" : "done");
+    say(err ? "That didn't work." : "Forgotten.", err != 0);
     reload();
     network_page_draw();
+}
+
+static void set_wifi(int on)
+{
+    int err = k86_net_wifi(on);
+    k86_logf("settings: network Wi-Fi %s: %s", on ? "on" : "off", err ? "refused" : "done");
+    say(err ? "That didn't work." : "", err != 0);
+    reload();
+    network_page_draw();
+}
+
+/* A row of the page was tapped. */
+static void tapped(int id)
+{
+    if (id == ID_SWITCH) {
+        set_wifi(!wifi_is_on());
+    } else if (id == ID_RESCAN) {
+        say("Looking for networks...", 0);
+        reload();
+        network_page_draw();
+        status[0] = '\0';                   /* the next redraw has the usual line */
+    } else if (id >= ID_NET && id - ID_NET < nwifi) {
+        const struct k86_wifi *w = &wifi[id - ID_NET];
+        status[0] = '\0';
+        if (is_refused(w))
+            ask_password(w->ssid, "That password was refused. Type it again.");
+        else if (is_current(w) || w->known)
+            panel_open(id - ID_NET);
+        else if (w->secure)
+            ask_password(w->ssid, 0);
+        else
+            join(w->ssid, "");
+    }
 }
 
 /* --- input ------------------------------------------------------------------------------------ */
@@ -286,6 +422,47 @@ static void dialog_result(int ch)
     }
 }
 
+static enum act panel_at(int x, int y)
+{
+    if (y < c->h - panel_h)
+        return A_OUTSIDE;
+    for (int i = 0; i < nprow; i++) {
+        struct gfx_rect r = prow[i].r;
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            return prow[i].act;
+    }
+    return A_NONE;
+}
+
+static void panel_chose(enum act a)
+{
+    if (a == A_NONE)
+        return;
+    panel_close();
+    if (a == A_CONNECT)
+        join(chosen.ssid, "");              /* it's saved: the password it has */
+    else if (a == A_FORGET)
+        forget(chosen.ssid);
+    else
+        network_page_draw();
+}
+
+static void panel_pointer(const struct wg_pointer *p)
+{
+    int at = (int)panel_at(p->x, p->y);
+    if (p->down) {
+        panel_pressed = at;
+        panel_draw();
+    } else if (p->up) {
+        int was = panel_pressed;
+        panel_pressed = A_NONE;
+        if (was == at && at != A_NONE)
+            panel_chose((enum act)at);
+        else
+            panel_draw();
+    }
+}
+
 void network_page_pointer(const struct k86_event *ev)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
@@ -293,38 +470,28 @@ void network_page_pointer(const struct k86_event *ev)
         dialog_result(wg_dialog_pointer(&dialog, &p));
         return;
     }
-    enum wg_list_result r = wg_list_pointer(&list, &p);
-    if (r != WG_LIST_NONE)
-        enable();
-    if (r == WG_LIST_ACTIVATE) {
-        connect_selected();
+    if (panel) {
+        panel_pointer(&p);
         return;
     }
-    if (wg_button_pointer(&b_connect, &p)) {
-        connect_selected();
+    touching = p.held;                      /* no refresh while a finger is on a row */
+    int id = ui_pointer(&list, ev);
+    if (id != UI_NONE) {
+        tapped(id);
+        if (!asking && !panel)
+            network_page_draw();
         return;
     }
-    if (wg_button_pointer(&b_forget, &p)) {
-        forget_selected();
-        return;
-    }
-    if (wg_button_pointer(&b_rescan, &p)) {
-        copy(status, "Looking for networks...", sizeof(status));
-        status_bad = 0;
-        reload();
-        network_page_draw();
-        return;
-    }
-    int dirty = list.dirty;
-    for (int i = 0; i < NBAR; i++)
-        dirty |= bar[i]->dirty;
-    if (dirty)
+    if (list.dirty)
         network_page_draw();
 }
 
 void network_page_scroll(const struct k86_event *ev)
 {
-    if (!asking && wg_list_scroll(&list, ev->x, ev->y, ev->id))
+    if (asking || panel)
+        return;
+    ui_wheel(&list, ev->id);
+    if (list.dirty)
         network_page_draw();
 }
 
@@ -334,23 +501,29 @@ void network_page_key(const struct key_event *k)
         dialog_result(wg_dialog_key(&dialog, k));
         return;
     }
-    enum wg_list_result r = wg_list_key(&list, k);
-    if (r == WG_LIST_ACTIVATE) {
-        connect_selected();
+    if (panel) {
+        if (k->pressed && k->key == KEY_ESC)
+            panel_chose(A_CLOSE);
         return;
     }
-    if (r != WG_LIST_NONE) {
-        enable();
+    int id = ui_key(&list, k);
+    if (id != UI_NONE)
+        tapped(id);
+    else if (list.dirty)
         network_page_draw();
-    }
 }
 
-struct wg_list *network_page_list(void)
+struct ui_list *network_page_ui(void)
 {
     return &list;
 }
 
 int network_page_busy(void)
+{
+    return asking || panel;
+}
+
+int network_page_typing(void)
 {
     return asking;
 }

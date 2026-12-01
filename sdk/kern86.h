@@ -239,6 +239,12 @@ static inline int k86_net_forget(const char *ssid)
     return k86_call(SYS_NET_FORGET, (uintptr_t)ssid, 0, 0, 0);
 }
 
+/* LiteKern Go: Wi-Fi on or off; on also ends airplane mode. */
+static inline int k86_net_wifi(int on)
+{
+    return k86_call(SYS_NET_WIFI, (uintptr_t)on, 0, 0, 0);
+}
+
 /* The machine (the Linux port; the kernel version: no battery, -1s, -ENODEV). */
 static inline int k86_machine(struct k86_machine *out)
 {

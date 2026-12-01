@@ -637,6 +637,56 @@ out=$(grep -E '^user: settings: page ' <<<"$out" | sed 's/.* //' | tr '\n' ' ')
 check "Settings: Back from Wallpaper goes where it was opened from" \
     '^wallpaper home lock wallpaper lock home $'
 
+# Wi-Fi, with the PC's pretend networks (platform/netfake.c; a new secured one takes
+# "password123"). The switch is at 360,220. HomeNet is joined (360,392); under "Other networks"
+# the rows are at y 576, 688, 800, 912 in the list's order. A saved one opens a panel: Connect
+# 984 and Forget 1080 when it isn't joined; its IP address and Forget (1080) when it is. Joining
+# Kitchen Speaker from its panel; BT-7XK2 with a wrong password (then it heads no group, and the
+# rows start at 392: BT is at 616) and the right one; Cafe Guest (open, 912); forgetting it from
+# its panel (it's at the top then, 392); Wi-Fi off and on.
+export LKX_FAKE_WIFI=1
+cp build/litekernx.img build-linux/test/wifi.img
+path; open_app "Settings"; go 360 220; click; add sleep:0.8; go 360 576; click; add sleep:0.8; go 360 984; click; add sleep:1
+go 360 688; click; add sleep:0.8 w r o n g p a s s 1 ret sleep:0.8; go 360 616; click
+add sleep:0.8 p a s s w o r d 1 2 3 ret sleep:1; go 360 912; click; add sleep:1; go 360 392; click; add sleep:0.8
+go 360 1080; click; add sleep:1; go 360 220; click; add sleep:0.8; go 360 220; click; add sleep:1
+run $SHELL_BIN build-linux/test/wifi.img "$P" --keyboard qwerty
+check "Settings' Wi-Fi: the panel connects; a wrong password, then the right one; an open network; forget; the switch" \
+    '^user: settings: network panel Kitchen Speaker$' \
+    '^net: Wi-Fi connected to Kitchen Speaker$' \
+    '^net: Wi-Fi: the password for BT-7XK2 was refused$' \
+    '^net: Wi-Fi connected to BT-7XK2$' \
+    '^net: Wi-Fi connected to Cafe Guest$' \
+    '^user: settings: network panel Cafe Guest$' \
+    '^user: settings: network forget Cafe Guest: done$' \
+    '^user: settings: network Wi-Fi off: done$' \
+    '^user: settings: network Wi-Fi on: done$' \
+    '!crashed|PANIC|airplane'
+# The panel closes with a tap outside it and with the bar's back button, which stays on Wi-Fi;
+# the next one goes to the list.
+path; open_app "Settings"; go 360 220; click; add sleep:0.8; go 360 392; click; add sleep:0.8; go 360 250; click; add sleep:0.8
+go 360 392; click; add sleep:0.8; go 60 112; click; add sleep:0.8; go 60 112; click; add sleep:0.8
+run $SHELL_BIN build-linux/test/wifi.img "$P"
+check "Settings' Wi-Fi: the panel closes, then Back goes to the list" \
+    '^user: settings: network panel HomeNet$' \
+    '^user: settings: page home$' \
+    '!forget|join|crashed|PANIC'
+out=$(grep -c '^user: settings: network panel HomeNet$' <<<"$out")
+check "Settings' Wi-Fi: a tap outside the panel closed it, so it opened again" '^2$'
+# Airplane mode (kept in machine.txt) has Wi-Fi off; switching it on in Settings ends it.
+cp build/litekernx.img build-linux/test/airplane.img
+printf 'airplane 1\n' >build-linux/test/machine.txt
+mmd -i build-linux/test/airplane.img@@8388608 ::/LiteKern 2>/dev/null
+mcopy -o -i build-linux/test/airplane.img@@8388608 build-linux/test/machine.txt ::/LiteKern/machine.txt || exit 1
+path; add sleep:2.5; open_app "Settings"; go 360 220; click; add sleep:1; go 360 220; click; add sleep:2
+run $SHELL_BIN build-linux/test/airplane.img "$P"
+check "Settings' Wi-Fi switch ends airplane mode" \
+    '^net: Wi-Fi off$' \
+    '^shell: airplane mode off \(Wi-Fi switched on\)$' \
+    '^user: settings: network Wi-Fi on: done$' \
+    '!crashed|PANIC'
+unset LKX_FAKE_WIFI
+
 # Blocksmith: F5 runs the starter project, a click on the stage, Esc, Ctrl+S
 # saves it as "Test" (SYS_FS_WRITE).
 cp build/litekernx.img build-linux/test/blocksmith.img

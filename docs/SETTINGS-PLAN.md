@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart.** Phases 4 to 6 are not started.
+Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart. Phase 4 (Wi-Fi) is built on the PC (1 Dec 2026) and not on the phone: its switch needs a new system.** Phases 5 and 6 are not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
@@ -115,6 +115,8 @@ Phase 1 is `ui.c` (the bar and the rows) and `icons.c`. The kit has only the row
 Phase 2 added the other row kinds, captions, second lines, and "targets" for what a page draws itself (slider, style previews, accent dots, wallpaper tiles, lock preview), so Display and Lock Screen now use the kit. Their wallpaper grid is on a card at the bottom until phase 3, and Lock Screen has no Wallpaper row yet. About Phone only gained Run Setup Again; its restyle is phase 5. The main list now says just "Dark" or "Light" and the battery percentage (with the charger state when plugged in). All 65 desktop tests pass. Not measured on the phone: how long Lock Screen takes to open (it makes the preview first) and how smooth the bigger Clock Style preview is while dragging.
 
 Phase 3 added the Wallpaper page. The build now packs 208 x 370 previews made the way the phone's screen shows each file (12 of them, about 170 KB), and the shell's preview limit is 256 x 384. In the light style the previews use the light files. Aurora, Crossing, Drift and Dusk were 1024 x 600 and showed on the phone as a middle band with flat colour above and below; tall versions replaced them the same day (`tools/make-wallpapers-tall.py`, approved by the owner). It also fixed a fault from phase 2: the Lock Screen preview didn't change after the home wallpaper or style did. All 67 desktop tests pass. Not measured on the phone: how long the Wallpaper page takes to open and how it scrolls. Pushing only the app is not enough for this phase.
+
+Phase 4 rebuilt the Wi-Fi page with the panel and the switch (`SYS_NET_WIFI` 52). It took the defaults of open decisions 1 (turning Wi-Fi on ends airplane mode) and 3 (an Ethernet row only with a wired port; not seen, as nothing here has one). Switching Wi-Fi off isn't kept across a restart, like the control centre's tile (airplane mode is). On the PC, `LKX_FAKE_WIFI=1` gives made-up networks (`platform/netfake.c`; a new secured one takes `password123`), which the tests use. All 71 desktop tests pass. Never run against a real network: the QEMU image test (`test-image.sh`) had its taps moved but was not run.
 
 | Phase | What | Shell changes |
 |---|---|---|

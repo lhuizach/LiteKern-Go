@@ -173,7 +173,7 @@ check "Ethernet: found, an address from DHCP, the icon in the status bar" \
 # Wi-Fi, simulated (lkx-start's test hook, lkx.test=hwsim on the test copy's
 # command line): an access point "LiteKern Test", WPA2, password "apple pie".
 # Settings (its icon), Wi-Fi (the list's first row, 360,220): the network
-# listed (its row, 360,316) once a scan finds it; a tap on it asks for the password: a wrong one
+# listed (its row, 360,516: under the switch and the Ethernet row) once a scan finds it; a tap asks for the password: a wrong one
 # is refused and not kept, a tap asks again, the right one joins, gets an
 # address, and is remembered on the stick.
 img=$T/wifi.img
@@ -184,7 +184,7 @@ else
     mtype -i $img@@$FAT ::/syslinux/syslinux.cfg | sed 's/^\(    APPEND .*\)$/\1 lkx.test=hwsim/' > $T/syslinux.cfg
     mcopy -o -i $img@@$FAT $T/syslinux.cfg ::/syslinux/syslinux.cfg
 fi
-path; tap_app 2; add sleep:4; go 360 220; click; add sleep:10; go 360 428; click; add sleep:1.5     # 4 s: Settings is up; 10 s: the scan finds it
+path; tap_app 2; add sleep:4; go 360 220; click; add sleep:10; go 360 516; click; add sleep:1.5     # 4 s: Settings is up; 10 s: the scan finds it
 add w r o n g w r o n g ret sleep:12; click; add sleep:1.5 a p p l e spc p i e ret
 KEYS="$P" KEYS_DONE='^net: Wi-Fi connected to LiteKern Test' KEYS_WAIT=30 SCREEN="corner=" SHOT=wifi \
     boot_until $img "$ready_re" 120

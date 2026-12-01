@@ -15,7 +15,7 @@
  * needs them so): the stick is as private as the EeePC.
  *
  * Only on the EeePC (LKX_TARGET, set by lkx-start): on the PC, the PC's
- * network isn't ours to change. The tests' simulated Wi-Fi (mac80211_hwsim)
+ * network isn't ours to change (LKX_FAKE_WIFI there: netfake.h). The tests' simulated Wi-Fi (mac80211_hwsim)
  * runs an access point on one radio; LKX_NET_SKIP names it. */
 #define _GNU_SOURCE
 #pragma GCC diagnostic ignored "-Wformat-truncation"   /* names are cut to fit, on purpose */
@@ -24,6 +24,7 @@
 #include "kernel/settings.h"
 #include "kernel/timing.h"
 #include "platform/platform.h"
+#include "platform/netfake.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -50,6 +51,7 @@
 #define SCAN_MAX    64
 
 static int enabled;
+static int fake;                    /* the PC with LKX_FAKE_WIFI: made-up networks (netfake.c) */
 static char eth[IFNAMSIZ], wlan[IFNAMSIZ];
 static pid_t dhcp[2];               /* udhcpc: [0] Ethernet, [1] Wi-Fi */
 static int ctrl = -1;               /* wpa_supplicant's control socket */
@@ -460,7 +462,8 @@ static void wifi_start(void)
 void net_init(void)
 {
     if (!getenv("LKX_TARGET")) {
-        kprintf("net: the PC build leaves the PC's network alone\n");
+        fake = getenv("LKX_FAKE_WIFI") != 0;
+        kprintf("net: the PC build leaves the PC's network alone%s\n", fake ? " (pretend Wi-Fi)" : "");
         return;
     }
     enabled = 1;
@@ -679,6 +682,8 @@ void net_poll(void)
 
 int net_wifi_set(int on)
 {
+    if (fake)
+        return netfake_wifi_set(on);
     if (!wlan[0])
         return -ENODEV;
     DIR *d = opendir("/sys/class/rfkill");
@@ -703,6 +708,10 @@ int net_wifi_set(int on)
 
 void net_status(struct k86_net *out)
 {
+    if (fake) {
+        netfake_status(out);
+        return;
+    }
     memset(out, 0, sizeof(*out));
     if (!enabled)
         return;
@@ -731,6 +740,8 @@ void net_status(struct k86_net *out)
 
 int net_scan(struct k86_wifi *out, int max)
 {
+    if (fake)
+        return netfake_scan(out, max);
     if (!enabled || ctrl < 0)
         return -ENODEV;
     refresh_scan();
@@ -746,6 +757,8 @@ int net_scan(struct k86_wifi *out, int max)
 
 int net_join(const char *ssid, const char *password)
 {
+    if (fake)
+        return netfake_join(ssid, password);
     if (!enabled || ctrl < 0)
         return -ENODEV;
     /* No password for a network it remembers: the one it has (Settings'
@@ -775,6 +788,8 @@ int net_join(const char *ssid, const char *password)
 
 int net_forget(const char *ssid)
 {
+    if (fake)
+        return netfake_forget(ssid);
     if (!enabled)
         return -ENODEV;
     wpa_remove(ssid);

@@ -1,15 +1,17 @@
-/* LiteKern X — Settings: the Network page (network.c). */
+/* LiteKern X — Settings: the Network page (network.c); LiteKern Go's Wi-Fi page. */
 #ifndef SETTINGS_NETWORK_H
 #define SETTINGS_NETWORK_H
 
 #include "kernel/gfx.h"
 #include "kernel/widget.h"
+#include "apps/settings/ui.h"
 #include "sdk/kern86.h"
 
 int network_page_available(void);                   /* the machine has Ethernet or Wi-Fi */
-int network_page_busy(void);
-struct wg_list *network_page_list(void);            /* the networks, to glide */                        /* the password dialog shows (it takes Back, and types) */
-void network_page_open(struct gfx_surface *canvas);  /* read the state, lay out, draw */
+int network_page_busy(void);                        /* the password dialog or a network's panel: Back closes it */
+int network_page_typing(void);                      /* the password dialog: it wants the keyboard */
+struct ui_list *network_page_ui(void);              /* the page's rows, to glide */
+void network_page_open(struct gfx_surface *canvas);  /* read the state, draw */
 void network_page_draw(void);
 void network_page_layout(void);                     /* the window was resized */
 void network_page_tick(void);                       /* every 2 s while it shows: refresh */

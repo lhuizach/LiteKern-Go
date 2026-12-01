@@ -323,6 +323,9 @@ struct k86_dirent {
  * start and on K86_EVENT_OPEN). -ENOENT if there is none. */
 #define SYS_OPEN_WITH       50
 #define SYS_TAKE_OPEN       51
+/* LiteKern Go: ebx: 1 Wi-Fi on, 0 off (Settings' switch, as the control centre's tile).
+ * Switching it on also ends airplane mode. -ENODEV with no Wi-Fi. */
+#define SYS_NET_WIFI        52
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
 #define K86_TASK_SELF       2   /* ... it's the one asking */

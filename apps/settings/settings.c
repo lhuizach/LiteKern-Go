@@ -503,7 +503,7 @@ static int sheet_page(void)
 
 static struct wg_list *page_list(void)
 {
-    return page == P_WIFI ? network_page_list() : page == P_TIME ? system_page_list() : 0;
+    return page == P_TIME ? system_page_list() : 0;
 }
 
 static void timer_follow(void)
@@ -511,7 +511,8 @@ static void timer_follow(void)
     static uint32_t was = 1;
     struct wg_list *l = page_list();
     uint32_t want = (l && wg_list_gliding(l)) || (kit_page() && ui_gliding(&menu)) ||
-                    (sheet_page() && ui_gliding(page_sheet())) ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
+                    (sheet_page() && ui_gliding(page_sheet())) ||
+                    (page == P_WIFI && ui_gliding(network_page_ui())) ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
     if (want != was)
         k86_timer_set(want);
     was = want;
@@ -528,6 +529,10 @@ static void timer(void)
     if (l && wg_list_gliding(l)) {
         wg_list_tick(l, now);
         draw();
+    }
+    if (page == P_WIFI && ui_gliding(network_page_ui())) {
+        ui_tick(network_page_ui(), now);
+        network_page_draw();
     }
     if (sheet_page() && ui_gliding(page_sheet())) {
         ui_tick(page_sheet(), now);
@@ -746,6 +751,12 @@ static int busy(void)
     return pin_active() || (page == P_WIFI && network_page_busy()) || (page == P_ABOUT && about_editing());
 }
 
+/* A text box is open: the keyboard comes up. */
+static int typing(void)
+{
+    return (page == P_WIFI && network_page_typing()) || (page == P_ABOUT && about_editing());
+}
+
 static void key(const struct key_event *k)
 {
     if (pin_active()) {
@@ -863,7 +874,7 @@ int main(void)
             continue;
         }
         k86_back_wanted(page != P_HOME || busy());     /* the phone's Back: back to the list */
-        k86_keyboard_wanted(pin_active() ? K86_KEYBOARD_NUMBERS : busy());
+        k86_keyboard_wanted(pin_active() ? K86_KEYBOARD_NUMBERS : typing());
         timer_follow();
         if (k86_wait_event(&ev))
             return 1;

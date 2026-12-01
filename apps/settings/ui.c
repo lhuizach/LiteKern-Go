@@ -190,14 +190,31 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
     } else if (row->kind == UI_SWITCH) {
         ui_switch(s, right, cy, row->on);
         right -= 120;
+    } else if (row->kind == UI_NETWORK) {
+        right -= 36;
+        for (int i = 0; i < 4; i++)         /* the signal */
+            gfx_fill_round_rect(s, right + i * 10, cy + 6 - i * 7, 6, 8 + i * 7, 2,
+                                i < row->bars ? t->fg : gfx_mix(t->fg, ui_card_colour(), 55));
+        right -= 24;
+        if (row->locked) {                  /* a small padlock */
+            int cx = right - 12;
+            gfx_thick_line(s, cx - 7, cy - 3, cx - 7, cy - 9, 3, t->fg_dim);
+            gfx_thick_line(s, cx - 7, cy - 9, cx - 3, cy - 13, 3, t->fg_dim);
+            gfx_thick_line(s, cx - 3, cy - 13, cx + 3, cy - 13, 3, t->fg_dim);
+            gfx_thick_line(s, cx + 3, cy - 13, cx + 7, cy - 9, 3, t->fg_dim);
+            gfx_thick_line(s, cx + 7, cy - 9, cx + 7, cy - 3, 3, t->fg_dim);
+            gfx_fill_round_rect(s, cx - 12, cy - 3, 25, 18, 5, t->fg_dim);
+            right -= 40;
+        }
     }
     uint32_t colour = row->kind == UI_ACTION ? t->accent : row->kind == UI_DANGER ? t->destructive : t->fg;
     if (row->sub) {
         ty = cy - (text_height(TEXT_BODY) + text_height(TEXT_SMALL) + 4) / 2;
-        text_draw_fit(s, x, ty + text_height(TEXT_BODY) + 4, row->sub, right - x, TEXT_SMALL, t->fg_dim);
+        text_draw_fit(s, x, ty + text_height(TEXT_BODY) + 4, row->sub, right - x, TEXT_SMALL,
+                      row->bad ? t->destructive : t->fg_dim);
     }
     int lw = text_draw_fit(s, x, ty, row->label, right - x, TEXT_BODY, colour);
-    if (row->kind == UI_NAV && row->value) {
+    if ((row->kind == UI_NAV || row->kind == UI_VALUE) && row->value) {
         int room = right - x - lw - 24, vw = text_width(row->value, TEXT_BODY);
         if (vw > room)
             vw = room;
@@ -292,7 +309,7 @@ void ui_target(struct ui_list *l, struct gfx_rect r, int id, ui_draw_fn draw, in
 
 static int tappable(const struct ui_item *it)
 {
-    return it->type == UI_ITEM_ROW || (it->type == UI_ITEM_TARGET && it->row.id != UI_NONE);
+    return (it->type == UI_ITEM_ROW || it->type == UI_ITEM_TARGET) && it->row.id != UI_NONE;
 }
 
 static int max_scroll(const struct ui_list *l)

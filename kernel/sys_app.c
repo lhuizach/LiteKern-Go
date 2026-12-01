@@ -584,6 +584,16 @@ static int net_forget_user(uintptr_t ussid)
     return err ? err : net_forget(ssid);
 }
 
+/* Settings' Wi-Fi switch. Asking for Wi-Fi ends airplane mode: it was only the radio. */
+static int net_wifi_user(uintptr_t on)
+{
+    if (on && machine_airplane()) {
+        machine_set_airplane(0);
+        kprintf("shell: airplane mode off (Wi-Fi switched on)\n");
+    }
+    return net_wifi_set(on != 0);
+}
+
 /* --- the machine (kernel/machine.h) ------------------------------------------------ */
 
 static int machine_out(uintptr_t out)
@@ -639,6 +649,7 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
     case SYS_NET_SCAN:       return net_scan_out(a1, a2);
     case SYS_NET_JOIN:       return net_join_user(a1, a2);
     case SYS_NET_FORGET:     return net_forget_user(a1);
+    case SYS_NET_WIFI:       return net_wifi_user(a1);
     case SYS_MACHINE:        return machine_out(a1);
     case SYS_BRIGHTNESS_SET: return machine_set_brightness((int)a1);
     case SYS_TIMEZONE_SET:   return machine_set_timezone((int)a1);

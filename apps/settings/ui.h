@@ -69,6 +69,8 @@ enum ui_kind {
     UI_SWITCH,
     UI_ACTION,                          /* does something: its label in the accent */
     UI_DANGER,                          /* the same, in red */
+    UI_VALUE,                           /* only tells: a label and its value */
+    UI_NETWORK,                         /* a Wi-Fi network: its signal bars, and a lock if it's secured */
 };
 
 struct ui_row {
@@ -79,6 +81,8 @@ struct ui_row {
     const char *sub;                    /* a second line, dim: may be NULL */
     enum ui_icon icon;
     int on;                             /* UI_CHOICE: the chosen one; UI_SWITCH */
+    int bars, locked;                   /* UI_NETWORK: 1 to 4 */
+    int bad;                            /* the second line in red */
 };
 
 /* A row's contents in r, on a card already drawn. */
