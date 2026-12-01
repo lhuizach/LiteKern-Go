@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **phase 1 works on the phone (owner, 30 Nov 2026; pushed over Wi-Fi, so not yet in the system image).** Phases 2 to 6 are not started.
+Status: **phase 1 works on the phone (owner, 30 Nov 2026; pushed over Wi-Fi, so not yet in the system image). Phase 2 works on the phone too (owner, 1 Dec 2026; also pushed only).** Phases 3 to 6 are not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
@@ -111,6 +111,8 @@ One small row kit replaces today's four ways of drawing a page (the `spots` arra
 Each phase ends with a working app, `bash tools/check-app.sh settings`, new headless screenshots, and updated tap positions in `tests/linux/test-linux.sh` (and `test-image.sh` for Wi-Fi), which tap today's rows by coordinate. Every phase moves some of them.
 
 Phase 1 is `ui.c` (the bar and the rows) and `icons.c`. The kit has only the row kinds phase 1 uses (opens a page, choice) and the footnote; switch, action, destructive and information rows, captions and second lines come with the pages that need them. Display's Auto-Lock row is one kit row placed on the old page, so it sits 24 px from the edges while the rest of Display is still at 32 px until phase 2. The other pages have the new bar and, in light, the greyer background, but are otherwise unchanged. The tap positions in `test-image.sh` were moved but that test was not run.
+
+Phase 2 added the other row kinds, captions, second lines, and "targets" for what a page draws itself (slider, style previews, accent dots, wallpaper tiles, lock preview), so Display and Lock Screen now use the kit. Their wallpaper grid is on a card at the bottom until phase 3, and Lock Screen has no Wallpaper row yet. About Phone only gained Run Setup Again; its restyle is phase 5. The main list now says just "Dark" or "Light" and the battery percentage (with the charger state when plugged in). All 65 desktop tests pass. Not measured on the phone: how long Lock Screen takes to open (it makes the preview first) and how smooth the bigger Clock Style preview is while dragging.
 
 | Phase | What | Shell changes |
 |---|---|---|

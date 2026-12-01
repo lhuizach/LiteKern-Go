@@ -1,6 +1,6 @@
 /* LiteKern Go: About Phone. A picture of the phone with the wallpaper on its screen, its
  * name (tap to rename it), the version and build, then the hardware, the software, how
- * it's doing, and who made what. Settings is a Linux program, so it reads /proc and
+ * it's doing, Run Setup Again, and who made what. Settings is a Linux program, so it reads /proc and
  * /sys itself. Tap the version seven times. Logged for the tests. */
 /* Long values are cut to fit on purpose. */
 #pragma GCC diagnostic ignored "-Wformat-truncation"
@@ -45,7 +45,8 @@ struct row {
 };
 static struct row hardware[6], software[4], status[3];
 static int mem_used_pct;
-static int version_y, name_y;           /* where they are in the page, for taps */
+static int version_y, name_y, setup_y;  /* where they are in the page, for taps */
+static int setup_lit;                   /* a finger is on Run Setup Again */
 
 static const struct theme *T(void) { return theme_get(); }
 
@@ -178,6 +179,7 @@ void about_open(struct gfx_surface *canvas, const char *wallpaper)
     editing = 0;
     egg_taps = 0;
     egg = 0;
+    setup_lit = 0;
     about_phone_name();
     gather();
     have_thumb = wallpaper && wallpaper[0] && k86_wallpaper_thumb(wallpaper, thumb, THUMB_W, THUMB_H) == 0;
@@ -290,6 +292,13 @@ void about_draw(void)
     y = card(y, "Software", software, 4, -1);
     y = card(y, "Right now", status, 3, -1);
 
+    setup_y = y;                        /* the first-run setup, to see it again (nothing is reset) */
+    gfx_fill_round_rect(cv, SIDE, y - scroll, cv->w - 2 * SIDE, UI_ROW2_H, UI_RADIUS,
+                        setup_lit ? ui_lit_colour() : ui_card_colour());
+    ui_row_draw(cv, (struct gfx_rect){ SIDE, y - scroll, cv->w - 2 * SIDE, UI_ROW2_H },
+                &(struct ui_row){ .kind = UI_ACTION, .label = "Run Setup Again", .sub = "Nothing is reset" });
+    y += UI_ROW2_H + 36;
+
     static const char *const credits[] = {
         "Made for my brother, from scratch, by hand.",
         "Built on Linux, lk2nd (msm8916-mainline),",
@@ -333,6 +342,9 @@ void about_pointer(const struct k86_event *ev)
         scroll0 = scroll;
         dragging = 0;
         pressed = 1;
+        setup_lit = p.y + scroll >= setup_y && p.y + scroll < setup_y + UI_ROW2_H;
+        if (setup_lit && !egg)
+            about_draw();
         if (egg) {
             egg = 0;
             about_draw();
@@ -343,8 +355,10 @@ void about_pointer(const struct k86_event *ev)
     if (!pressed)
         return;
     if (p.held) {
-        if (!dragging && (p.y - press_y > 20 || press_y - p.y > 20))
+        if (!dragging && (p.y - press_y > 20 || press_y - p.y > 20)) {
             dragging = 1;
+            setup_lit = 0;
+        }
         if (dragging) {
             set_scroll(scroll0 - (p.y - press_y));
             about_draw();
@@ -355,6 +369,15 @@ void about_pointer(const struct k86_event *ev)
     if (dragging)
         return;
     int y = p.y + scroll;
+    if (setup_lit) {
+        setup_lit = 0;
+        about_draw();
+        if (y >= setup_y && y < setup_y + UI_ROW2_H) {
+            k86_log("settings: run the setup again");
+            k86_setup_run();
+        }
+        return;
+    }
     if (y >= name_y - 10 && y < name_y + text_height(TEXT_HEADING) + 30) {
         editing = 1;
         fresh = 1;

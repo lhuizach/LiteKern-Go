@@ -5,7 +5,6 @@
 #include "kernel/theme.h"
 #include "kernel/widget.h"
 
-#define RADIUS 28
 #define GAP 28                          /* between cards */
 #define TOP 4                           /* above the first one */
 #define SLOP 24                         /* px a finger moves before it's a drag (a scroll) */
@@ -23,23 +22,52 @@ uint32_t ui_card_colour(void)
     return theme_get()->light ? 0xffffff : 0x323237;
 }
 
-static uint32_t pressed_colour(void)
+uint32_t ui_lit_colour(void)
 {
     return gfx_mix(theme_get()->ink, ui_card_colour(), theme_get()->light ? 18 : 24);
 }
 
-static uint32_t divider_colour(void)
+uint32_t ui_divider_colour(void)
 {
     return theme_get()->light ? 0xe4e4e7 : 0x44444a;
+}
+
+void ui_disc(struct gfx_surface *s, int cx, int cy, int r, uint32_t colour)
+{
+    gfx_thick_line(s, cx, cy, cx, cy, 2 * r, colour);      /* a line of no length is its two round ends */
+}
+
+static uint32_t off_colour(void)                           /* a switch off, an empty track */
+{
+    return theme_get()->light ? 0xd4d4d6 : 0x55555a;
+}
+
+void ui_switch(struct gfx_surface *s, int right, int cy, int on)
+{
+    int w = 96, h = 52, x = right - w;
+    gfx_fill_round_rect(s, x, cy - h / 2, w, h, h / 2, on ? theme_get()->accent_bg : off_colour());
+    ui_disc(s, on ? right - h / 2 : x + h / 2, cy, h / 2 - 6, 0xffffff);
+}
+
+void ui_slider(struct gfx_surface *s, int x, int cy, int w, int percent, int held)
+{
+    const struct theme *t = theme_get();
+    int kx = x + w * percent / 100;
+    gfx_fill_round_rect(s, x, cy - 7, w, 14, 7, off_colour());
+    gfx_fill_round_rect(s, x, cy - 7, kx - x + 7, 14, 7, t->accent_bg);
+    if (t->light)                       /* a white knob on a white card: a rim */
+        ui_disc(s, kx, cy, UI_KNOB_R + 2, 0xb5b5ba);
+    ui_disc(s, kx, cy, UI_KNOB_R, held ? gfx_mix(t->accent_bg, 0xffffff, 90) : 0xffffff);
 }
 
 /* --- the bar -------------------------------------------------------------------------------- */
 
 static struct gfx_surface window;
 static char bar_title[48];
+static const char *bar_word;            /* the action, or NULL */
 static int bar_back, bar_dim;
-static int bar_held;                    /* a finger went down on the bar: 1 on the back button, 2 beside it */
-static int bar_lit;                     /* the back button shows pressed */
+static int bar_held;                    /* a finger went down on the bar: on what (enum ui_tapped), or -1 */
+static int bar_lit;                     /* what shows pressed */
 
 void ui_bind(const struct gfx_surface *w)
 {
@@ -58,7 +86,18 @@ void ui_bar_set(const char *title, int back)
         bar_title[n] = title[n];
     bar_title[n] = '\0';
     bar_back = back;
+    bar_word = 0;
     bar_lit = 0;
+}
+
+void ui_bar_action(const char *label)
+{
+    bar_word = label;
+}
+
+static int action_x(void)
+{
+    return window.w - UI_SIDE - UI_PAD - text_width(bar_word, TEXT_BODY);
 }
 
 static void bar_draw(void)
@@ -68,14 +107,20 @@ static void bar_draw(void)
     gfx_fill_rect(&window, 0, 0, window.w, UI_BAR_H, ui_bg());
     if (bar_back) {
         int bx = UI_SIDE, by = (UI_BAR_H - BACK_D) / 2, cx = bx + BACK_D / 2, cy = by + BACK_D / 2;
-        uint32_t c = bar_lit ? t->button_active : t->light ? 0xdededf : 0x3c3c41;
+        uint32_t c = bar_lit == UI_TAPPED_BACK ? t->button_active : t->light ? 0xdededf : 0x3c3c41;
         gfx_fill_round_rect(&window, bx, by, BACK_D, BACK_D, BACK_D / 2, c);
         gfx_thick_line(&window, cx + 5, cy - 12, cx - 7, cy, 5, t->fg);
         gfx_thick_line(&window, cx - 7, cy, cx + 5, cy + 12, 5, t->fg);
         x = bx + BACK_D + 24;
     }
-    text_draw_fit(&window, x, (UI_BAR_H - text_height(TEXT_HEADING)) / 2, bar_title, window.w - x - UI_SIDE,
-                  TEXT_HEADING, t->fg);
+    int end = window.w - UI_SIDE;
+    if (bar_word) {
+        text_draw(&window, action_x(), (UI_BAR_H - text_height(TEXT_BODY)) / 2, bar_word, TEXT_BODY,
+                  bar_lit == UI_TAPPED_ACTION ? t->fg : t->accent);
+        end = action_x() - 24;
+    }
+    text_draw_fit(&window, x, (UI_BAR_H - text_height(TEXT_HEADING)) / 2, bar_title, end - x, TEXT_HEADING,
+                  t->fg);
     if (bar_dim > 0)
         gfx_darken(&window, 0, 0, window.w, UI_BAR_H, (uint32_t)bar_dim);
 }
@@ -92,22 +137,28 @@ void ui_present(int x, int y, int w, int h)
     k86_present(x, y + UI_BAR_H, w, h);
 }
 
-static int on_back(int x, int y)
+static int bar_at(int x, int y)
 {
-    return bar_back && x < UI_SIDE + BACK_D + 24 && y >= 0 && y < UI_BAR_H;
+    if (y < 0 || y >= UI_BAR_H)
+        return UI_TAPPED_NOTHING;
+    if (bar_back && x < UI_SIDE + BACK_D + 24)
+        return UI_TAPPED_BACK;
+    return bar_word && x >= action_x() - 32 ? UI_TAPPED_ACTION : UI_TAPPED_NOTHING;
 }
 
-int ui_bar_pointer(const struct k86_event *ev, int *back)
+int ui_bar_pointer(const struct k86_event *ev, enum ui_tapped *tapped)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
-    *back = 0;
+    *tapped = UI_TAPPED_NOTHING;
     if (p.down)
-        bar_held = p.y < UI_BAR_H ? (on_back(p.x, p.y) ? 1 : 2) : 0;
+        bar_held = p.y >= UI_BAR_H ? 0 : bar_at(p.x, p.y) ? bar_at(p.x, p.y) : -1;
     if (!bar_held)
         return 0;                       /* the page's, even if it drags up over the bar */
-    int lit = bar_held == 1 && p.held && on_back(p.x, p.y);
+    int over = bar_held > 0 && bar_at(p.x, p.y) == bar_held;
+    int lit = p.held && over ? bar_held : 0;
     if (!p.held) {
-        *back = bar_held == 1 && p.up && on_back(p.x, p.y);
+        if (p.up && over)
+            *tapped = (enum ui_tapped)bar_held;
         bar_held = 0;
     }
     if (lit != bar_lit) {
@@ -132,12 +183,20 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
         gfx_thick_line(s, right - 12, cy - 10, right - 2, cy, 4, t->fg_dim);
         gfx_thick_line(s, right - 2, cy, right - 12, cy + 10, 4, t->fg_dim);
         right -= 32;
-    } else if (row->on) {               /* the tick */
+    } else if (row->kind == UI_CHOICE && row->on) {         /* the tick */
         gfx_thick_line(s, right - 30, cy, right - 20, cy + 11, 5, t->accent);
         gfx_thick_line(s, right - 20, cy + 11, right - 2, cy - 12, 5, t->accent);
         right -= 48;
+    } else if (row->kind == UI_SWITCH) {
+        ui_switch(s, right, cy, row->on);
+        right -= 120;
     }
-    int lw = text_draw_fit(s, x, ty, row->label, right - x, TEXT_BODY, t->fg);
+    uint32_t colour = row->kind == UI_ACTION ? t->accent : row->kind == UI_DANGER ? t->destructive : t->fg;
+    if (row->sub) {
+        ty = cy - (text_height(TEXT_BODY) + text_height(TEXT_SMALL) + 4) / 2;
+        text_draw_fit(s, x, ty + text_height(TEXT_BODY) + 4, row->sub, right - x, TEXT_SMALL, t->fg_dim);
+    }
+    int lw = text_draw_fit(s, x, ty, row->label, right - x, TEXT_BODY, colour);
     if (row->kind == UI_NAV && row->value) {
         int room = right - x - lw - 24, vw = text_width(row->value, TEXT_BODY);
         if (vw > room)
@@ -162,15 +221,22 @@ void ui_clear(struct ui_list *l, int width)
     l->width = width;
 }
 
+static struct ui_item *add(struct ui_list *l, enum ui_item_type type, struct gfx_rect r)
+{
+    static struct ui_item spare;        /* a full list: what's over is dropped */
+    struct ui_item *it = l->n < UI_ITEMS ? &l->item[l->n++] : &spare;
+    *it = (struct ui_item){ .type = type, .r = r };
+    return it;
+}
+
 void ui_add(struct ui_list *l, struct ui_row row)
 {
-    if (l->n >= UI_ITEMS)
-        return;
+    int h = row.sub ? UI_ROW2_H : UI_ROW_H;
+    struct ui_item *it = add(l, UI_ITEM_ROW, (struct gfx_rect){ UI_SIDE, l->y, l->width - 2 * UI_SIDE, h });
+    it->row = row;
+    it->card = l->card;
     l->open = 1;
-    l->item[l->n++] = (struct ui_item){
-        .r = { UI_SIDE, l->y, l->width - 2 * UI_SIDE, UI_ROW_H }, .row = row, .card = l->card,
-    };
-    l->y += UI_ROW_H;
+    l->y += h;
 }
 
 void ui_gap(struct ui_list *l)
@@ -182,20 +248,60 @@ void ui_gap(struct ui_list *l)
     l->y += GAP;
 }
 
-void ui_note(struct ui_list *l, const char *text)
+void ui_caption(struct ui_list *l, const char *text)
 {
     ui_gap(l);
-    if (l->n >= UI_ITEMS)
-        return;
+    int h = text_height(TEXT_SMALL);
+    add(l, UI_ITEM_TEXT, (struct gfx_rect){ UI_SIDE + UI_PAD, l->y, l->width - 2 * (UI_SIDE + UI_PAD), h })->text = text;
+    l->y += h + 10;
+}
+
+void ui_note(struct ui_list *l, const char *text, int bad)
+{
+    ui_gap(l);
     int y = l->y - GAP + 12, h = text_height(TEXT_SMALL);
-    l->item[l->n++] = (struct ui_item){ .r = { UI_SIDE + UI_PAD, y, l->width - 2 * (UI_SIDE + UI_PAD), h },
-                                        .note = text };
+    struct ui_item *it = add(l, UI_ITEM_TEXT,
+                             (struct gfx_rect){ UI_SIDE + UI_PAD, y, l->width - 2 * (UI_SIDE + UI_PAD), h });
+    it->text = text;
+    it->bad = bad;
     l->y = y + h + GAP;
+}
+
+struct gfx_rect ui_space(struct ui_list *l, int h)
+{
+    ui_gap(l);
+    struct gfx_rect r = { UI_SIDE, l->y, l->width - 2 * UI_SIDE, h };
+    l->y += h + GAP;
+    return r;
+}
+
+struct gfx_rect ui_block(struct ui_list *l, int h)
+{
+    struct gfx_rect r = ui_space(l, h);
+    add(l, UI_ITEM_CARD, r);
+    return r;
+}
+
+void ui_target(struct ui_list *l, struct gfx_rect r, int id, ui_draw_fn draw, int arg)
+{
+    struct ui_item *it = add(l, UI_ITEM_TARGET, r);
+    it->row.id = id;
+    it->draw = draw;
+    it->arg = arg;
+}
+
+static int tappable(const struct ui_item *it)
+{
+    return it->type == UI_ITEM_ROW || (it->type == UI_ITEM_TARGET && it->row.id != UI_NONE);
 }
 
 static int max_scroll(const struct ui_list *l)
 {
-    int end = l->n ? l->item[l->n - 1].r.y + l->item[l->n - 1].r.h + UI_PAD : 0;
+    int end = 0;
+    for (int i = 0; i < l->n; i++)
+        if (l->item[i].r.y + l->item[i].r.h > end)
+            end = l->item[i].r.y + l->item[i].r.h;
+    end += l->n ? UI_PAD : 0;
     return end > l->view_h ? end - l->view_h : 0;
 }
 
@@ -218,15 +324,28 @@ void ui_draw(struct ui_list *l, struct gfx_surface *s)
     gfx_fill_rect(s, 0, 0, s->w, s->h, ui_bg());
     for (int i = 0; i < l->n; i++) {
         const struct ui_item *it = &l->item[i];
-        if (it->note) {
-            text_draw_fit(s, it->r.x, it->r.y - l->scroll, it->note, it->r.w, TEXT_SMALL, t->fg_dim);
+        struct gfx_rect at = it->r;
+        at.y -= l->scroll;
+        int seen = at.y < s->h && at.y + at.h > 0;
+        if (it->type == UI_ITEM_TEXT) {
+            if (seen)
+                text_draw_fit(s, at.x, at.y, it->text, at.w, TEXT_SMALL, it->bad ? t->destructive : t->fg_dim);
+            continue;
+        }
+        if (it->type == UI_ITEM_CARD) {
+            if (seen)
+                gfx_fill_round_rect(s, at.x, at.y, at.w, at.h, UI_RADIUS, ui_card_colour());
+            continue;
+        }
+        if (it->type == UI_ITEM_TARGET) {
+            if (at.y - UI_PAD < s->h && at.y + at.h + UI_PAD > 0)      /* its ring may reach out */
+                it->draw(s, at, it->arg, i == l->pressed || i == l->focus);
             continue;
         }
         int end = i;                    /* this card's last row */
-        while (end + 1 < l->n && !l->item[end + 1].note && l->item[end + 1].card == it->card)
+        while (end + 1 < l->n && l->item[end + 1].type == UI_ITEM_ROW && l->item[end + 1].card == it->card)
             end++;
-        struct gfx_rect card = it->r;
-        card.y -= l->scroll;
+        struct gfx_rect card = at;
         card.h = l->item[end].r.y + l->item[end].r.h - it->r.y;
         if (card.y < s->h && card.y + card.h > 0) {
             gfx_fill_rect(s, card.x, card.y, card.w, card.h, ui_card_colour());
@@ -234,14 +353,14 @@ void ui_draw(struct ui_list *l, struct gfx_surface *s)
                 struct gfx_rect r = l->item[k].r;
                 r.y -= l->scroll;
                 if (k == l->pressed || k == l->focus)
-                    gfx_fill_rect(s, r.x, r.y, r.w, r.h, pressed_colour());
+                    gfx_fill_rect(s, r.x, r.y, r.w, r.h, ui_lit_colour());
                 if (k > i) {            /* a divider, from where the text starts */
                     int in = UI_PAD + (l->item[k].row.icon != UI_ICON_NONE ? UI_ICON_SIZE + 24 : 0);
-                    gfx_fill_rect(s, r.x + in, r.y, r.w - in, 1, divider_colour());
+                    gfx_fill_rect(s, r.x + in, r.y, r.w - in, 1, ui_divider_colour());
                 }
                 ui_row_draw(s, r, &l->item[k].row);
             }
-            gfx_round_corners(s, card.x, card.y, card.w, card.h, RADIUS, ui_bg());
+            gfx_round_corners(s, card.x, card.y, card.w, card.h, UI_RADIUS, ui_bg());
         }
         i = end;
     }
@@ -251,9 +370,9 @@ void ui_draw(struct ui_list *l, struct gfx_surface *s)
 static int item_at(const struct ui_list *l, int x, int y)
 {
     y += l->scroll;
-    for (int i = 0; i < l->n; i++) {
+    for (int i = l->n - 1; i >= 0; i--) {   /* the last added is on top */
         struct gfx_rect r = l->item[i].r;
-        if (!l->item[i].note && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+        if (tappable(&l->item[i]) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
             return i;
     }
     return UI_NONE;
@@ -316,7 +435,7 @@ int ui_key(struct ui_list *l, const struct key_event *k)
         return UI_NONE;
     int step = k->key == KEY_DOWN ? 1 : -1;
     int i = l->focus != UI_NONE ? l->focus + step : step > 0 ? 0 : l->n - 1;
-    while (i >= 0 && i < l->n && l->item[i].note)
+    while (i >= 0 && i < l->n && !tappable(&l->item[i]))
         i += step;
     if (i < 0 || i >= l->n)
         return UI_NONE;

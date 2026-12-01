@@ -6,10 +6,13 @@
  * the body under it and shows itself with ui_present_page() / ui_present(), in the
  * body's own coordinates.
  *
- * A list (struct ui_list): ui_clear(), then rows from the top; rows in a row share a
- * card until ui_gap() or ui_note() ends it. The list draws itself, scrolls with a drag
- * (gliding after a flick) and says which row was tapped, by its id. Building it again
- * keeps where it's scrolled to and what's pressed, so a page can build on every draw. */
+ * A list (struct ui_list): ui_clear(), then what's on it from the top. Rows one after
+ * another share a card until anything else, or ui_gap(), ends it. A page with something
+ * of its own (a slider, wallpapers, a preview) makes room with ui_block() (a plain card)
+ * or ui_space(), and puts targets there, which draw themselves. The list draws itself,
+ * scrolls with a drag (gliding after a flick) and says which row or target was tapped,
+ * by its id. Building it again keeps where it's scrolled to and what's pressed, so a
+ * page can build on every draw. */
 #ifndef LKX_SETTINGS_UI_H
 #define LKX_SETTINGS_UI_H
 
@@ -20,7 +23,9 @@
 #define UI_SIDE 24                      /* beside a card */
 #define UI_PAD 24                       /* inside one */
 #define UI_ROW_H 96
-#define UI_ITEMS 32
+#define UI_ROW2_H 112                   /* a row with a second line */
+#define UI_ITEMS 48
+#define UI_RADIUS 28
 #define UI_NONE (-1)
 /* How much wg_dialog_show darkens what's behind it, at a dialog's `appear` (0..256):
  * the bar darkens with the body. */
@@ -28,17 +33,28 @@
 
 uint32_t ui_bg(void);                   /* a page's background */
 uint32_t ui_card_colour(void);
+uint32_t ui_lit_colour(void);           /* a card's colour under a finger */
+uint32_t ui_divider_colour(void);
+/* Anti-aliased: gfx_fill_circle's edges are hard. */
+void ui_disc(struct gfx_surface *s, int cx, int cy, int r, uint32_t colour);
+/* A switch, its right end at `right`; a slider's track from x, w wide, at `percent`
+ * of the way, its knob lit while it's held. */
+void ui_switch(struct gfx_surface *s, int right, int cy, int on);
+void ui_slider(struct gfx_surface *s, int x, int cy, int w, int percent, int held);
+#define UI_KNOB_R 24
 
 /* --- the bar, and showing the page --- */
 void ui_bind(const struct gfx_surface *window);     /* the whole window, and again when it resizes */
 struct gfx_surface ui_body(void);                   /* what's under the bar */
-void ui_bar_set(const char *title, int back);
+void ui_bar_set(const char *title, int back);       /* and no action */
+void ui_bar_action(const char *label);              /* a word at the bar's right end */
 /* The bar and the whole body. dim: 0..255, as a dialog over the body darkens it. */
 void ui_present_page(int dim);
 void ui_present(int x, int y, int w, int h);        /* part of the body */
-/* A pointer event in the window's coordinates. 1 if the bar took it; *back is set when
- * its back button was tapped. */
-int ui_bar_pointer(const struct k86_event *ev, int *back);
+/* A pointer event in the window's coordinates. 1 if the bar took it; *tapped says what
+ * was tapped, if anything. */
+enum ui_tapped { UI_TAPPED_NOTHING, UI_TAPPED_BACK, UI_TAPPED_ACTION };
+int ui_bar_pointer(const struct k86_event *ev, enum ui_tapped *tapped);
 
 /* --- rows --- */
 enum ui_icon { UI_ICON_NONE, UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_LOCK, UI_ICON_BATTERY, UI_ICON_CLOCK,
@@ -50,6 +66,9 @@ void ui_icon_draw(struct gfx_surface *s, enum ui_icon icon, int x, int y);
 enum ui_kind {
     UI_NAV,                             /* opens a page: its value and a chevron */
     UI_CHOICE,                          /* one of several: a tick on the chosen one */
+    UI_SWITCH,
+    UI_ACTION,                          /* does something: its label in the accent */
+    UI_DANGER,                          /* the same, in red */
 };
 
 struct ui_row {
@@ -57,18 +76,28 @@ struct ui_row {
     int id;
     const char *label;                  /* these must last as long as the list */
     const char *value;                  /* UI_NAV: may be NULL */
+    const char *sub;                    /* a second line, dim: may be NULL */
     enum ui_icon icon;
-    int on;                             /* UI_CHOICE: the chosen one */
+    int on;                             /* UI_CHOICE: the chosen one; UI_SWITCH */
 };
 
 /* A row's contents in r, on a card already drawn. */
 void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *row);
 
+/* A target draws itself in r (as scrolled); lit: it's under a finger. */
+typedef void (*ui_draw_fn)(struct gfx_surface *s, struct gfx_rect r, int arg, int lit);
+
+enum ui_item_type { UI_ITEM_ROW, UI_ITEM_TEXT, UI_ITEM_CARD, UI_ITEM_TARGET };
+
 struct ui_item {
+    enum ui_item_type type;
     struct gfx_rect r;                  /* in the page, before scrolling */
-    struct ui_row row;
-    const char *note;                   /* not NULL: a footnote, not a row */
+    struct ui_row row;                  /* a row; a target uses its id alone */
+    const char *text;                   /* a caption or footnote */
+    int bad;                            /* ... in red */
     int card;                           /* rows with the same number share one */
+    ui_draw_fn draw;                    /* a target */
+    int arg;
 };
 
 struct ui_list {
@@ -88,7 +117,12 @@ void ui_reset(struct ui_list *l);       /* a page just opened: at the top, nothi
 void ui_clear(struct ui_list *l, int width);
 void ui_add(struct ui_list *l, struct ui_row row);
 void ui_gap(struct ui_list *l);
-void ui_note(struct ui_list *l, const char *text);
+void ui_caption(struct ui_list *l, const char *text);      /* above a card */
+void ui_note(struct ui_list *l, const char *text, int bad);   /* a footnote, below one */
+struct gfx_rect ui_block(struct ui_list *l, int h);        /* a plain card: its place */
+struct gfx_rect ui_space(struct ui_list *l, int h);        /* the same, with no card */
+/* Something to draw (and to tap, unless id is UI_NONE) at r, in the page. */
+void ui_target(struct ui_list *l, struct gfx_rect r, int id, ui_draw_fn draw, int arg);
 void ui_draw(struct ui_list *l, struct gfx_surface *s);    /* the background too */
 /* These return the id of the row chosen, or UI_NONE, and set dirty when to redraw.
  * Pointer events are in the body's coordinates. */
