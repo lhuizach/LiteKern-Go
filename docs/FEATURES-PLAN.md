@@ -75,7 +75,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
 | First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
 | Cover screen | Done (owner, 26 Nov) | None. |
-| Settings app remake (new look, titles and back button, Wallpaper page, Wi-Fi switch) | Phases 1 to 5 and the Wi-Fi loading ring work on the phone (owner, 1 Dec); all written to the system on 1 Dec, not yet seen after a restart | See [SETTINGS-PLAN.md](SETTINGS-PLAN.md). Next: owner to restart and check; then phase 6 (light style and accents check). |
+| Settings app remake (new look, titles and back button, Wallpaper page, Wi-Fi switch) | All six phases done. Phases 1 to 5 and the Wi-Fi loading ring work on the phone (owner, 1 Dec); a battery time-left estimate was written to the system on 1 Dec, not yet seen after a restart | See [SETTINGS-PLAN.md](SETTINGS-PLAN.md). Light style and the six accents checked on the PC (1 Dec), nothing to change. Next: owner to restart and check Battery ("Working it out", then an estimate after a few minutes). |
 | Space between the grid and the dock | Done (owner, 30 Nov) | None. |
 | Battery percentage on the lock screen | Done (owner, 30 Nov) | None. |
 | Auto-lock in place of the screen saver | Done (owner, 30 Nov) | None. |

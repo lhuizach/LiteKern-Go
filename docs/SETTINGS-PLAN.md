@@ -122,6 +122,10 @@ Then, at the owner's wish, the system's loading ring turns on a network's row wh
 
 Phase 5 moved Battery, Date and Time and About Phone onto the kit, so every page now uses it (the kit gained a meter under a row, for About's memory, and rows that don't light). The mockup's footnote about the red bar isn't in the app. Date and Time refreshes its clock while it's open. All 73 desktop tests pass; the QEMU image test's taps were moved but it wasn't run. Only the app changed, so pushing it is enough to try it. Not seen on the phone: whether its battery reports time left, and how About and the time zones scroll.
 
+Battery's "Empty in" / "Full in" was missing on the phone: its fuel gauge (`rt5033-battery`) gives only percent, status and voltage, no current or power. `platform/machine.c` (`estimate_minutes`) now works the time out from how fast the percentage steps (needs two whole steps in one direction; starts again when charging changes or the percentage turns round), and Battery says "Working it out" until then. Written to the system on 1 Dec 2026 (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-01-before-battery-estimate`); not yet seen after a restart. 75 desktop tests pass.
+
+Phase 6 (1 Dec 2026): checked on the PC in light style, all six accents on Display, and every page. Accent and light colours are right everywhere (switches, sliders, tick, action text, selection rings), so no change and no new write.
+
 | Phase | What | Shell changes |
 |---|---|---|
 | 1 | Row kit, top bar with back button on every page, main list with icons (its Wallpaper row comes in phase 3), Back going up one level. Auto-Lock page. | None |
@@ -129,7 +133,7 @@ Phase 5 moved Battery, Date and Time and About Phone onto the kit, so every page
 | 3 | Wallpaper page with tall previews; the grids leave Display and Lock Screen. | Bigger thumbnails (API limit and build) |
 | 4 | Wi-Fi: tap to join, the panel, the switch. | `SYS_NET_WIFI` |
 | 5 | Battery, Date and Time, About Phone. | None |
-| 6 | Light style and all six accents checked, full test suite, then the phone. | None |
+| 6 | Light style and all six accents checked, full test suite, then the phone. Done 1 Dec 2026: nothing needed changing. | None |
 
 For trying on the phone: `bash tools/push-app.sh settings` is enough for phases that change only the app (lost at a restart). Phases 3 and 4 need a new system. Pushing and writing the system need the owner's yes. To check there: scrolling smoothness, readability, touch targets, the Wi-Fi list with real networks, and the switch.
 
