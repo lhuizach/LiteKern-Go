@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart. Phase 4 (Wi-Fi) is in the phone's system too, and the owner says it's all good (1 Dec 2026). A loading ring added after that, on the network being joined, is built on the PC only.** Phases 5 and 6 are not started.
+Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart. Phase 4 (Wi-Fi) is in the phone's system too, and the owner says it's all good (1 Dec 2026). A loading ring added after that, on the network being joined, is in the system and works too (owner, 1 Dec).** Phases 5 and 6 are not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
