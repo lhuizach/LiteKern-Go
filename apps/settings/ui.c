@@ -1,5 +1,6 @@
 /* LiteKern Go — Settings' own kit (ui.h): the top bar, and cards of rows. */
 #include "apps/settings/ui.h"
+#include "kernel/loader.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -171,6 +172,17 @@ int ui_bar_pointer(const struct k86_event *ev, enum ui_tapped *tapped)
 
 /* --- rows ----------------------------------------------------------------------------------- */
 
+#define RING_R 20
+
+struct gfx_rect ui_busy_ring(struct gfx_surface *s, struct gfx_rect r, uint32_t back)
+{
+    int cx = r.x + r.w - UI_PAD - RING_R, cy = r.y + r.h / 2;
+    struct gfx_rect square = { cx - RING_R - 2, cy - RING_R - 2, 2 * RING_R + 5, 2 * RING_R + 5 };
+    gfx_fill_rect(s, square.x, square.y, square.w, square.h, back);
+    loader_draw(s, cx, cy, RING_R, 5, theme_get()->accent, k86_uptime_ms());
+    return square;
+}
+
 void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *row)
 {
     const struct theme *t = theme_get();
@@ -190,6 +202,12 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
     } else if (row->kind == UI_SWITCH) {
         ui_switch(s, right, cy, row->on);
         right -= 120;
+    } else if (row->kind == UI_NETWORK && row->busy) {
+        /* the ring's own square is filled first: the card, as this row shows it, is under it */
+        int px = right - 2, py = cy - 30;
+        uint32_t back = px >= 0 && px < s->w && py >= 0 && py < s->h ? s->px[py * s->stride + px] : ui_card_colour();
+        ui_busy_ring(s, r, back);
+        right -= 2 * RING_R + 24;
     } else if (row->kind == UI_NETWORK) {
         right -= 36;
         for (int i = 0; i < 4; i++)         /* the signal */

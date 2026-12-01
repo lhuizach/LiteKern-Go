@@ -5,7 +5,9 @@
  * first, and "Look for networks again". A tap joins an open network, asks for
  * the password of a secured one it doesn't know (or whose password was
  * refused), and opens a panel for one that's saved or joined: Connect, its IP
- * address, Forget. The panel slides up over the dimmed page. A wired port,
+ * address, Forget. The panel slides up over the dimmed page. While a network is
+ * being joined, the loading ring turns on its row, until it's connected, the
+ * password is refused, or JOIN_MS has gone by. A wired port,
  * where there is one, has a row too. The state and the list refresh every 2 s
  * while the page shows, but not under a finger, a panel or the password box.
  * Actions are logged ("user: settings: network ...") for the tests. */
@@ -22,6 +24,8 @@
 #define PANEL_R 40
 #define PANEL_HEAD 164                  /* the handle, the name and the line under it */
 #define SLIDE_MS 180
+#define JOIN_MS 30000                   /* longer than this: it didn't connect */
+#define LOOK_MS 500                     /* while joining, how often the state is read */
 
 static struct gfx_surface *c;
 static struct k86_net net;
@@ -30,6 +34,8 @@ static int nwifi;
 static struct ui_list list;
 static char status[96];
 static int status_bad, touching;
+static char joining[K86_SSID_MAX];      /* asked to join, no answer yet ("": none) */
+static uint32_t joining_since, looked_at;
 static struct wg_dialog dialog;
 static int asking;                      /* the password dialog shows */
 static char asking_for[K86_SSID_MAX];
@@ -76,15 +82,23 @@ static int bars(int pct)
     return pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : 1;
 }
 
+/* The loading ring is on it. */
+static int is_busy(const struct k86_wifi *w)
+{
+    return !strcmp(joining, w->ssid) || (!joining[0] && net.wifi == K86_NET_CONNECTING && !strcmp(net.ssid, w->ssid));
+}
+
 /* The one joined, or being joined. */
 static int is_current(const struct k86_wifi *w)
 {
+    if (joining[0])                     /* the old one may still say it's joined, for a moment */
+        return !strcmp(joining, w->ssid);
     return w->connected || ((net.wifi == K86_NET_UP || net.wifi == K86_NET_CONNECTING) && !strcmp(net.ssid, w->ssid));
 }
 
 static int is_refused(const struct k86_wifi *w)
 {
-    return net.wifi == K86_NET_WRONG_KEY && !strcmp(net.ssid, w->ssid);
+    return strcmp(joining, w->ssid) && net.wifi == K86_NET_WRONG_KEY && !strcmp(net.ssid, w->ssid);
 }
 
 /* Read the state and the networks; 1 if anything changed. */
@@ -110,17 +124,17 @@ static void network_row(int i)
 {
     const struct k86_wifi *w = &wifi[i];
     char *d = subs[i];
-    int current = is_current(w), refused = is_refused(w);
-    if (current && net.wifi == K86_NET_UP && net.address[0]) {
+    int current = is_current(w), refused = is_refused(w), busy = is_busy(w);
+    if (current && !busy && net.wifi == K86_NET_UP && net.address[0]) {
         copy(d, net.address, 64);
         append(d, ", signal ", 64);
         append(d, strength(w->signal), 64);
     } else {
-        copy(d, current ? "Connecting..." : refused ? "Wrong password" : w->known ? "Saved"
+        copy(d, current || busy ? "Connecting..." : refused ? "Wrong password" : w->known ? "Saved"
                         : w->secure ? "Secured" : "Open", 64);
     }
     ui_add(&list, (struct ui_row){ .kind = UI_NETWORK, .id = ID_NET + i, .label = w->ssid, .sub = d,
-                                   .bars = bars(w->signal), .locked = w->secure, .bad = refused });
+                                   .bars = bars(w->signal), .locked = w->secure, .bad = refused, .busy = busy });
 }
 
 static const char *wired_words(void)
@@ -145,7 +159,7 @@ static void build(void)
     }
     for (int i = 0; i < nwifi; i++)
         if (is_current(&wifi[i])) {
-            ui_caption(&list, net.wifi == K86_NET_UP ? "Connected" : "Joining");
+            ui_caption(&list, net.wifi == K86_NET_UP && !joining[0] ? "Connected" : "Joining");
             network_row(i);
         }
     int others = 0;
@@ -221,7 +235,7 @@ static void panel_draw(void)
     int tw = text_width(chosen.ssid, TEXT_HEADING), room = c->w - 2 * UI_SIDE;
     text_draw_fit(c, tw < room ? (c->w - tw) / 2 : UI_SIDE, top + 48, chosen.ssid, room, TEXT_HEADING, t->fg);
     char line[64];
-    copy(line, chosen_current ? "Connected" : "Saved", sizeof(line));
+    copy(line, !chosen_current ? "Saved" : is_busy(&chosen) ? "Connecting" : "Connected", sizeof(line));
     append(line, ", signal ", sizeof(line));
     append(line, strength(chosen.signal), sizeof(line));
     text_draw(c, (c->w - text_width(line, TEXT_SMALL)) / 2, top + 108, line, TEXT_SMALL, t->fg_dim);
@@ -296,26 +310,77 @@ void network_page_open(struct gfx_surface *canvas)
     ui_reset(&list);
     asking = panel = touching = 0;
     status[0] = '\0';
+    joining[0] = '\0';
     memset(&net, 0, sizeof(net));
     nwifi = 0;
     reload();
     network_page_draw();
 }
 
+static void say(const char *what, int bad);
+
+/* Has the join asked for been answered? 1 if so: the ring stops. */
+static int settle(void)
+{
+    if (!joining[0])
+        return 0;
+    if (net.wifi == K86_NET_UP && !strcmp(net.ssid, joining)) {
+        k86_logf("settings: network %s: connected", joining);
+        say("Connected.", 0);
+    } else if ((net.wifi == K86_NET_WRONG_KEY && !strcmp(net.ssid, joining)) || !wifi_is_on()) {
+        status[0] = '\0';                   /* the row says why, or Wi-Fi is off */
+    } else if (k86_uptime_ms() - joining_since >= JOIN_MS) {
+        k86_logf("settings: network %s: no answer", joining);
+        say("Couldn't connect.", 1);
+    } else {
+        return 0;
+    }
+    joining[0] = '\0';
+    return 1;
+}
+
 void network_page_tick(void)
 {
-    if (asking || panel || touching || !reload())
+    if (asking || panel || touching)
         return;
-    if (!strcmp(status, "Connecting...") && net.wifi == K86_NET_UP)
-        copy(status, "Connected.", sizeof(status));
-    else if (!strcmp(status, "Connecting...") && net.wifi == K86_NET_WRONG_KEY)
-        status[0] = '\0';                   /* the row says why */
-    network_page_draw();
+    int changed = reload();
+    if (settle() || changed)
+        network_page_draw();
+}
+
+int network_page_spinning(void)
+{
+    return !asking && !panel && (joining[0] || (wifi_is_on() && net.wifi == K86_NET_CONNECTING));
+}
+
+/* A frame of the ring: only its square is drawn again. Every LOOK_MS the state is
+ * read too. */
+void network_page_frame(uint32_t now_ms)
+{
+    if (!network_page_spinning())
+        return;
+    if (now_ms - looked_at >= LOOK_MS) {
+        looked_at = now_ms;
+        network_page_tick();
+        if (!network_page_spinning())
+            return;
+    }
+    for (int i = 0; i < list.n; i++) {
+        if (list.item[i].type != UI_ITEM_ROW || !list.item[i].row.busy)
+            continue;
+        struct gfx_rect r = list.item[i].r;
+        r.y -= list.scroll;
+        if (r.y < 0 || r.y + r.h > c->h)
+            continue;                   /* scrolled out of sight (or half: left still) */
+        struct gfx_rect drawn = ui_busy_ring(c, r, i == list.pressed || i == list.focus ? ui_lit_colour()
+                                                                                        : ui_card_colour());
+        ui_present(drawn.x, drawn.y, drawn.w, drawn.h);
+    }
 }
 
 /* --- joining --------------------------------------------------------------------------------- */
 
-static void say(const char *what, int bad)
+static void say(const char *what, int bad)      /* the line under the list */
 {
     copy(status, what, sizeof(status));
     status_bad = bad;
@@ -325,13 +390,13 @@ static void join(const char *ssid, const char *password)
 {
     int err = k86_net_join(ssid, password);
     k86_logf("settings: network join %s: %s", ssid, err ? "refused" : "asked");
-    say(err == -EINVAL ? "A Wi-Fi password is 8 to 63 characters." : err ? "That didn't work." : "Connecting...",
-        err != 0);
+    say(err == -EINVAL ? "A Wi-Fi password is 8 to 63 characters." : err ? "That didn't work." : "", err != 0);
+    if (!err) {                             /* the ring turns until there's an answer */
+        copy(joining, ssid, sizeof(joining));
+        joining_since = looked_at = k86_uptime_ms();
+    }
     reload();
-    if (!err && net.wifi == K86_NET_UP)
-        say("Connected.", 0);
-    else if (!err && net.wifi == K86_NET_WRONG_KEY)
-        status[0] = '\0';
+    settle();
     network_page_draw();
 }
 
@@ -368,6 +433,8 @@ static void password_done(void)
 static void forget(const char *ssid)
 {
     int err = k86_net_forget(ssid);
+    if (!strcmp(joining, ssid))
+        joining[0] = '\0';
     k86_logf("settings: network forget %s: %s", ssid, err ? "refused" : "done");
     say(err ? "That didn't work." : "Forgotten.", err != 0);
     reload();
@@ -377,6 +444,7 @@ static void forget(const char *ssid)
 static void set_wifi(int on)
 {
     int err = k86_net_wifi(on);
+    joining[0] = '\0';
     k86_logf("settings: network Wi-Fi %s: %s", on ? "on" : "off", err ? "refused" : "done");
     say(err ? "That didn't work." : "", err != 0);
     reload();

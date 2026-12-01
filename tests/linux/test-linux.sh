@@ -685,6 +685,15 @@ check "Settings' Wi-Fi switch ends airplane mode" \
     '^shell: airplane mode off \(Wi-Fi switched on\)$' \
     '^user: settings: network Wi-Fi on: done$' \
     '!crashed|PANIC'
+# A join that takes 2 s, as a real one does: the page waits with the loading ring on the
+# network's row, and says it connected only once it has.
+export LKX_FAKE_WIFI=2000
+cp build/litekernx.img build-linux/test/slowjoin.img
+path; open_app "Settings"; go 360 220; click; add sleep:0.8; go 360 576; click; add sleep:0.8; go 360 984; click; add sleep:4
+run $SHELL_BIN build-linux/test/slowjoin.img "$P"
+out=$(grep -E 'joining|join Kitchen|connected' <<<"$out" | sed 's/ to Kitchen.*//; s/Kitchen Speaker//' | tr -s ' ' | tr '
+' '|')
+check "Settings' Wi-Fi waits for a slow join before saying it connected"     'join : asked\|net: Wi-Fi connected\|user: settings: network : connected\|'
 unset LKX_FAKE_WIFI
 
 # Blocksmith: F5 runs the starter project, a click on the stage, Esc, Ctrl+S

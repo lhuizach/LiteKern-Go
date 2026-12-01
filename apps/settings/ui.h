@@ -42,6 +42,9 @@ void ui_disc(struct gfx_surface *s, int cx, int cy, int r, uint32_t colour);
 void ui_switch(struct gfx_surface *s, int right, int cy, int on);
 void ui_slider(struct gfx_surface *s, int x, int cy, int w, int percent, int held);
 #define UI_KNOB_R 24
+/* The loading ring of a busy row, drawn over again in r (the row as shown) to turn it;
+ * back: what's under it. Returns the square it drew in. */
+struct gfx_rect ui_busy_ring(struct gfx_surface *s, struct gfx_rect r, uint32_t back);
 
 /* --- the bar, and showing the page --- */
 void ui_bind(const struct gfx_surface *window);     /* the whole window, and again when it resizes */
@@ -83,6 +86,7 @@ struct ui_row {
     int on;                             /* UI_CHOICE: the chosen one; UI_SWITCH */
     int bars, locked;                   /* UI_NETWORK: 1 to 4 */
     int bad;                            /* the second line in red */
+    int busy;                           /* UI_NETWORK: being joined: the loading ring, not the bars */
 };
 
 /* A row's contents in r, on a card already drawn. */

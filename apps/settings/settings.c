@@ -512,7 +512,8 @@ static void timer_follow(void)
     struct wg_list *l = page_list();
     uint32_t want = (l && wg_list_gliding(l)) || (kit_page() && ui_gliding(&menu)) ||
                     (sheet_page() && ui_gliding(page_sheet())) ||
-                    (page == P_WIFI && ui_gliding(network_page_ui())) ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
+                    (page == P_WIFI && ui_gliding(network_page_ui())) ? 16 :
+                    page == P_WIFI && network_page_spinning() ? 33 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
     if (want != was)
         k86_timer_set(want);
     was = want;
@@ -534,6 +535,8 @@ static void timer(void)
         ui_tick(network_page_ui(), now);
         network_page_draw();
     }
+    if (page == P_WIFI)
+        network_page_frame(now);
     if (sheet_page() && ui_gliding(page_sheet())) {
         ui_tick(page_sheet(), now);
         sheet_draw();
