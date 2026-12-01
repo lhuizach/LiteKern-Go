@@ -75,7 +75,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
 | First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
 | Cover screen | Done (owner, 26 Nov) | None. |
-| Settings app remake (new look, titles and back button, Wallpaper page, Wi-Fi switch) | Phase 1 (top bar, main list, Auto-Lock page) works on the phone (owner, 30 Nov); pushed only, not in the system. Phase 2 (Display, Lock Screen, Clock Style) too (owner, 1 Dec). Phase 3 (Wallpaper page) built on the PC, needs a new system | See [SETTINGS-PLAN.md](SETTINGS-PLAN.md). Next: put phase 3 on the phone (a system write, owner's yes), then phase 4 (Wi-Fi). Four small decisions have defaults. |
+| Settings app remake (new look, titles and back button, Wallpaper page, Wi-Fi switch) | Phases 1 to 3 in the system and working (owner, 1 Dec): top bar and main list, Display, Lock Screen, Clock Style, Wallpaper page. Aurora, Crossing, Drift and Dusk are now tall | See [SETTINGS-PLAN.md](SETTINGS-PLAN.md). Next: phase 4 (Wi-Fi). Four small decisions have defaults. |
 | Space between the grid and the dock | Done (owner, 30 Nov) | None. |
 | Battery percentage on the lock screen | Done (owner, 30 Nov) | None. |
 | Auto-lock in place of the screen saver | Done (owner, 30 Nov) | None. |

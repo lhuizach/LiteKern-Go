@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **phase 1 works on the phone (owner, 30 Nov 2026; pushed over Wi-Fi, so not yet in the system image). Phase 2 works on the phone too (owner, 1 Dec 2026; also pushed only). Phase 3 is built on the PC (1 Dec 2026) and not on the phone: it needs a new system.** Phases 4 to 6 are not started.
+Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart.** Phases 4 to 6 are not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
