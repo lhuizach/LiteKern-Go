@@ -67,7 +67,7 @@ static struct wg_button *const bar[] = { &b_new_folder, &b_new_file };
 static struct wg_button b_wallpaper, b_lock;     /* under a picture */
 
 /* The sheet a long press brings up: the item, and its choices. */
-enum { SHEET_OPEN, SHEET_RENAME, SHEET_DELETE, NSHEET };
+enum { SHEET_OPEN, SHEET_SEND, SHEET_RENAME, SHEET_DELETE, NSHEET };
 static int sheet = -1;                  /* the item, or -1: no sheet */
 static int sheet_appear = 256;          /* 0..256 while it slides up (wg_animate) */
 static int sheet_pressed = -1;
@@ -285,18 +285,111 @@ static void layout(void)
     b_wallpaper.r = (struct gfx_rect){ x + bw + 16, bar_y, bw, t->button_size };
 }
 
+/* --- LiteConnekt: Send to PC (docs/LITECONNEKT-PLAN.md) ---------------------------------- */
+
+static struct k86_connekt connekt;      /* as last asked */
+static uint32_t sending;                /* the file we sent, until its end is told; 0 none */
+
+static void connekt_ask(void)
+{
+    memset(&connekt, 0, sizeof(connekt));
+    connekt.op = K86_CONNEKT_STATUS;
+    if (k86_connekt(&connekt))
+        memset(&connekt, 0, sizeof(connekt));
+}
+
+/* Whether item `i` is a file, and a device can take it. */
+static int can_send(int item)
+{
+    if (item < 0 || item >= nitems || items[item].e.is_dir || vol < 0)
+        return 0;
+    for (int i = 0; i < connekt.ndevices && i < K86_CONNEKT_DEVICES; i++)
+        if (connekt.devices[i].files)
+            return 1;
+    return 0;
+}
+
+static void draw_status(void);
+
+static void file_status(const char *a, const char *b, const char *c, int error)
+{
+    char text[96], *end = text + sizeof(text);
+    append(append(append(text, a, end), b, end), c, end);
+    set_status(text, error);
+    if (!viewing)
+        draw_status();
+}
+
+static void send_file(int item)
+{
+    if (!can_send(item))
+        return;
+    static struct k86_connekt c;
+    memset(&c, 0, sizeof(c));
+    c.op = K86_CONNEKT_SEND;
+    c.vol = vol;
+    append(c.folder, path, c.folder + sizeof(c.folder));
+    append(c.file, items[item].e.name, c.file + sizeof(c.file));
+    k86_loading(1);
+    int err = k86_connekt(&c);
+    k86_loading(0);
+    k86_logf("files: send %s (%d)", items[item].e.name, err);
+    if (err) {
+        sending = 0;
+        file_status(err == -ENODEV ? "No computer can take files now."
+                    : err == -EBUSY ? "A file is already on its way."
+                    : err == -EFBIG ? "Only files up to 64 MB can be sent."
+                    : err == -EACCES ? "That file can't be shared." : "That file couldn't be sent.", "", "", 1);
+        return;
+    }
+    sending = c.file_serial;
+    k86_timer_set(500);                         /* to see how it goes (timer_follow keeps it while sending) */
+    file_status("Sending ", c.file_name, TEXT_ELLIPSIS, 0);
+}
+
+/* While one of ours is on its way: how it's doing, till it ends. */
+static void connekt_tick(void)
+{
+    connekt_ask();
+    if (!sending || connekt.file_serial != sending || connekt.file_incoming)
+        return;
+    if (connekt.file_state == K86_CONNEKT_FILE_DONE) {
+        sending = 0;
+        k86_logf("files: sent %s", connekt.file_name);
+        file_status(connekt.file_message, "", "", 0);
+    } else if (connekt.file_state == K86_CONNEKT_FILE_FAILED) {
+        sending = 0;
+        k86_logf("files: not sent: %s", connekt.file_message);
+        file_status("Not sent. ", connekt.file_message, "", 1);
+    } else if (connekt.file_state == K86_CONNEKT_FILE_SENDING && connekt.file_size) {
+        char percent[8];
+        append(append_num(percent, (uint32_t)((uint64_t)connekt.file_moved * 100 / connekt.file_size),
+                          percent + sizeof(percent)), "%", percent + sizeof(percent));
+        file_status("Sending ", connekt.file_name, ": ", 0);
+        append(status + strlen(status), percent, status + sizeof(status));
+        if (!viewing)
+            draw_status();
+    } else if (connekt.file_state == K86_CONNEKT_FILE_WAITING) {
+        file_status("Waiting for ", connekt.file_device, " to take it" TEXT_ELLIPSIS, 0);
+    }
+}
+
 /* --- the long-press sheet ---------------------------------------------------------- */
 
 static int writable(void);
 
 static const char *sheet_label(int k)
 {
-    static const char *const labels[NSHEET] = { "Open", "Rename", "Delete" };
+    static const char *const labels[NSHEET] = { "Open", "Send to PC", "Rename", "Delete" };
     return labels[k];
 }
 
+static int can_send(int item);
+
 static int sheet_enabled(int k)
 {
+    if (k == SHEET_SEND)
+        return sheet >= 0 && can_send(sheet);
     return k == SHEET_OPEN || (writable() && sheet >= 0);
 }
 
@@ -743,7 +836,7 @@ static void dialog_choice(int choice)
 static void timer_follow(void)
 {
     static uint32_t was = 1;
-    uint32_t want = wg_list_gliding(&list) ? 16 : wg_list_pressing(&list) && vol >= 0 ? 100 : 0;
+    uint32_t want = wg_list_gliding(&list) ? 16 : wg_list_pressing(&list) && vol >= 0 ? 100 : sending ? 500 : 0;
     if (want != was)
         k86_timer_set(want);
     was = want;
@@ -758,6 +851,7 @@ static void open_sheet(int i)
     sheet_pressed = -1;
     wg_list_select(&list, i);
     k86_logf("files: sheet %s", items[i].e.name);
+    connekt_ask();
     wg_animate(&sheet_appear, 0, 256, 200, draw_all, k86_uptime_ms);     /* up from the bottom */
 }
 
@@ -769,6 +863,8 @@ static void close_sheet(void)
     draw_all();
 }
 
+static void send_file(int item);
+
 static void sheet_choose(int k)
 {
     int i = sheet;
@@ -776,6 +872,8 @@ static void sheet_choose(int k)
     list.selected = i;
     if (k == SHEET_OPEN)
         activate(i);
+    else if (k == SHEET_SEND)
+        send_file(i);
     else
         open_dialog(k == SHEET_RENAME ? RENAME : DELETE);
     if (dialog_for == NONE && k != SHEET_OPEN)
@@ -988,6 +1086,8 @@ int main(void)
                 draw_dirty();
             break;
         case K86_EVENT_TIMER: {             /* the list gliding, or a finger held on a row */
+            if (sending)
+                connekt_tick();
             wg_list_tick(&list, k86_uptime_ms());
             if (!viewing && sheet < 0 && dialog_for == NONE)
                 draw_dirty();

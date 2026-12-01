@@ -25,6 +25,11 @@ OPT ?= -O2
 CFLAGS := $(ARCH_FLAGS) -std=gnu11 $(OPT) -g -Wall -Wextra -Werror -fno-strict-aliasing \
           -Iplatform/include -I. -I$(KBUILD)/gen -DLKX_LINUX \
           -D_FILE_OFFSET_BITS=64
+# LiteConnekt, the link with LiteKern X (docs/LITECONNEKT-PLAN.md). The shell's
+# side is always built, and does nothing unless LKX_CONNEKT_SOCKET is set; its
+# network program needs OpenSSL's headers, so it's a target of its own:
+#   make -f platform/Makefile connektd
+CFLAGS += -DLKX_CONNEKT -DLKX_GO
 # LiteKern Go's build number (About Phone): how many commits there are.
 CFLAGS += -DLKX_BUILD='"$(shell git rev-list --count HEAD 2>/dev/null || echo 0)"'
 LDFLAGS := $(ARCH_FLAGS)
@@ -60,7 +65,9 @@ OBJS := $(patsubst %.c,$(LBUILD)/%.o,$(TEST_C)) \
         $(patsubst platform/%.c,$(LBUILD)/platform/%.o,$(PLATFORM_C)) \
         $(LBUILD)/gen/vgafont.o
 
-.PHONY: all run kernel-build clean
+CONNEKTD_C := connekt/connektd.c connekt/tls.c connekt/pair.c
+
+.PHONY: all run kernel-build clean connektd
 all: $(LBUILD)/lkx-shell $(APP_BINS)
 
 define APP_RULE
@@ -84,6 +91,12 @@ kernel-build:
 ifneq ($(KERNEL_BUILD),0)
 	@$(MAKE) -s BUILD=$(KBUILD) EXTRA_APPS= $(KBUILD)/litekernx.img   # never the tests' apps
 endif
+
+connektd: $(LBUILD)/lkx-connektd
+
+$(LBUILD)/lkx-connektd: $(CONNEKTD_C) $(wildcard connekt/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(CONNEKTD_C) -lssl -lcrypto
 
 $(LBUILD)/lkx-shell: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS)

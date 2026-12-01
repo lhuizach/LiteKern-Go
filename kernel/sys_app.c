@@ -23,6 +23,9 @@
 #include "kernel/user.h"
 #include "kernel/wallpaper.h"
 #include "kernel/wm.h"
+#ifdef LKX_CONNEKT
+#include "platform/connekthost.h"
+#endif
 
 /* Copy a NUL-terminated string from the app, checking every byte's page. */
 static int user_string(char *dst, uintptr_t src, int max)
@@ -731,6 +734,14 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
         desktop_notify(wm_owner(lkx_window()), title, body);
         return 0;
     }
+#ifdef LKX_CONNEKT
+    case SYS_CONNEKT: {
+        struct wm_window *w = lkx_window();
+        if (!w || user_check(a1, sizeof(struct k86_connekt), 1))
+            return -EFAULT;
+        return connekthost_call((struct k86_connekt *)a1, wm_owner(w));
+    }
+#endif
     default:                 return -ENOSYS;
     }
 }

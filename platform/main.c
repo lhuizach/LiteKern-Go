@@ -40,6 +40,9 @@
 #include "kernel/users.h"
 #include "kernel/wm.h"
 #include "defaults.h"
+#ifdef LKX_CONNEKT
+#include "platform/connekthost.h"
+#endif
 
 #include <poll.h>
 #include <stdio.h>
@@ -80,12 +83,15 @@ int plat_ready(void)
  * the backend's script or the clock: `ms`). */
 void plat_wait(int ms)
 {
-    struct pollfd fds[1 + 32 + 2];
+    struct pollfd fds[1 + 32 + 2 + 2];
     int n = 0, bfd = be->fd();
     if (bfd >= 0)
         fds[n++] = (struct pollfd){ bfd, POLLIN, 0 };
     n += lkx_fds(fds + n, 32);
     n += drive_fds(fds + n, 2);                 /* the PC's file requests (platform/drive.h) */
+#ifdef LKX_CONNEKT
+    n += connekthost_fds(fds + n, 2);           /* lkx-connektd (platform/connekthost.h) */
+#endif
     int due = be->due_ms(), apps = lkx_next_ms();
     if (due >= 0 && due < ms)
         ms = due;
@@ -209,6 +215,9 @@ void idle_step(int busy)
     autolock_poll();
     net_poll();
     kmsg_poll();
+#ifdef LKX_CONNEKT
+    connekthost_poll();
+#endif
     plat_key_light_tick();
     if (give_up_ms && uptime_ms() > give_up_ms) {
         kprintf("lkx-shell: --for ran out\n");
@@ -410,6 +419,9 @@ int main(int argc, char **argv)
     kmsg_init();
     net_init();
     drive_init();
+#ifdef LKX_CONNEKT
+    connekthost_init();
+#endif
     splash_progress(45);
 
     in.kbd = device_find("kbd0");

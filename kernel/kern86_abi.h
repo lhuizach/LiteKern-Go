@@ -393,4 +393,89 @@ struct k86_wifi {
     uint8_t pad[3];
 };
 
+/* --- LiteConnekt (docs/LITECONNEKT-PLAN.md) ---------------------------------------------------- *
+ * Only builds with LiteConnekt have it (-ENOSYS elsewhere), and only the
+ * LiteConnekt app may call it (-EPERM): another app could otherwise pair a
+ * device by itself. Files may too, for STATUS and SEND alone. 100: clear of the numbers LiteKern X and LiteKern Go
+ * use differently. */
+#define SYS_CONNEKT         100 /* ebx: struct k86_connekt * in and out */
+
+#define K86_CONNEKT_STATUS      0   /* only how things stand */
+#define K86_CONNEKT_ON          1
+#define K86_CONNEKT_OFF         2
+#define K86_CONNEKT_PAIR        3   /* the pairing screen is open: say so again at least every
+                                     * 2 s, or it closes (so it closes with the app) */
+#define K86_CONNEKT_PAIR_CLOSE  4
+#define K86_CONNEKT_DIAL        5   /* pair with the device at `address` ("ip" or "ip:port") */
+#define K86_CONNEKT_ACCEPT      6   /* the codes match: `id` and `code` as they were shown */
+#define K86_CONNEKT_REJECT      7
+#define K86_CONNEKT_FORGET      8   /* unpair the device `id` */
+#define K86_CONNEKT_SHARE       13  /* the device `id`: files with it on (`serial` 1) or off (0).
+                                     * Off: none goes, none is taken, and it's told so */
+/* Those from ON to FORGET, and SHARE, need an admin (-EPERM).
+ *
+ * Files go to and come from a device only while the user who paired it is
+ * logged in, with the screen unlocked. One transfer at a time. */
+#define K86_CONNEKT_SEND        9   /* `file` in folder `folder` of disk `vol`, to the device `id`
+                                     * (all zeros: the first that can take it). -ENODEV none
+                                     * can, -EBUSY one is on its way, -EFBIG over 64 MB,
+                                     * -EACCES not a file that may be shared */
+#define K86_CONNEKT_TAKE        10  /* yes to the file offered as `serial` */
+#define K86_CONNEKT_DECLINE     11  /* no to it */
+#define K86_CONNEKT_CANCEL      12  /* give up the transfer `serial` */
+
+enum { K86_CONNEKT_FILE_NONE, K86_CONNEKT_FILE_WAITING, K86_CONNEKT_FILE_SENDING,
+       K86_CONNEKT_FILE_FINISHING, K86_CONNEKT_FILE_ASKING, K86_CONNEKT_FILE_RECEIVING,
+       K86_CONNEKT_FILE_DONE, K86_CONNEKT_FILE_FAILED };
+
+#define K86_CONNEKT_ID          32
+#define K86_CONNEKT_DEVICES     8
+#define K86_CONNEKT_ADDRESS     52
+
+enum { K86_CONNEKT_PAIR_NONE, K86_CONNEKT_PAIR_CONNECTING, K86_CONNEKT_PAIR_CODE,
+       K86_CONNEKT_PAIR_WAITING, K86_CONNEKT_PAIR_DONE, K86_CONNEKT_PAIR_FAILED };
+
+struct k86_connekt_device {
+    uint8_t id[K86_CONNEKT_ID];
+    char name[32];
+    char address[K86_CONNEKT_ADDRESS];  /* "ip:port" */
+    uint8_t phone, connected, locked, charging;     /* charging: K86_BATTERY_* */
+    uint8_t mine;                       /* paired by whoever's logged in */
+    uint8_t files;                      /* a file can be sent to it now */
+    uint8_t unowned;                    /* paired before pairings had an owner */
+    uint8_t shared;                     /* its user has files with it switched on (the default) */
+    int32_t battery;                    /* 0-100; -1: unknown or none */
+};
+
+struct k86_connekt {
+    int32_t op;
+    uint8_t id[K86_CONNEKT_ID];         /* in: ACCEPT, FORGET */
+    char code[8];                       /* in: ACCEPT. back: the code to compare */
+    char address[K86_CONNEKT_ADDRESS];  /* in: DIAL */
+    uint32_t serial;                    /* in: TAKE, DECLINE, CANCEL */
+    int32_t vol;                        /* in: SEND, with the next two */
+    char folder[256];                   /* K86_PATH_MAX */
+    char file[64];                      /* K86_NAME_MAX */
+    /* back: */
+    int32_t available;                  /* lkx-connektd is there */
+    int32_t enabled, may_change, listening;
+    char name[32];                      /* this computer's */
+    char own_address[K86_CONNEKT_ADDRESS];  /* "ip:port", for typing on the other device */
+    int32_t pair_state;                 /* K86_CONNEKT_PAIR_* */
+    uint8_t pair_id[K86_CONNEKT_ID];
+    char pair_name[32];
+    char pair_message[80];              /* why it failed */
+    int32_t nfound;                     /* seen with their pairing screen open */
+    struct k86_connekt_device found[K86_CONNEKT_DEVICES];
+    int32_t ndevices;                   /* the paired ones */
+    struct k86_connekt_device devices[K86_CONNEKT_DEVICES];
+    /* The one file on its way, or how the last one ended: */
+    int32_t file_state;                 /* K86_CONNEKT_FILE_* */
+    int32_t file_incoming;              /* 1: coming here */
+    uint32_t file_serial, file_size, file_moved;
+    char file_name[64];                 /* once saved here, the name it was saved as */
+    char file_device[32];
+    char file_message[96];              /* DONE or FAILED: what to tell the user */
+};
+
 #endif

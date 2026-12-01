@@ -363,6 +363,12 @@ static inline int k86_notify(const char *title, const char *body)
     return k86_call(SYS_NOTIFY, (uintptr_t)title, (uintptr_t)body, 0, 0);
 }
 
+/* LiteConnekt, for its own app, Files and Gallery (kernel/kern86_abi.h, SYS_CONNEKT). */
+static inline int k86_connekt(struct k86_connekt *c)
+{
+    return k86_call(SYS_CONNEKT, (uintptr_t)c, 0, 0, 0);
+}
+
 /* LiteKern Go: open another app, by its name. */
 static inline int k86_app_open(const char *name)
 {

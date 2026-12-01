@@ -164,6 +164,25 @@ while [ ! -e /dev/dri/card0 ] && [ $w -lt 150 ]; do
     w=$((w + 1))
 done
 echo "lkx-start: screen ready after $((w * 200)) ms" > "$out"
+
+# LiteConnekt, the link with a LiteKern X computer (docs/LITECONNEKT-PLAN.md): lkx-connektd does
+# the network side, as an account of its own (nobody: it drops what it has before it opens
+# anything), and the shell talks to it over a socket. Only if it was built into the system. The
+# daemon keeps its identity (what the pairings recognise it by) in its state folder: on the extras
+# area when there is one, else in RAM, where pairings last only until the phone restarts.
+if [ -x /usr/bin/lkx-connektd ]; then
+    mkdir -p /run/lkx-connekt
+    chmod 755 /run/lkx-connekt
+    state=/var/lib/lkx-connekt
+    grep -q ' /extras ' /proc/mounts && state=/extras/lkx-connekt
+    export LKX_CONNEKT_SOCKET=/run/lkx-connekt/host.sock
+    export LKX_CONNEKT_UID=65534
+    export LKX_CONNEKT_GID=65534
+    if ! pidof lkx-connektd > /dev/null 2>&1; then
+        LKX_CONNEKT_STATE=$state /usr/bin/lkx-connektd > /tmp/lkx-connektd.log 2>&1 &
+    fi
+    echo "lkx-start: LiteConnekt's lkx-connektd started (state in $state)" > "$out"
+fi
 if [ -n "$disk" ]; then
     exec /usr/bin/lkx-shell --backend drm --disk "$disk" > "$out" 2>&1
 fi

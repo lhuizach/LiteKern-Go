@@ -119,6 +119,13 @@ make -s -f platform/Makefile CC="$CROSS" ARCH_FLAGS= OPT=$([ "$PHONE" = 1 ] && e
 rm -rf "$OUT/lkx-overlay"
 mkdir -p "$OUT/lkx-overlay/usr/bin" "$OUT/lkx-overlay/usr/lib/litekern/apps"
 cp $LBUILD/lkx-shell "$OUT/lkx-overlay/usr/bin/"
+# LiteConnekt's network program (docs/LITECONNEKT-PLAN.md) needs OpenSSL's headers in Buildroot's
+# staging; if they aren't there, the system is built without it and LiteConnekt says it isn't running.
+if make -s -f platform/Makefile CC="$CROSS" ARCH_FLAGS= OPT=$([ "$PHONE" = 1 ] && echo -O3 || echo -O2) LBUILD=$LBUILD KERNEL_BUILD=0 connektd; then
+    cp $LBUILD/lkx-connektd "$OUT/lkx-overlay/usr/bin/"
+else
+    echo "== lkx-connektd was not built: LiteConnekt will be off in this system"
+fi
 for app in apps/*/; do
     n=$(basename "$app")
     mkdir -p "$OUT/lkx-overlay/usr/lib/litekern/apps/$n"

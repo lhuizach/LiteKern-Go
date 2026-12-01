@@ -12,6 +12,7 @@
  * Decoding is Files' (apps/files/image.c, picture.c, compiled in here by
  * the one-line files next to this one). Actions are logged ("user:
  * gallery: ...") for the tests. */
+#include "kernel/errno.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
@@ -57,7 +58,7 @@ static int last_y;
 
 /* The viewer. */
 static int viewing = -1;                /* the picture shown, or -1: the grid */
-static struct wg_button b_lock, b_wall, b_delete;
+static struct wg_button b_lock, b_wall, b_delete, b_send;
 static int asking;                      /* Delete's question */
 static int pinching;                    /* two fingers are on the picture (the zoom, below) */
 static int pinch_update(void);
@@ -66,6 +67,8 @@ static void pinch_end(void);
 static struct wg_dialog dialog;
 static char status[96];
 static int status_bad;
+static struct k86_connekt connekt;      /* LiteConnekt, as last asked */
+static uint32_t sending;                /* the picture we sent, until its end is told; 0 none */
 
 static void copy(char *dst, const char *src, int size)
 {
@@ -74,6 +77,28 @@ static void copy(char *dst, const char *src, int size)
         dst[n] = src[n];
     dst[n] = '\0';
 }
+
+static void append(char *dst, const char *src, int size)
+{
+    int n = (int)strlen(dst);
+    copy(dst + n, src, size - n);
+}
+
+static void append_number(char *dst, int v, int size)
+{
+    char digits[12], text[12];
+    int n = 0;
+    do
+        digits[n++] = (char)('0' + v % 10);
+    while ((v /= 10) && n < 11);
+    for (int i = 0; i < n; i++)
+        text[i] = digits[n - 1 - i];
+    text[n] = '\0';
+    append(dst, text, size);
+}
+
+static int connekt_ask(void);
+static void send_picture(void);
 
 static void join(char *out, const char *a, const char *b)
 {
@@ -305,6 +330,7 @@ static void layout_viewer(void)
 {
     const struct theme *t = theme_get();
     int y = canvas.h - t->button_size - 24, w = (canvas.w - 2 * 24 - 2 * 12) / 3;
+    b_send.r = (struct gfx_rect){ 24, y - t->button_size - 12, canvas.w - 2 * 24, t->button_size };
     b_lock.r = (struct gfx_rect){ 24, y, w, t->button_size };
     b_wall.r = (struct gfx_rect){ 24 + w + 12, y, w, t->button_size };
     b_delete.r = (struct gfx_rect){ 24 + 2 * (w + 12), y, w, t->button_size };
@@ -317,8 +343,9 @@ static void draw_viewer(void)
     const struct theme *t = theme_get();
     gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
     if (status[0])
-        text_draw_fit(&canvas, 24, b_lock.r.y - text_height(TEXT_SMALL) - 12, status, canvas.w - 48, TEXT_SMALL,
+        text_draw_fit(&canvas, 24, b_send.r.y - text_height(TEXT_SMALL) - 12, status, canvas.w - 48, TEXT_SMALL,
                       status_bad ? t->destructive : t->fg_dim);
+    wg_button_draw(&canvas, &b_send);
     wg_button_draw(&canvas, &b_lock);
     wg_button_draw(&canvas, &b_wall);
     wg_button_draw(&canvas, &b_delete);
@@ -326,13 +353,14 @@ static void draw_viewer(void)
         wg_dialog_show(&canvas, &dialog);
     k86_present(0, 0, canvas.w, canvas.h);
     if (!asking)
-        picture_draw(&canvas, (struct gfx_rect){ 0, 16, canvas.w, b_lock.r.y - 16 - text_height(TEXT_SMALL) - 24 });
+        picture_draw(&canvas, (struct gfx_rect){ 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 });
 }
 
 static void open_viewer(int i)
 {
     const char *why = 0;
     status[0] = '\0';
+    connekt_ask();
     picture_close();                            /* the old one goes: the screen shows the spinner while the new one opens */
     viewing = i;
     asking = 0;
@@ -377,6 +405,78 @@ static void step_viewer(int step)
     if (i < 0 || i >= npics)
         return;
     open_viewer(i);
+}
+
+/* --- LiteConnekt: Send to PC (docs/LITECONNEKT-PLAN.md) ------------------------------------------------- */
+
+static int can_send(void)
+{
+    for (int i = 0; i < connekt.ndevices && i < K86_CONNEKT_DEVICES; i++)
+        if (connekt.devices[i].files)
+            return 1;
+    return 0;
+}
+
+/* Ask how things stand; 1 if what the viewer shows has to change. */
+static int connekt_ask(void)
+{
+    char before[sizeof(status)];
+    int was_off = b_send.disabled, was_bad = status_bad;
+    copy(before, status, sizeof(before));
+    memset(&connekt, 0, sizeof(connekt));
+    connekt.op = K86_CONNEKT_STATUS;
+    if (k86_connekt(&connekt))
+        memset(&connekt, 0, sizeof(connekt));
+    wg_button_set_disabled(&b_send, !can_send());
+    if (sending && connekt.file_serial == sending && !connekt.file_incoming) {
+        if (connekt.file_state == K86_CONNEKT_FILE_DONE) {
+            sending = 0;
+            copy(status, connekt.file_message, sizeof(status));
+            status_bad = 0;
+            k86_logf("gallery: sent %s", connekt.file_name);
+        } else if (connekt.file_state == K86_CONNEKT_FILE_FAILED) {
+            sending = 0;
+            copy(status, "Not sent. ", sizeof(status));
+            append(status, connekt.file_message, sizeof(status));
+            status_bad = 1;
+            k86_logf("gallery: not sent: %s", connekt.file_message);
+        } else if (connekt.file_state == K86_CONNEKT_FILE_SENDING && connekt.file_size) {
+            copy(status, "Sending: ", sizeof(status));
+            append_number(status, (int)((uint64_t)connekt.file_moved * 100 / connekt.file_size), sizeof(status));
+            append(status, "%", sizeof(status));
+        }
+    }
+    return was_off != b_send.disabled || was_bad != status_bad || strcmp(before, status);
+}
+
+static void send_picture(void)
+{
+    if (viewing < 0 || b_send.disabled)
+        return;
+    static struct k86_connekt c;
+    memset(&c, 0, sizeof(c));
+    c.op = K86_CONNEKT_SEND;
+    c.vol = vol;
+    copy(c.folder, pics[viewing].dir, sizeof(c.folder));
+    copy(c.file, pics[viewing].e.name, sizeof(c.file));
+    k86_loading(1);
+    int err = k86_connekt(&c);
+    k86_loading(0);
+    k86_logf("gallery: send %s (%d)", pics[viewing].e.name, err);
+    if (err) {
+        sending = 0;
+        copy(status, err == -ENODEV ? "No computer can take files now."
+                     : err == -EBUSY ? "A file is already on its way."
+                     : err == -EFBIG ? "Only files up to 64 MB can be sent."
+                     : err == -EACCES ? "That file can't be shared." : "That file couldn't be sent.",
+             sizeof(status));
+        status_bad = 1;
+    } else {
+        sending = c.file_serial;
+        copy(status, "Sending...", sizeof(status));
+        status_bad = 0;
+    }
+    draw_viewer();
 }
 
 static void wallpaper(int where)
@@ -424,6 +524,8 @@ static void timer(void)
     uint32_t now = k86_uptime_ms();
     if (viewing >= 0 && pinching && !pinch_update())
         pinch_end();                        /* the fingers left without another pointer event */
+    if (viewing >= 0 && !pinching && connekt_ask())
+        draw_viewer();                      /* Send to PC came or went, or how it is going */
     if (viewing < 0 && now - last_poll >= POLL_MS - 100) {   /* a picture taken or deleted elsewhere (Camera) */
         last_poll = now;
         if (folders_signature() != pic_sig) {
@@ -446,7 +548,7 @@ static void timer(void)
     if (viewing < 0 && (busy || was_busy || changed))
         draw_grid();
     was_busy = busy;
-    k86_timer_set(busy || fling || pinching ? TICK_MS : POLL_MS);
+    k86_timer_set(busy || fling || pinching ? TICK_MS : sending ? 500 : POLL_MS);
 }
 
 static void grid_pointer(const struct wg_pointer *p, uint32_t ms)
@@ -503,7 +605,7 @@ static void grid_pointer(const struct wg_pointer *p, uint32_t ms)
 
 static struct gfx_rect pic_area(void)
 {
-    return (struct gfx_rect){ 0, 16, canvas.w, b_lock.r.y - 16 - text_height(TEXT_SMALL) - 24 };
+    return (struct gfx_rect){ 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 };
 }
 
 static int off_x, off_y, have_off;      /* screen pixels minus canvas pixels (from the pointer's own finger) */
@@ -649,6 +751,10 @@ static void viewer_pointer(const struct wg_pointer *p)
         }
         return;
     }
+    if (wg_button_pointer(&b_send, p)) {
+        send_picture();
+        return;
+    }
     if (wg_button_pointer(&b_lock, p)) {
         wallpaper(K86_WALLPAPER_LOCK);
         return;
@@ -666,13 +772,14 @@ static void viewer_pointer(const struct wg_pointer *p)
         wg_animate(&dialog.appear, 0, 256, 180, draw_viewer, k86_uptime_ms);
         return;
     }
-    if (b_lock.dirty || b_wall.dirty || b_delete.dirty) {
+    if (b_send.dirty || b_lock.dirty || b_wall.dirty || b_delete.dirty) {
+        wg_button_draw(&canvas, &b_send);
         wg_button_draw(&canvas, &b_lock);
         wg_button_draw(&canvas, &b_wall);
         wg_button_draw(&canvas, &b_delete);
-        k86_present(0, b_lock.r.y, canvas.w, b_lock.r.h);
+        k86_present(0, b_send.r.y, canvas.w, canvas.h - b_send.r.y);
     }
-    if (p->down && p->y < b_lock.r.y - 12) {
+    if (p->down && p->y < b_send.r.y - 12) {
         press_x = p->x;
         dragging = 1;
     } else if (p->up && dragging) {
@@ -719,6 +826,7 @@ int main(void)
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
     k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     picture_app = "gallery";
+    b_send = (struct wg_button){ .label = "Send to PC" };
     b_lock = (struct wg_button){ .label = "Lock Screen" };
     b_wall = (struct wg_button){ .label = "Wallpaper", .style = WG_BUTTON_SUGGESTED };
     b_delete = (struct wg_button){ .label = "Delete", .style = WG_BUTTON_DESTRUCTIVE };

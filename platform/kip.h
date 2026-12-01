@@ -114,6 +114,7 @@ static const struct kip_call kip_calls[] = {
     [SYS_WINDOW_BACK]     = { { V } },
     [SYS_WINDOW_KEYBOARD] = { { V } },
     [SYS_NOTIFY]          = { { S, S } },
+    [SYS_CONNEKT]         = { { INOUT(sizeof(struct k86_connekt)) } },
     [SYS_TIME]            = { { OUT(sizeof(struct k86_time)) } },
     [SYS_TASKS]           = { { { KIP_OUT, 2, 0, sizeof(struct k86_task) }, V, OUT(sizeof(struct k86_meminfo)) } },
     [SYS_TASK_STOP]       = { { V } },
