@@ -114,12 +114,13 @@ static void battery_build(void)
     struct gfx_rect card = ui_block(&list, BATTERY_H);
     ui_target(&list, card, UI_NONE, draw_battery, 0);
     system_battery_lines(&m, a, b, sizeof(a));
-    if (b[0]) {
-        int charging = m.charging == K86_BATTERY_CHARGING;
-        const char *label = charging ? "Full in" : "Empty in";
+    int charging = m.charging == K86_BATTERY_CHARGING;
+    const char *label = charging ? "Full in" : "Empty in";
+    if (b[0])
         ui_add(&list, (struct ui_row){ .kind = UI_VALUE, .id = UI_NONE, .label = label,
                                        .value = b + strlen(label) + 1 });
-    }
+    else if (m.charging != K86_BATTERY_FULL)    /* the phone works it out from the percentage, in a few minutes */
+        ui_add(&list, (struct ui_row){ .kind = UI_VALUE, .id = UI_NONE, .label = label, .value = "Working it out" });
 }
 
 /* --- Date and Time ---------------------------------------------------------------------------- */

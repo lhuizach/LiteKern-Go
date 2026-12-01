@@ -283,6 +283,52 @@ void machine_init(void)
             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
 }
 
+/* The time left, for a battery that only says how full it is (the A5's does: no current or
+ * power). Every time the percentage steps, when, is kept; a run of steps in one direction gives
+ * the pace. Starts again when it charges or stops, or the percentage turns round, so a few
+ * minutes after a change there's an estimate again (it follows how the phone is being used). */
+#define EST_STEPS 8
+static struct { int cap; uint32_t ms; } est[EST_STEPS];
+static int nest, est_cap = -1, est_state = -1;
+
+static int estimate_minutes(int cap, int state)
+{
+    uint32_t now = uptime_ms();
+    int charging = state == K86_BATTERY_CHARGING;
+    if (state == K86_BATTERY_FULL || state != est_state || est_cap < 0 || (charging ? cap < est_cap : cap > est_cap)) {
+        nest = 0;                           /* something else is going on: start again */
+        est_state = state;
+        est_cap = cap;
+        return -1;
+    }
+    if (cap != est_cap) {                   /* a step: when */
+        if (nest == EST_STEPS) {
+            memmove(est, est + 1, sizeof(est) - sizeof(est[0]));
+            nest--;
+        }
+        est[nest].cap = cap;
+        est[nest++].ms = now;
+        est_cap = cap;
+    }
+    if (nest < 3)
+        return -1;                          /* two whole steps at least */
+    int steps = charging ? est[nest - 1].cap - est[0].cap : est[0].cap - est[nest - 1].cap;
+    uint32_t span = est[nest - 1].ms - est[0].ms;
+    int left = charging ? 100 - cap : cap;
+    if (steps < 2 || !span)
+        return -1;
+    uint64_t minutes = (uint64_t)left * span / ((uint64_t)steps * 60000);
+    if (minutes > 99 * 60)
+        return -1;
+    static int said;
+    if (!said) {
+        said = 1;
+        kprintf("machine: battery: about %d min %s (worked out from %d %% in %u s)\n", (int)minutes,
+                charging ? "to full" : "left", steps, span / 1000);
+    }
+    return (int)minutes;
+}
+
 void machine_status(struct k86_machine *out)
 {
     *out = (struct k86_machine){ .battery = -1, .minutes = -1, .brightness = brightness_now(), .timezone = zone,
@@ -320,6 +366,8 @@ void machine_status(struct k86_machine *out)
             if (out->charging != K86_BATTERY_FULL && left >= 0)
                 out->minutes = (int)(left * 60 / rate);
         }
+        if (out->minutes < 0)               /* no power reading: from how the percentage moves */
+            out->minutes = estimate_minutes(out->battery, out->charging);
         break;
     }
     if (d)

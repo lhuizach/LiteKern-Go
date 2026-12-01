@@ -582,6 +582,29 @@ check "the battery in the status bar and Settings; the brightness; a time zone" 
 run $SHELL_BIN build-linux/test/machine.img "sleep:0.5"
 check "the time zone and brightness are kept across a restart" \
     '^machine: time zone Paris, Brussels; the clock says '
+# A battery that only says how full it is (the A5's): the time left is worked out from how fast
+# the percentage steps (machine.c). Draining 1% every 3 s, then charging.
+for dir in drain charge; do
+    rm -rf $F/$dir; mkdir -p $F/$dir/BAT0
+    printf 'Battery
+' >$F/$dir/BAT0/type
+done
+printf '70
+' >$F/drain/BAT0/capacity; printf 'Discharging
+' >$F/drain/BAT0/status
+printf '40
+' >$F/charge/BAT0/capacity; printf 'Charging
+' >$F/charge/BAT0/status
+( for c in 69 68 67 66 65 64 63 62; do sleep 2.5; printf "$c
+" >$F/drain/BAT0/capacity; done ) &
+LKX_POWER_SUPPLY=$PWD/$F/drain run $SHELL_BIN build-linux/test/machine.img "sleep:24"
+wait
+check "the time left is worked out from a draining battery's steps" '^machine: battery: about [0-9]+ min left \(worked out from [0-9]+ % in [0-9]+ s\)$'
+( for c in 41 42 43 44 45 46 47 48; do sleep 2.5; printf "$c
+" >$F/charge/BAT0/capacity; done ) &
+LKX_POWER_SUPPLY=$PWD/$F/charge run $SHELL_BIN build-linux/test/machine.img "sleep:24"
+wait
+check "and the time to full from a charging one's" '^machine: battery: about [0-9]+ min to full \(worked out from [0-9]+ % in [0-9]+ s\)$'
 unset LKX_POWER_SUPPLY LKX_BACKLIGHT
 
 # Auto-Lock: Display's row (360,674, with no brightness) opens its page; "2 minutes" (360,408);
