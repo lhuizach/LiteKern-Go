@@ -249,11 +249,20 @@ static void key_light_set(int on)
     fclose(f);
 }
 
+/* One of the keys themselves (Back or Recents) was touched: in mode 2 they light for KEY_LIGHT_MS.
+ * (The screen, and the other keys, don't count.) */
 void plat_key_light_poke(void)
 {
+    if (saved_keylight != 2 || !plat_screen_on())
+        return;
     key_light_until = uptime_ms() + KEY_LIGHT_MS;
-    if (plat_screen_on() && saved_keylight != 0)
-        key_light_set(1);
+    key_light_set(1);
+}
+
+/* The screen's state or the mode changed: always on follows the screen, the others start dark. */
+static void key_light_follow(void)
+{
+    key_light_set(saved_keylight == 1 && plat_screen_on());
 }
 
 void plat_key_light_tick(void)
@@ -272,10 +281,7 @@ int machine_set_keylight(int mode)
     if (mode < 0 || mode > 2)
         return -EINVAL;
     saved_keylight = mode;
-    if (mode == 0 || !plat_screen_on())
-        key_light_set(0);
-    else
-        plat_key_light_poke();              /* on now; in mode 2 it goes off again after KEY_LIGHT_MS */
+    key_light_follow();
     kprintf("machine: key lights %s\n", mode == 0 ? "off" : mode == 1 ? "always on" : "on with a touch");
     save();
     return 0;
@@ -293,7 +299,7 @@ void machine_init(void)
                 top < 0 ? -1 : top / 1000);
     cpu_governor("performance");
     write_volume_file();
-    plat_key_light_poke();
+    key_light_follow();
     find_backlight();
     if (backlight[0] && saved_brightness >= 0)
         write_brightness(saved_brightness);
@@ -640,10 +646,7 @@ void machine_screen(int on)
     if (on != plat_screen_on())
         cpu_governor(on ? "performance" : "schedutil");
     plat_screen_power(on);
-    if (on)
-        plat_key_light_poke();
-    else
-        key_light_set(0);
+    key_light_follow();
 }
 
 int machine_screen_on(void)

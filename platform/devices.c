@@ -152,7 +152,8 @@ void plat_key(uint16_t key, int pressed)
 {
     if (!key || (input_blocked() && key != KEY_PHONE_POWER && key != KEY_PHONE_HOME))
         return;
-    plat_key_light_poke();
+    if (key == KEY_PHONE_BACK || key == KEY_PHONE_RECENTS)
+        plat_key_light_poke();              /* the keys' own lights: only when they are touched */
     queue_key(key, pressed);
 }
 
@@ -169,8 +170,6 @@ void plat_pointer(int x, int y, uint8_t buttons)
         if (buttons)
             return;
         x = px, y = py;             /* down since before it went dark: its lift still gets through, or it sticks */
-    } else {
-        plat_key_light_poke();
     }
     if (px < 0) {                   /* the desktop's pointer starts at the centre */
         px = fw / 2;

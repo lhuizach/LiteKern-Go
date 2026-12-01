@@ -123,7 +123,7 @@ static const char *const saver_choice[] = { "Off", "1 minute", "2 minutes", "5 m
 
 /* The lights behind Back and Recents, in the order the phone's modes are numbered. */
 static const char *const keylight_label[] = { "Off", "On", "When touched" };
-static const char *const keylight_choice[] = { "Always off", "Always on", "On when touched, off after 2 seconds" };
+static const char *const keylight_choice[] = { "Always off", "Always on", "On when you touch them, off after 2 s" };
 #define NKEYLIGHT 3
 
 static int kit_page(void)
@@ -140,7 +140,7 @@ static void menu_build(void)
         int now = k86_keylight(-1);
         for (int i = 0; i < NKEYLIGHT; i++)
             ui_add(&menu, (struct ui_row){ .kind = UI_CHOICE, .id = i, .label = keylight_choice[i], .on = now == i });
-        ui_note(&menu, "The lights behind the Back and Recents keys.", 0);
+        ui_note(&menu, "The lights behind Back and Recents. Touching the keys themselves lights them.", 0);
         return;
     }
     if (page == P_AUTOLOCK) {
