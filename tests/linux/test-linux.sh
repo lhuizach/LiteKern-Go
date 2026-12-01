@@ -624,6 +624,20 @@ check "Settings' bar: Auto-Lock's page, back up a level at a time, then Back goe
 out=$(grep -c '^user: settings: page autolock$' <<<"$out")
 check "Settings' bar: Auto-Lock goes back to Display" '^2$'
 
+# Key Lights: Display's row under Auto-Lock (360,770, with no brightness) opens its page; its rows
+# are 96 apart from 220: "Always on" (360,316), then (after Back) "Always off" (360,220), then
+# "On when touched" (360,412). Each is kept (machine.txt) and said by the machine.
+cp build/litekernx.img build-linux/test/keylight.img
+path; open_app "Settings"; go 360 344; click; add sleep:1; go 360 770; click; add sleep:0.8
+go 360 316; click; add sleep:0.5; go 360 220; click; add sleep:0.5; go 360 412; click; add sleep:0.5
+run $SHELL_BIN build-linux/test/keylight.img "$P"
+check "Settings' Key Lights: always on, always off, and on when touched" \
+    '^user: settings: page keylights$' \
+    '^machine: key lights always on$' \
+    '^machine: key lights off$' \
+    '^machine: key lights on with a touch$' \
+    '!refused|crashed|PANIC'
+
 # Clock Style: Lock Screen (360,536), Clock Style (360,692), the 24-hour switch after; there,
 # the Style tab (360,920), Stacked (520,1034), then the bar's Reset (640,112) and back.
 cp build/litekernx.img build-linux/test/clock.img

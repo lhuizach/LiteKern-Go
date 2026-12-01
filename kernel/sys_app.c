@@ -650,6 +650,10 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
     case SYS_NET_JOIN:       return net_join_user(a1, a2);
     case SYS_NET_FORGET:     return net_forget_user(a1);
     case SYS_NET_WIFI:       return net_wifi_user(a1);
+    case SYS_KEYLIGHT:
+        if ((int)a1 >= 0 && machine_set_keylight((int)a1))
+            return -EINVAL;
+        return machine_keylight();
     case SYS_MACHINE:        return machine_out(a1);
     case SYS_BRIGHTNESS_SET: return machine_set_brightness((int)a1);
     case SYS_TIMEZONE_SET:   return machine_set_timezone((int)a1);

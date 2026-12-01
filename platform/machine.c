@@ -46,6 +46,7 @@
 static int target;                  /* on the EeePC: the backlight and the clock are ours */
 static int zone = LKX_ZONE_DEFAULT;
 static int saved_airplane;              /* airplane mode: 1 on (kept in machine.txt) */
+static int saved_keylight = 2;           /* the lights behind Back and Recents (see KEY_LIGHT) */
 static int sound_mode;                  /* MODE_* (kept in machine.txt) */
 static int saved_volume = 60;       /* the loudspeaker's level, 0-100 (apps read it from VOLUME_FILE) */
 #define VOLUME_FILE "/dev/shm/lkx-volume"
@@ -163,6 +164,7 @@ static void save(void)
     n += snprintf(text + n, sizeof(text) - (size_t)n, "volume %d\n", saved_volume);
     n += snprintf(text + n, sizeof(text) - (size_t)n, "airplane %d\n", saved_airplane);
     n += snprintf(text + n, sizeof(text) - (size_t)n, "sound %d\n", sound_mode);
+    n += snprintf(text + n, sizeof(text) - (size_t)n, "keylight %d\n", saved_keylight);
     settings_write_file(MACHINE_FILE, text, (uint32_t)n);
 }
 
@@ -189,6 +191,9 @@ static void load(void)
         } else if (!strncmp(l, "sound ", 6)) {
             int m = atoi(l + 6);
             sound_mode = m < 0 || m >= MODE_COUNT ? MODE_SOUND : m;
+        } else if (!strncmp(l, "keylight ", 9)) {
+            int k = atoi(l + 9);
+            saved_keylight = k < 0 || k > 2 ? 2 : k;
         } else if (!strncmp(l, "touchpad ", 9)) {
             int t = atoi(l + 9);
             plat_touchpad_speed = t < 0 ? 0 : t > 100 ? 100 : t;
@@ -223,9 +228,10 @@ static void cpu_governor(const char *name)
     kprintf("machine: cpu policy %s%s\n", name, bad ? " refused" : "");
 }
 
-/* The lights behind the touch keys: on with a touch, off KEY_LIGHT_MS later. */
+/* The lights behind the touch keys (Back and Recents). The owner's choice, kept in machine.txt:
+ * 0 always off, 1 always on, 2 on with a touch, off KEY_LIGHT_MS later (how it started). */
 #define KEY_LIGHT "/sys/class/leds/tm2-touchkey/brightness"
-#define KEY_LIGHT_MS 5000
+#define KEY_LIGHT_MS 2000
 static int key_light = -1;              /* -1: not set yet */
 static uint32_t key_light_until;
 
@@ -246,14 +252,33 @@ static void key_light_set(int on)
 void plat_key_light_poke(void)
 {
     key_light_until = uptime_ms() + KEY_LIGHT_MS;
-    if (plat_screen_on())
+    if (plat_screen_on() && saved_keylight != 0)
         key_light_set(1);
 }
 
 void plat_key_light_tick(void)
 {
-    if (key_light == 1 && (int32_t)(uptime_ms() - key_light_until) >= 0)
+    if (saved_keylight == 2 && key_light == 1 && (int32_t)(uptime_ms() - key_light_until) >= 0)
         key_light_set(0);
+}
+
+int machine_keylight(void)
+{
+    return saved_keylight;
+}
+
+int machine_set_keylight(int mode)
+{
+    if (mode < 0 || mode > 2)
+        return -EINVAL;
+    saved_keylight = mode;
+    if (mode == 0 || !plat_screen_on())
+        key_light_set(0);
+    else
+        plat_key_light_poke();              /* on now; in mode 2 it goes off again after KEY_LIGHT_MS */
+    kprintf("machine: key lights %s\n", mode == 0 ? "off" : mode == 1 ? "always on" : "on with a touch");
+    save();
+    return 0;
 }
 
 void machine_init(void)

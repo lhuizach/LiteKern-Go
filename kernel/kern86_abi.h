@@ -326,6 +326,9 @@ struct k86_dirent {
 /* LiteKern Go: ebx: 1 Wi-Fi on, 0 off (Settings' switch, as the control centre's tile).
  * Switching it on also ends airplane mode. -ENODEV with no Wi-Fi. */
 #define SYS_NET_WIFI        52
+/* LiteKern Go: the lights behind Back and Recents. ebx: 0 off, 1 always on, 2 on with a touch and
+ * off 2 s later; -1 just asks. Returns the mode now (or -EINVAL). Saved. */
+#define SYS_KEYLIGHT        53
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
 #define K86_TASK_SELF       2   /* ... it's the one asking */

@@ -245,6 +245,13 @@ static inline int k86_net_wifi(int on)
     return k86_call(SYS_NET_WIFI, (uintptr_t)on, 0, 0, 0);
 }
 
+/* LiteKern Go: the lights behind Back and Recents: 0 off, 1 always on, 2 on with a touch, off 2 s
+ * later. -1 asks only. Returns the mode now. */
+static inline int k86_keylight(int mode)
+{
+    return k86_call(SYS_KEYLIGHT, (uintptr_t)mode, 0, 0, 0);
+}
+
 /* The machine (the Linux port; the kernel version: no battery, -1s, -ENODEV). */
 static inline int k86_machine(struct k86_machine *out)
 {

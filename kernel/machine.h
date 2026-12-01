@@ -43,6 +43,11 @@ int machine_plugged(void);
 void machine_haptic(int ms);
 int machine_set_timezone(int zone);
 int machine_set_touchpad(int speed);
+
+/* The lights behind Back and Recents (LiteKern Go): 0 off, 1 always on, 2 on with a touch for 2 s.
+ * Kept in machine.txt. */
+int machine_keylight(void);
+int machine_set_keylight(int mode);
 /* LiteKern Go's Music widget: what the Music app is playing (it shares it in /dev/shm/lkx-music).
  * 0: it isn't running, 1: playing, 2: paused or stopped; the track's name goes in title. A command
  * ("toggle", "next", "prev") is left for the app to take. */

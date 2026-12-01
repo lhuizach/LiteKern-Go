@@ -42,13 +42,13 @@
 #define PREVIEW_W 250                   /* the picture of the lock screen */
 #define PREVIEW_H 444
 
-enum page { P_HOME, P_WIFI, P_DISPLAY, P_WALLPAPER, P_LOCK, P_BATTERY, P_TIME, P_ABOUT, P_AUTOLOCK, NPAGES };
+enum page { P_HOME, P_WIFI, P_DISPLAY, P_WALLPAPER, P_LOCK, P_BATTERY, P_TIME, P_ABOUT, P_AUTOLOCK, P_KEYLIGHT, NPAGES };
 static const char *const titles[NPAGES] = { "Settings", "Wi-Fi", "Display", "Wallpaper", "Lock Screen",
-                                            "Battery", "Date and Time", "About Phone", "Auto-Lock" };
+                                            "Battery", "Date and Time", "About Phone", "Auto-Lock", "Key Lights" };
 static const char *const names[NPAGES] = { "home", "wifi", "display", "wallpaper", "lock", "battery", "time",
-                                           "about", "autolock" };
+                                           "about", "autolock", "keylights" };
 /* Where Back goes: the main list, unless set here. Wallpaper's is set as it's opened. */
-static enum page parents[NPAGES] = { [P_AUTOLOCK] = P_DISPLAY };
+static enum page parents[NPAGES] = { [P_AUTOLOCK] = P_DISPLAY, [P_KEYLIGHT] = P_DISPLAY };
 static int wall_for_lock;               /* Wallpaper's tab: the lock screen's */
 #define NHOME P_ABOUT                   /* the list's pages: P_WIFI to P_ABOUT */
 
@@ -121,9 +121,14 @@ static const char *const saver_choice[] = { "Off", "1 minute", "2 minutes", "5 m
                                             "30 minutes" };
 #define NSAVER 6
 
+/* The lights behind Back and Recents, in the order the phone's modes are numbered. */
+static const char *const keylight_label[] = { "Off", "On", "When touched" };
+static const char *const keylight_choice[] = { "Always off", "Always on", "On when touched, off after 2 seconds" };
+#define NKEYLIGHT 3
+
 static int kit_page(void)
 {
-    return page == P_HOME || page == P_AUTOLOCK;
+    return page == P_HOME || page == P_AUTOLOCK || page == P_KEYLIGHT;
 }
 
 static void menu_build(void)
@@ -131,6 +136,13 @@ static void menu_build(void)
     static const enum ui_icon icons[NHOME] = { UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_PICTURE, UI_ICON_LOCK,
                                                UI_ICON_BATTERY, UI_ICON_CLOCK, UI_ICON_PHONE };
     ui_clear(&menu, canvas.w);
+    if (page == P_KEYLIGHT) {
+        int now = k86_keylight(-1);
+        for (int i = 0; i < NKEYLIGHT; i++)
+            ui_add(&menu, (struct ui_row){ .kind = UI_CHOICE, .id = i, .label = keylight_choice[i], .on = now == i });
+        ui_note(&menu, "The lights behind the Back and Recents keys.", 0);
+        return;
+    }
     if (page == P_AUTOLOCK) {
         for (int i = 0; i < NSAVER; i++)
             ui_add(&menu, (struct ui_row){ .kind = UI_CHOICE, .id = i, .label = saver_choice[i],
@@ -159,7 +171,7 @@ static void menu_draw(void)
 /* What can be tapped on them: a row's or a target's id is its kind and index. */
 enum kind { K_STYLE = 1, K_ACCENT, K_WALLPAPER, K_NONE_WALLPAPER, K_AUTOLOCK, K_LOCK_NOW, K_CLOCK_EDIT,
             K_CLOCK24, K_LOCK_DESKTOP, K_LOCK_PICTURE, K_PIN_SET, K_PIN_CHANGE, K_PIN_REMOVE, K_RESET_SCREEN,
-            K_WALL_TAB, K_LOCK_WALL };
+            K_WALL_TAB, K_LOCK_WALL, K_KEYLIGHT };
 #define ID(kind, index) ((kind) * 100 + (index))
 #define KIND(id) ((enum kind)((id) / 100))
 #define INDEX(id) ((id) % 100)
@@ -379,6 +391,9 @@ static void display_build(void)
                   ID(K_ACCENT, i), draw_accent, i);
     ui_add(&sheet, (struct ui_row){ .kind = UI_NAV, .id = ID(K_AUTOLOCK, 0), .label = "Auto-Lock",
                                     .value = saver_now() });
+    int keys = k86_keylight(-1);
+    ui_add(&sheet, (struct ui_row){ .kind = UI_NAV, .id = ID(K_KEYLIGHT, 0), .label = "Key Lights",
+                                    .value = keys >= 0 && keys < NKEYLIGHT ? keylight_label[keys] : "" });
     if (machine.brightness >= 0) {      /* the panel's colours, if they go wrong */
         ui_gap(&sheet);
         ui_add(&sheet, (struct ui_row){ .kind = UI_ACTION, .id = ID(K_RESET_SCREEN, 0), .label = "Reset Screen",
@@ -465,7 +480,8 @@ static void draw(void)
 {
     switch (page) {
     case P_HOME:
-    case P_AUTOLOCK: menu_draw(); break;
+    case P_AUTOLOCK:
+    case P_KEYLIGHT: menu_draw(); break;
     case P_WIFI:    network_page_draw(); break;
     case P_BATTERY:
     case P_TIME:    system_page_draw(); break;
@@ -570,6 +586,7 @@ static void show_page(enum page p)
     switch (page) {
     case P_HOME:
     case P_AUTOLOCK:
+    case P_KEYLIGHT:
         home_details();
         ui_reset(&menu);
         menu_draw();
@@ -668,6 +685,9 @@ static void choose(int id)
     case K_AUTOLOCK:
         show_page(P_AUTOLOCK);
         return;
+    case K_KEYLIGHT:
+        show_page(P_KEYLIGHT);
+        return;
     case K_LOCK_WALL:
         open_wallpaper(1);
         return;
@@ -725,7 +745,11 @@ static void menu_chose(int id)
             show_page((enum page)id);
         return;
     }
-    if (id != UI_NONE) {
+    if (id != UI_NONE && page == P_KEYLIGHT) {
+        k86_logf("settings: key lights %s", keylight_label[id]);
+        k86_keylight(id);
+        menu.dirty = 1;
+    } else if (id != UI_NONE) {
         k86_logf("settings: auto-lock %s", saver_label[id]);
         k86_screensaver_set(saver_s[id]);
         k86_appearance(&app);               /* no theme change: redraw here */
@@ -766,6 +790,7 @@ static void key(const struct key_event *k)
     switch (page) {
     case P_HOME:
     case P_AUTOLOCK:
+    case P_KEYLIGHT:
         menu_chose(ui_key(&menu, k));
         break;
     case P_WIFI:    network_page_key(k); break;
