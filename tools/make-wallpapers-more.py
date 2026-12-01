@@ -13,6 +13,9 @@ ordered dither (no banding, small PNGs). Needs numpy and Pillow.
   dusk    layered hills rising from the bottom under a dusk glow
   aurora  a soft green-teal aurora curtain over a dark horizon
   drift   large soft overlapping shapes drifting in from the lower right
+
+LiteKern Go doesn't use these 1024x600 versions: its tall ones come from
+tools/make-wallpapers-tall.py. Running this overwrites them.
 """
 import importlib.util
 import io

@@ -12,6 +12,9 @@ behind the app grid, is kept dark and plain. The logo itself is not in the
 picture; --logo renders it on its own (it matches assets/logo.svg).
 
 Needs numpy and Pillow. Prints the checks from §8.3 when done.
+
+LiteKern Go doesn't use these 1024x600 versions: its tall ones come from
+tools/make-wallpapers-tall.py. Running this without --out overwrites them.
 """
 import argparse
 import io

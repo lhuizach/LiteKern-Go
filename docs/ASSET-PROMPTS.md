@@ -331,6 +331,8 @@ Cursors have their own checklist in §3.5.
 
 ## 8. Wallpapers (PNG images, for Phase 3 §5)
 
+> **LiteKern Go (the phone):** wallpapers are **720x1280** portrait. A 1024x600 picture shows there as a band across the middle. Veil, Lumen, Halo and Ember come from `tools/make-wallpapers-phone.py`; Aurora, Crossing, Drift and Dusk (and their light versions) from `tools/make-wallpapers-tall.py`. The rest of this section is LiteKern X's.
+
 The desktop uses a plain colour (`#202634`) until Phase 3 §5, "Customisation", adds wallpapers: a solid colour plus 3–5 images. Make them whenever you like. Wallpapers are the biggest assets by far: a raw 1024×600 image is 2.4 MB. Every byte comes off the USB stick through the BIOS during the ≤ 5 s boot (`docs/BOOT-BUDGET.md`, the `assets` phase), so the rules keep them small.
 
 ### 8.1 Rules
