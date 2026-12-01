@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart. Phase 4 (Wi-Fi) is in the phone's system too, and the owner says it's all good (1 Dec 2026). A loading ring added after that, on the network being joined, is in the system and works too (owner, 1 Dec).** Phases 5 and 6 are not started.
+Status: **phases 1 to 3 are in the phone's system (written 1 Dec 2026), and the owner says it all works after a restart. Phase 4 (Wi-Fi) is in the phone's system too, and the owner says it's all good (1 Dec 2026). A loading ring added after that, on the network being joined, is in the system and works too (owner, 1 Dec). Phase 5 (Battery, Date and Time, About Phone) is built on the PC, not on the phone.** Phase 6 is not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
@@ -119,6 +119,8 @@ Phase 3 added the Wallpaper page. The build now packs 208 x 370 previews made th
 Phase 4 rebuilt the Wi-Fi page with the panel and the switch (`SYS_NET_WIFI` 52). It took the defaults of open decisions 1 (turning Wi-Fi on ends airplane mode) and 3 (an Ethernet row only with a wired port; not seen, as nothing here has one). Switching Wi-Fi off isn't kept across a restart, like the control centre's tile (airplane mode is). On the PC, `LKX_FAKE_WIFI=1` gives made-up networks (`platform/netfake.c`; a new secured one takes `password123`), which the tests use. All 71 desktop tests pass. The QEMU image test (`test-image.sh`) had its taps moved but was not run.
 
 Then, at the owner's wish, the system's loading ring turns on a network's row while it's being joined (until it connects, the password is refused, or 30 s go by). `LKX_FAKE_WIFI=2000` makes a pretend join take 2 s. All 72 desktop tests pass.
+
+Phase 5 moved Battery, Date and Time and About Phone onto the kit, so every page now uses it (the kit gained a meter under a row, for About's memory, and rows that don't light). The mockup's footnote about the red bar isn't in the app. Date and Time refreshes its clock while it's open. All 73 desktop tests pass; the QEMU image test's taps were moved but it wasn't run. Only the app changed, so pushing it is enough to try it. Not seen on the phone: whether its battery reports time left, and how About and the time zones scroll.
 
 | Phase | What | Shell changes |
 |---|---|---|

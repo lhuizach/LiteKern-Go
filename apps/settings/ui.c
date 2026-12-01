@@ -186,7 +186,13 @@ struct gfx_rect ui_busy_ring(struct gfx_surface *s, struct gfx_rect r, uint32_t 
 void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *row)
 {
     const struct theme *t = theme_get();
-    int x = r.x + UI_PAD, right = r.x + r.w - UI_PAD, cy = r.y + r.h / 2, ty = cy - text_height(TEXT_BODY) / 2;
+    int x = r.x + UI_PAD, right = r.x + r.w - UI_PAD, cy = r.y + (r.h - (row->meter ? UI_METER_H : 0)) / 2;
+    int ty = cy - text_height(TEXT_BODY) / 2;
+    if (row->meter) {
+        int bw = r.w - 2 * UI_PAD, fw = bw * (row->meter > 100 ? 100 : row->meter) / 100, by = r.y + r.h - 28;
+        gfx_fill_round_rect(s, x, by, bw, 12, 6, t->light ? 0xe2e2e6 : 0x55555a);
+        gfx_fill_round_rect(s, x, by, fw > 12 ? fw : 12, 12, 6, t->accent_bg);
+    }
     if (row->icon != UI_ICON_NONE) {
         ui_icon_draw(s, row->icon, x, cy - UI_ICON_SIZE / 2);
         x += UI_ICON_SIZE + 24;
@@ -241,6 +247,18 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
     }
 }
 
+void ui_show(struct ui_list *l, int id, int view_h)
+{
+    for (int i = 0; i < l->n; i++) {
+        struct gfx_rect r = l->item[i].r;
+        if (l->item[i].type != UI_ITEM_ROW || l->item[i].row.id != id)
+            continue;
+        l->view_h = view_h;
+        if (r.y + r.h > view_h)             /* below: put it a third of the way down */
+            l->scroll = r.y - view_h / 3;   /* ui_draw keeps it within the page */
+    }
+}
+
 void ui_reset(struct ui_list *l)
 {
     l->scroll = 0;
@@ -266,7 +284,7 @@ static struct ui_item *add(struct ui_list *l, enum ui_item_type type, struct gfx
 
 void ui_add(struct ui_list *l, struct ui_row row)
 {
-    int h = row.sub ? UI_ROW2_H : UI_ROW_H;
+    int h = (row.sub ? UI_ROW2_H : UI_ROW_H) + (row.meter ? UI_METER_H : 0);
     struct ui_item *it = add(l, UI_ITEM_ROW, (struct gfx_rect){ UI_SIDE, l->y, l->width - 2 * UI_SIDE, h });
     it->row = row;
     it->card = l->card;
@@ -387,7 +405,7 @@ void ui_draw(struct ui_list *l, struct gfx_surface *s)
             for (int k = i; k <= end; k++) {
                 struct gfx_rect r = l->item[k].r;
                 r.y -= l->scroll;
-                if (k == l->pressed || k == l->focus)
+                if ((k == l->pressed || k == l->focus) && !l->item[k].row.quiet)
                     gfx_fill_rect(s, r.x, r.y, r.w, r.h, ui_lit_colour());
                 if (k > i) {            /* a divider, from where the text starts */
                     int in = UI_PAD + (l->item[k].row.icon != UI_ICON_NONE ? UI_ICON_SIZE + 24 : 0);

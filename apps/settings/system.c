@@ -1,25 +1,27 @@
 /* LiteKern Go — Settings: the Battery and Date and time pages
- * (kernel/machine.h), one column for the phone's portrait screen.
+ * (kernel/machine.h), in the kit's cards and rows (ui.h).
  *
- * Battery: how full, charging, how long left, and a gauge; refreshed every
- * 2 s while it shows. Date and time: the time zones, a tap picks one and
- * the clock follows at once. What the machine can't do (no battery driver,
- * the computer's own clock) is said instead. The brightness is on the
+ * Battery: how full, big, with a bar (red when it's low), what it's doing, and
+ * how long is left; refreshed every 2 s while it shows. Date and time: the
+ * time and date now, then the time zones, a tick on the chosen one; a tap picks
+ * one and the clock follows at once. What the machine can't do (no battery
+ * driver, the computer's own clock) is said instead. The brightness is on the
  * Display page (settings.c). Actions are logged ("user: settings: system
  * ...") for the tests. */
 #include "apps/settings/system.h"
-#include "apps/settings/ui.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
 #include "kernel/timezones.h"
-#include "kernel/widget.h"
 
-#define MARGIN 32
+#define BATTERY_H 320
+#define CLOCK_H 200
+#define LOW 10                          /* %: the bar turns red, unless it's on the charger */
 
 static struct gfx_surface *c;
 static struct k86_machine m;
-static struct wg_list zones;
+static struct k86_time now;
+static struct ui_list list;
 static int which;                       /* SYSTEM_BATTERY or SYSTEM_TIME */
 static char status[96];
 
@@ -54,19 +56,6 @@ static void append_int(char *dst, int v, int size)
     append(dst, r, size);
 }
 
-static void row(void *ctx, int i, struct wg_row *out)
-{
-    (void)ctx;
-    *out = (struct wg_row){ lkx_zones[i].name, i == m.timezone ? "Chosen" : 0, WG_ICON_NONE };
-}
-
-void system_page_layout(void)
-{
-    int y = 24 + text_height(TEXT_BODY) + 24;
-    zones.r = (struct gfx_rect){ MARGIN, y, c->w - 2 * MARGIN, c->h - 24 - y };
-    zones.under = ui_bg();
-}
-
 /* "72%, on battery" and "Empty in 3 h 10 min" (empty if unknown). */
 void system_battery_lines(const struct k86_machine *mm, char *a, char *b, int size)
 {
@@ -89,47 +78,117 @@ void system_battery_lines(const struct k86_machine *mm, char *a, char *b, int si
     }
 }
 
+static void centred(struct gfx_surface *s, struct gfx_rect r, int y, const char *text, enum text_style st,
+                    uint32_t colour)
+{
+    int w = text_width(text, st), room = r.w - 2 * UI_PAD;
+    text_draw_fit(s, r.x + (w < room ? (r.w - w) / 2 : UI_PAD), y, text, room, st, colour);
+}
+
+/* --- Battery --------------------------------------------------------------------------------- */
+
+static void draw_battery(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    const struct theme *t = theme_get();
+    int low = m.battery <= LOW && m.charging == K86_BATTERY_DISCHARGING;
+    char pct[8] = "";
+    append_int(pct, m.battery, sizeof(pct));
+    append(pct, "%", sizeof(pct));
+    centred(s, r, r.y + 40, pct, TEXT_LARGE, low ? t->destructive : t->fg);
+    centred(s, r, r.y + 136, m.charging == K86_BATTERY_CHARGING ? "Charging"
+                             : m.charging == K86_BATTERY_FULL ? "On the charger" : "On battery", TEXT_BODY, t->fg_dim);
+    int x = r.x + 48, w = r.w - 96, y = r.y + 216, fw = w * m.battery / 100;
+    gfx_fill_round_rect(s, x, y, w, 48, 18, t->light ? 0xe2e2e6 : 0x47474d);
+    if (m.battery > 0)
+        gfx_fill_round_rect(s, x, y, fw > 36 ? fw : 36, 48, 18, low ? t->destructive_bg : 0x3a944a);
+}
+
+static void battery_build(void)
+{
+    static char a[96], b[96];
+    if (m.battery < 0) {
+        ui_caption(&list, "No battery found.");
+        return;
+    }
+    struct gfx_rect card = ui_block(&list, BATTERY_H);
+    ui_target(&list, card, UI_NONE, draw_battery, 0);
+    system_battery_lines(&m, a, b, sizeof(a));
+    if (b[0]) {
+        int charging = m.charging == K86_BATTERY_CHARGING;
+        const char *label = charging ? "Full in" : "Empty in";
+        ui_add(&list, (struct ui_row){ .kind = UI_VALUE, .id = UI_NONE, .label = label,
+                                       .value = b + strlen(label) + 1 });
+    }
+}
+
+/* --- Date and Time ---------------------------------------------------------------------------- */
+
+static void draw_clock(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    const struct theme *t = theme_get();
+    static const char *const days[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                                        "Saturday" };
+    static const char *const months[] = { "January", "February", "March", "April", "May", "June", "July",
+                                          "August", "September", "October", "November", "December" };
+    char hm[6] = { (char)('0' + now.hour / 10), (char)('0' + now.hour % 10), ':',
+                   (char)('0' + now.minute / 10), (char)('0' + now.minute % 10), '\0' };
+    char date[96] = "";
+    if (now.month >= 1 && now.month <= 12) {
+        copy(date, days[now.weekday % 7], sizeof(date));
+        append(date, " ", sizeof(date));
+        append_int(date, now.day, sizeof(date));
+        append(date, " ", sizeof(date));
+        append(date, months[now.month - 1], sizeof(date));
+        if (m.timezone >= 0) {
+            append(date, ", ", sizeof(date));
+            append(date, lkx_zones[m.timezone].name, sizeof(date));
+        }
+        centred(s, r, r.y + 36, hm, TEXT_LARGE, t->fg);
+        centred(s, r, r.y + 132, date, TEXT_SMALL, t->fg_dim);
+    }
+}
+
+static void time_build(void)
+{
+    struct gfx_rect card = ui_block(&list, CLOCK_H);
+    ui_target(&list, card, UI_NONE, draw_clock, 0);
+    if (m.timezone < 0) {
+        ui_caption(&list, "The clock shows the computer's own time.");
+        return;
+    }
+    ui_caption(&list, "Time zone");
+    for (int i = 0; i < LKX_ZONES; i++)
+        ui_add(&list, (struct ui_row){ .kind = UI_CHOICE, .id = i, .label = lkx_zones[i].name,
+                                       .on = i == m.timezone });
+    if (status[0])
+        ui_note(&list, status, 1);
+}
+
+/* --- both ------------------------------------------------------------------------------------- */
+
+static void build(void)
+{
+    ui_clear(&list, c->w);
+    if (which == SYSTEM_BATTERY)
+        battery_build();
+    else
+        time_build();
+}
+
 void system_page_draw(void)
 {
-    const struct theme *t = theme_get();
-    char a[96], b[96];
-    int w = c->w - 2 * MARGIN, bh = text_height(TEXT_BODY);
-    gfx_fill_rect(c, 0, 0, c->w, c->h, ui_bg());
-    if (which == SYSTEM_BATTERY) {
-        system_battery_lines(&m, a, b, sizeof(a));
-        int low = m.battery >= 0 && m.battery <= 10 && m.charging == K86_BATTERY_DISCHARGING;
-        if (m.battery >= 0)
-            text_draw(c, MARGIN, 24, a, TEXT_LARGE, low ? t->destructive : t->fg);
-        else
-            text_draw_fit(c, MARGIN, 24, a, w, TEXT_BODY, t->fg_dim);
-        int y = 24 + text_height(m.battery >= 0 ? TEXT_LARGE : TEXT_BODY) + 16;
-        if (b[0]) {
-            text_draw_fit(c, MARGIN, y, b, w, TEXT_BODY, t->fg_dim);
-            y += bh + 16;
-        }
-        if (m.battery >= 0) {               /* a gauge */
-            gfx_fill_round_rect(c, MARGIN, y, w, 24, 12, t->button_bg);
-            int fw = w * m.battery / 100;
-            if (fw >= 24)
-                gfx_fill_round_rect(c, MARGIN, y, fw, 24, 12, low ? t->destructive : t->accent_bg);
-        }
-    } else if (m.timezone < 0) {
-        text_draw_fit(c, MARGIN, 24, "The clock shows the computer's own time.", w, TEXT_BODY, t->fg_dim);
-    } else {
-        copy(a, "Now: ", sizeof(a));
-        append(a, lkx_zones[m.timezone].name, sizeof(a));
-        text_draw_fit(c, MARGIN, 24, a, w, TEXT_BODY, t->fg_dim);
-        wg_list_draw(c, &zones);
-    }
-    if (status[0])
-        text_draw_fit(c, MARGIN, c->h - text_height(TEXT_SMALL) - 8, status, w, TEXT_SMALL, t->fg_dim);
+    build();
+    ui_draw(&list, c);
     ui_present_page(0);
 }
 
 static void reload(void)
 {
     k86_machine(&m);
-    zones.count = m.timezone >= 0 ? LKX_ZONES : 0;
+    memset(&now, 0, sizeof(now));
+    k86_time(&now);
 }
 
 void system_page_open(struct gfx_surface *canvas, int page)
@@ -137,27 +196,27 @@ void system_page_open(struct gfx_surface *canvas, int page)
     c = canvas;
     which = page;
     status[0] = '\0';
-    if (!zones.row)
-        zones = (struct wg_list){ .selected = -1, .hover = -1, .row = row, .last_click_row = -1 };
+    ui_reset(&list);
     reload();
-    system_page_layout();
-    if (m.timezone >= 0) {
-        wg_list_select(&zones, m.timezone);
-        zones.top = m.timezone;             /* the chosen one at the top */
+    if (which == SYSTEM_TIME && m.timezone >= 0) {
+        build();
+        ui_show(&list, m.timezone, c->h);   /* the chosen one in sight */
     }
     system_page_draw();
 }
 
-struct wg_list *system_page_list(void)
+struct ui_list *system_page_ui(void)
 {
-    return which == SYSTEM_TIME ? &zones : 0;
+    return &list;
 }
 
+/* Drawn again only if something it shows has changed. */
 void system_page_tick(void)
 {
     struct k86_machine before = m;
+    int minute = now.minute;
     reload();
-    if (memcmp(&before, &m, sizeof(m)))
+    if (memcmp(&before, &m, sizeof(m)) || (which == SYSTEM_TIME && minute != now.minute))
         system_page_draw();
 }
 
@@ -170,33 +229,28 @@ static void set_zone(int z)
     system_page_draw();
 }
 
+/* A row was chosen, or none (then redraw if it changed). Only the zones are rows to tap. */
+static void chose(int id)
+{
+    if (id != UI_NONE && which == SYSTEM_TIME && id != m.timezone)
+        set_zone(id);
+    else if (list.dirty || id != UI_NONE)
+        system_page_draw();
+}
+
 void system_page_pointer(const struct k86_event *ev)
 {
-    struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
-    if (which != SYSTEM_TIME || m.timezone < 0)
-        return;
-    enum wg_list_result r = wg_list_pointer(&zones, &p);
-    if (r == WG_LIST_ACTIVATE && zones.selected >= 0 && zones.selected != m.timezone) {
-        set_zone(zones.selected);
-        return;
-    }
-    if (zones.dirty)
-        system_page_draw();
+    chose(ui_pointer(&list, ev));
 }
 
 void system_page_scroll(const struct k86_event *ev)
 {
-    if (which == SYSTEM_TIME && m.timezone >= 0 && wg_list_scroll(&zones, ev->x, ev->y, ev->id))
+    ui_wheel(&list, ev->id);
+    if (list.dirty)
         system_page_draw();
 }
 
 void system_page_key(const struct key_event *k)
 {
-    if (!k->pressed || which != SYSTEM_TIME || m.timezone < 0)
-        return;
-    enum wg_list_result r = wg_list_key(&zones, k);
-    if (r == WG_LIST_ACTIVATE && zones.selected >= 0)
-        set_zone(zones.selected);
-    else if (r != WG_LIST_NONE)
-        system_page_draw();
+    chose(ui_key(&list, k));
 }

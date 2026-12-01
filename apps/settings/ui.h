@@ -24,6 +24,7 @@
 #define UI_PAD 24                       /* inside one */
 #define UI_ROW_H 96
 #define UI_ROW2_H 112                   /* a row with a second line */
+#define UI_METER_H 24                   /* what a meter adds to a row */
 #define UI_ITEMS 48
 #define UI_RADIUS 28
 #define UI_NONE (-1)
@@ -87,6 +88,8 @@ struct ui_row {
     int bars, locked;                   /* UI_NETWORK: 1 to 4 */
     int bad;                            /* the second line in red */
     int busy;                           /* UI_NETWORK: being joined: the loading ring, not the bars */
+    int meter;                          /* 1 to 100: a thin bar that full under it (the row is taller) */
+    int quiet;                          /* it doesn't light under a finger */
 };
 
 /* A row's contents in r, on a card already drawn. */
@@ -121,6 +124,8 @@ struct ui_list {
     int dirty;
 };
 
+/* After building: scroll so the row with this id shows, in a view view_h tall. */
+void ui_show(struct ui_list *l, int id, int view_h);
 void ui_reset(struct ui_list *l);       /* a page just opened: at the top, nothing pressed */
 void ui_clear(struct ui_list *l, int width);
 void ui_add(struct ui_list *l, struct ui_row row);

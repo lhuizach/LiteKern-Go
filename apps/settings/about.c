@@ -1,5 +1,6 @@
-/* LiteKern Go: About Phone. A picture of the phone with the wallpaper on its screen, its
- * name (tap to rename it), the version and build, then the hardware, the software, how
+/* LiteKern Go: About Phone, in the kit's cards and rows (ui.h). A little picture of the phone
+ * with the wallpaper on its screen beside its name (tap to rename it), the version and
+ * build, then the hardware, the software, how
  * it's doing, Run Setup Again, and who made what. Settings is a Linux program, so it reads /proc and
  * /sys itself. Tap the version seven times. Logged for the tests. */
 /* Long values are cut to fit on purpose. */
@@ -20,18 +21,20 @@
 #ifndef LKX_BUILD
 #define LKX_BUILD "0"
 #endif
-#define SIDE 24
-#define ROW_H 80
-#define CARD_R 28
-#define PHONE_W 210
-#define PHONE_H 420
+#define HEAD_H 236                      /* the picture and the name's card */
+#define PHONE_W 96
+#define PHONE_H 188
+#define NAME_X 170                      /* the name, from the card's left */
 #define NAME_FILE "phone-name.txt"
 #define EGG_TAPS 7
 #define THUMB_W 208
 #define THUMB_H 370
+#define ID_RENAME 1
+#define ID_VERSION 2
+#define ID_SETUP 3
 
 static struct gfx_surface *cv;
-static int scroll, content_h, press_y, scroll0, dragging, pressed;
+static struct ui_list list;
 static char name[48] = "Galaxy A5";
 static struct wg_entry entry;
 static int editing, egg_taps, egg;
@@ -45,8 +48,6 @@ struct row {
 };
 static struct row hardware[6], software[4], status[3];
 static int mem_used_pct;
-static int version_y, name_y, setup_y;  /* where they are in the page, for taps */
-static int setup_lit;                   /* a finger is on Run Setup Again */
 
 static const struct theme *T(void) { return theme_get(); }
 
@@ -175,11 +176,10 @@ const char *about_phone_name(void)
 void about_open(struct gfx_surface *canvas, const char *wallpaper)
 {
     cv = canvas;
-    scroll = 0;
+    ui_reset(&list);
     editing = 0;
     egg_taps = 0;
     egg = 0;
-    setup_lit = 0;
     about_phone_name();
     gather();
     have_thumb = wallpaper && wallpaper[0] && k86_wallpaper_thumb(wallpaper, thumb, THUMB_W, THUMB_H) == 0;
@@ -188,31 +188,31 @@ void about_open(struct gfx_surface *canvas, const char *wallpaper)
 
 /* --- the picture of the phone ---------------------------------------------------------------- */
 
-static void draw_phone(int x, int y)
+static void draw_phone(struct gfx_surface *s, int x, int y)
 {
     const int w = PHONE_W, h = PHONE_H;
     struct k86_time now;
     char hm[8] = "";
     /* The side keys, then the metal frame, then the black glass on it. */
-    gfx_fill_round_rect(cv, x + w - 4, y + 96, 8, 44, 3, 0x9a9da2);
-    gfx_fill_round_rect(cv, x - 4, y + 84, 8, 30, 3, 0x9a9da2);
-    gfx_fill_round_rect(cv, x - 4, y + 124, 8, 30, 3, 0x9a9da2);
-    gfx_fill_round_rect(cv, x, y, w, h, 34, 0x8d9095);
-    gfx_fill_round_rect(cv, x + 3, y + 3, w - 6, h - 6, 31, 0xc9ccd1);
-    gfx_fill_round_rect(cv, x + 7, y + 7, w - 14, h - 14, 27, 0x17181c);
+    gfx_fill_round_rect(s, x + w - 2, y + 44, 4, 22, 2, 0x9a9da2);
+    gfx_fill_round_rect(s, x - 2, y + 38, 4, 15, 2, 0x9a9da2);
+    gfx_fill_round_rect(s, x - 2, y + 57, 4, 15, 2, 0x9a9da2);
+    gfx_fill_round_rect(s, x, y, w, h, 18, 0x8d9095);
+    gfx_fill_round_rect(s, x + 1, y + 1, w - 2, h - 2, 17, 0xc9ccd1);
+    gfx_fill_round_rect(s, x + 4, y + 4, w - 8, h - 8, 14, 0x17181c);
     /* The screen, with the wallpaper's middle on it and the time. */
-    int sx = x + 16, sy = y + 54, sw = w - 32, sh = h - 54 - 66;
-    gfx_fill_rect(cv, sx, sy, sw, sh, 0x0b0c10);
+    int sx = x + 10, sy = y + 26, sw = w - 20, sh = h - 26 - 30;
+    gfx_fill_rect(s, sx, sy, sw, sh, 0x0b0c10);
     if (have_thumb) {
         int crop = THUMB_W * sh / sw, top = (THUMB_H - crop) / 2;   /* the phone's screen is a little squatter */
         for (int j = 0; j < sh; j++) {
-            if (sy + j < 0 || sy + j >= cv->h)
+            if (sy + j < 0 || sy + j >= s->h)
                 continue;           /* scrolled off */
-            uint32_t *row = cv->px + (size_t)(sy + j) * (size_t)cv->stride + sx;
-            int fy = top * 256 + j * (crop - 1) * 256 / (sh > 1 ? sh - 1 : 1), y0 = fy >> 8, wy = fy & 255;
+            uint32_t *row = s->px + (size_t)(sy + j) * (size_t)s->stride + sx;
+            int fy = top * 256 + j * (crop - 1) * 256 / (sh - 1), y0 = fy >> 8, wy = fy & 255;
             const uint32_t *ta = thumb + (size_t)y0 * THUMB_W, *tb = y0 + 1 < THUMB_H ? ta + THUMB_W : ta;
             for (int i = 0; i < sw; i++) {
-                int fx = i * (THUMB_W - 1) * 256 / (sw > 1 ? sw - 1 : 1), x0 = fx >> 8, wx = fx & 255;
+                int fx = i * (THUMB_W - 1) * 256 / (sw - 1), x0 = fx >> 8, wx = fx & 255;
                 int x1 = x0 + 1 < THUMB_W ? x0 + 1 : x0;
                 row[i] = gfx_mix(0, bilinear(ta[x0], ta[x1], tb[x0], tb[x1], wx, wy), 70);   /* dimmed, as the lock screen is */
             }
@@ -220,102 +220,108 @@ static void draw_phone(int x, int y)
     }
     if (k86_time(&now) == 0)
         snprintf(hm, sizeof(hm), "%02u:%02u", now.hour, now.minute);
-    text_draw(cv, sx + (sw - text_width(hm, TEXT_HEADING)) / 2, sy + 40, hm, TEXT_HEADING, 0xffffff);
-    /* The earpiece, the front camera and its sensor, and the home key. */
-    gfx_fill_round_rect(cv, x + w / 2 - 26, y + 26, 52, 6, 3, 0x3b3d42);
-    gfx_fill_circle(cv, x + w / 2 - 50, y + 29, 5, 0x2a2c33);
-    gfx_fill_circle(cv, x + w / 2 + 44, y + 29, 3, 0x2a2c33);
-    gfx_fill_round_rect(cv, x + w / 2 - 34, y + h - 46, 68, 24, 12, 0x3e4046);
-    gfx_fill_round_rect(cv, x + w / 2 - 32, y + h - 44, 64, 20, 10, 0x24262b);
+    text_draw(s, sx + (sw - text_width(hm, TEXT_SMALL)) / 2, sy + 12, hm, TEXT_SMALL, 0xffffff);
+    /* The earpiece, the front camera and the home key. */
+    gfx_fill_round_rect(s, x + w / 2 - 12, y + 13, 24, 4, 2, 0x3b3d42);
+    gfx_fill_circle(s, x + w / 2 - 22, y + 15, 2, 0x2a2c33);
+    gfx_fill_round_rect(s, x + w / 2 - 16, y + h - 21, 32, 10, 5, 0x3e4046);
 }
 
 /* --- the page ------------------------------------------------------------------------------ */
 
-static int card(int y, const char *title, const struct row *rows, int n, int bar_row)
+static void version_line(char *out, size_t room)
 {
+    snprintf(out, room, "LiteKern Go %s, build %s", LKX_GO_VERSION, LKX_BUILD);
+}
+
+/* The head card: the phone, and beside it the name and version, or the box the new name
+ * is typed in. */
+static void draw_head(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
     const struct theme *t = T();
-    int w = cv->w - 2 * SIDE;
-    text_draw(cv, SIDE + 8, y - scroll, title, TEXT_BOLD, t->fg);
-    y += text_height(TEXT_BOLD) + 10;
-    int h = n * ROW_H + (bar_row >= 0 ? 24 : 0);
-    gfx_fill_round_rect(cv, SIDE, y - scroll, w, h, CARD_R, t->button_bg);
-    for (int i = 0; i < n; i++) {
-        int ry = y + i * ROW_H + (bar_row >= 0 && i > bar_row ? 24 : 0) - scroll;
-        int ty = ry + (ROW_H - text_height(TEXT_BODY)) / 2;
-        if (i)
-            gfx_fill_rect(cv, SIDE + 24, ry, w - 48, 1, t->border);
-        int lw = text_width(rows[i].label, TEXT_BODY);
-        text_draw(cv, SIDE + 24, ty, rows[i].label, TEXT_BODY, t->fg);
-        int vw = text_width(rows[i].value, TEXT_BODY), room = w - 48 - lw - 24;
-        if (vw > room)
-            vw = room;
-        text_draw_fit(cv, SIDE + w - 24 - vw, ty, rows[i].value, room, TEXT_BODY, t->fg_dim);
-        if (i == bar_row) {                     /* memory: how full */
-            int bx = SIDE + 24, bw = w - 48, by = ry + ROW_H - 10;
-            gfx_fill_round_rect(cv, bx, by, bw, 12, 6, t->button_active);
-            gfx_fill_round_rect(cv, bx, by, bw * mem_used_pct / 100 > 12 ? bw * mem_used_pct / 100 : 12, 12, 6, t->accent_bg);
-        }
+    int x = r.x + NAME_X, room = r.w - NAME_X - UI_PAD;
+    draw_phone(s, r.x + 36, r.y + 24);
+    if (editing) {
+        entry.r = (struct gfx_rect){ x, r.y + 70, room, t->row_h };
+        entry.under = ui_card_colour();
+        wg_entry_draw(s, &entry);
+        return;
     }
-    return y + h + 36;
+    char ver[64];
+    version_line(ver, sizeof(ver));
+    text_draw_fit(s, x, r.y + 54, name, room, TEXT_HEADING, t->fg);
+    text_draw_fit(s, x, r.y + 112, ver, room, TEXT_SMALL, t->fg_dim);
+}
+
+/* "Rename": its target is the name too. */
+static void draw_rename(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg;
+    text_draw(s, r.x, r.y + r.h - text_height(TEXT_BODY) - 8, "Rename", TEXT_BODY,
+              lit ? T()->fg : T()->accent);
+}
+
+static const char *const credits[] = {
+    "Made for my brother, from scratch, by hand.",
+    "Built on Linux, lk2nd (msm8916-mainline),",
+    "Buildroot, libcurl and OpenSSL. Type in",
+    "Ubuntu Sans and DejaVu Serif. Camera",
+    "registers from NVIDIA's Tegra driver.",
+};
+#define NCREDITS ((int)(sizeof(credits) / sizeof(credits[0])))
+
+static int credit_pitch(void)
+{
+    return text_height(TEXT_SMALL) + 8;
+}
+
+static void draw_credits(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    for (int i = 0; i < NCREDITS; i++)
+        text_draw_fit(s, r.x + UI_PAD, r.y + UI_PAD + i * credit_pitch(), credits[i], r.w - 2 * UI_PAD,
+                      TEXT_SMALL, T()->fg_dim);
+}
+
+static void info(const char *title, const struct row *rows, int n, int meter_row, int first_id)
+{
+    ui_caption(&list, title);
+    for (int i = 0; i < n; i++)
+        ui_add(&list, (struct ui_row){ .kind = UI_VALUE, .id = !i && first_id ? first_id : UI_NONE,
+                                       .label = rows[i].label, .value = rows[i].value, .quiet = 1,
+                                       .meter = i == meter_row ? (mem_used_pct > 1 ? mem_used_pct : 1) : 0 });
+}
+
+static void build(void)
+{
+    ui_clear(&list, cv->w);
+    struct gfx_rect head = ui_block(&list, HEAD_H);
+    ui_target(&list, head, UI_NONE, draw_head, 0);
+    if (editing)
+        ui_note(&list, "Enter to save, Back to cancel", 0);
+    else
+        ui_target(&list, (struct gfx_rect){ head.x + NAME_X, head.y + 40, head.w - NAME_X - UI_PAD, 164 }, ID_RENAME,
+                  draw_rename, 0);
+    info("This phone", hardware, 6, 4, 0);
+    info("Software", software, 4, -1, ID_VERSION);
+    info("Right now", status, 3, -1, 0);
+    ui_gap(&list);                      /* the first-run setup, to see it again */
+    ui_add(&list, (struct ui_row){ .kind = UI_ACTION, .id = ID_SETUP, .label = "Run Setup Again",
+                                   .sub = "Nothing is reset" });
+    ui_caption(&list, "Credits");
+    struct gfx_rect box = ui_block(&list, 2 * UI_PAD + NCREDITS * credit_pitch() - 8);
+    ui_target(&list, box, UI_NONE, draw_credits, 0);
 }
 
 void about_draw(void)
 {
     const struct theme *t = T();
-    int y = 28, cx = cv->w / 2;
-    gfx_fill_rect(cv, 0, 0, cv->w, cv->h, ui_bg());
-    draw_phone(cx - PHONE_W / 2, y - scroll);
-    y += PHONE_H + 28;
-    name_y = y;
-    if (editing) {
-        entry.r = (struct gfx_rect){ SIDE + 40, y - scroll, cv->w - 2 * SIDE - 80, t->row_h };
-        entry.under = ui_bg();
-        wg_entry_draw(cv, &entry);
-        y += t->row_h + 8;
-        const char *hint = "Enter to save, Back to cancel";
-        text_draw(cv, cx - text_width(hint, TEXT_SMALL) / 2, y - scroll, hint, TEXT_SMALL, t->fg_dim);
-        y += text_height(TEXT_SMALL) + 18;
-    } else {
-        text_draw(cv, cx - text_width(name, TEXT_HEADING) / 2, y - scroll, name, TEXT_HEADING, t->fg);
-        y += text_height(TEXT_HEADING) + 4;
-        const char *hint = "Tap the name to change it";
-        text_draw(cv, cx - text_width(hint, TEXT_SMALL) / 2, y - scroll, hint, TEXT_SMALL, t->fg_dim);
-        y += text_height(TEXT_SMALL) + 18;
-    }
-    char ver[64];
-    snprintf(ver, sizeof(ver), "LiteKern Go %s  " "\xb7" "  Build %s", LKX_GO_VERSION, LKX_BUILD);
-    text_draw(cv, cx - text_width(ver, TEXT_BOLD) / 2, y - scroll, ver, TEXT_BOLD, t->accent);
-    y += text_height(TEXT_BOLD) + 36;
-
-    y = card(y, "This phone", hardware, 6, 4);
-    version_y = y + text_height(TEXT_BOLD) + 10;
-    y = card(y, "Software", software, 4, -1);
-    y = card(y, "Right now", status, 3, -1);
-
-    setup_y = y;                        /* the first-run setup, to see it again (nothing is reset) */
-    gfx_fill_round_rect(cv, SIDE, y - scroll, cv->w - 2 * SIDE, UI_ROW2_H, UI_RADIUS,
-                        setup_lit ? ui_lit_colour() : ui_card_colour());
-    ui_row_draw(cv, (struct gfx_rect){ SIDE, y - scroll, cv->w - 2 * SIDE, UI_ROW2_H },
-                &(struct ui_row){ .kind = UI_ACTION, .label = "Run Setup Again", .sub = "Nothing is reset" });
-    y += UI_ROW2_H + 36;
-
-    static const char *const credits[] = {
-        "Made for my brother, from scratch, by hand.",
-        "Built on Linux, lk2nd (msm8916-mainline),",
-        "Buildroot, libcurl and OpenSSL. Type in",
-        "Ubuntu Sans and DejaVu Serif. Camera",
-        "registers from NVIDIA's Tegra driver.",
-    };
-    text_draw(cv, SIDE + 8, y - scroll, "Credits", TEXT_BOLD, t->fg);
-    y += text_height(TEXT_BOLD) + 10;
-    for (unsigned i = 0; i < sizeof(credits) / sizeof(credits[0]); i++, y += text_height(TEXT_BODY) + 4)
-        text_draw(cv, SIDE + 8, y - scroll, credits[i], TEXT_BODY, t->fg_dim);
-    y += 40;
-    content_h = y;
-
+    build();
+    ui_draw(&list, cv);
     if (egg) {                                  /* found it */
         const char *a = "You found the egg!", *b = "Hi from Zach and Claude";
-        int bw = 560, bh = 200, bx = cx - bw / 2, by = cv->h / 2 - bh / 2;
+        int cx = cv->w / 2, bw = 560, bh = 200, bx = cx - bw / 2, by = cv->h / 2 - bh / 2;
         gfx_fill_round_rect(cv, bx, by, bw, bh, 40, t->accent_bg);
         text_draw(cv, cx - text_width(a, TEXT_HEADING) / 2, by + 48, a, TEXT_HEADING, t->accent_fg);
         text_draw(cv, cx - text_width(b, TEXT_BODY) / 2, by + 118, b, TEXT_BODY, t->accent_fg);
@@ -323,10 +329,31 @@ void about_draw(void)
     ui_present_page(0);
 }
 
-static void set_scroll(int s)
+static void rename_start(void)
 {
-    int most = content_h - cv->h;
-    scroll = s < 0 ? 0 : s > (most > 0 ? most : 0) ? (most > 0 ? most : 0) : s;
+    editing = 1;
+    fresh = 1;
+    wg_entry_set(&entry, name);
+    entry.focused = 1;
+    ui_reset(&list);                    /* the box is at the top, clear of the keyboard */
+}
+
+static void chose(int id)
+{
+    if (id == ID_RENAME) {
+        rename_start();
+    } else if (id == ID_VERSION) {
+        if (++egg_taps >= EGG_TAPS) {
+            egg_taps = 0;
+            egg = 1;
+            k86_log("settings: easter egg");
+        }
+    } else if (id == ID_SETUP) {
+        k86_log("settings: run the setup again");
+        k86_setup_run();
+        return;
+    }
+    about_draw();
 }
 
 void about_pointer(const struct k86_event *ev)
@@ -337,61 +364,32 @@ void about_pointer(const struct k86_event *ev)
         about_draw();
         return;
     }
-    if (p.down) {
-        press_y = p.y;
-        scroll0 = scroll;
-        dragging = 0;
-        pressed = 1;
-        setup_lit = p.y + scroll >= setup_y && p.y + scroll < setup_y + UI_ROW2_H;
-        if (setup_lit && !egg)
-            about_draw();
-        if (egg) {
+    if (egg) {                          /* a touch puts it away, and does nothing else */
+        if (p.down) {
             egg = 0;
             about_draw();
-            pressed = 0;
         }
         return;
     }
-    if (!pressed)
-        return;
-    if (p.held) {
-        if (!dragging && (p.y - press_y > 20 || press_y - p.y > 20)) {
-            dragging = 1;
-            setup_lit = 0;
-        }
-        if (dragging) {
-            set_scroll(scroll0 - (p.y - press_y));
-            about_draw();
-        }
-        return;
-    }
-    pressed = 0;
-    if (dragging)
-        return;
-    int y = p.y + scroll;
-    if (setup_lit) {
-        setup_lit = 0;
+    int id = ui_pointer(&list, ev);
+    if (id != UI_NONE)
+        chose(id);
+    else if (list.dirty)
         about_draw();
-        if (y >= setup_y && y < setup_y + UI_ROW2_H) {
-            k86_log("settings: run the setup again");
-            k86_setup_run();
-        }
+}
+
+void about_scroll(const struct k86_event *ev)
+{
+    if (editing || egg)
         return;
-    }
-    if (y >= name_y - 10 && y < name_y + text_height(TEXT_HEADING) + 30) {
-        editing = 1;
-        fresh = 1;
-        wg_entry_set(&entry, name);
-        entry.focused = 1;
+    ui_wheel(&list, ev->id);
+    if (list.dirty)
         about_draw();
-    } else if (y >= version_y && y < version_y + ROW_H) {
-        if (++egg_taps >= EGG_TAPS) {
-            egg_taps = 0;
-            egg = 1;
-            k86_log("settings: easter egg");
-        }
-        about_draw();
-    }
+}
+
+struct ui_list *about_ui(void)
+{
+    return &list;
 }
 
 int about_key(const struct key_event *k)

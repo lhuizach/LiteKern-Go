@@ -556,7 +556,7 @@ check "no PIN: the next start goes straight in" \
 # The machine (phase L4), with a battery and backlight of our own (folders
 # shaped like Linux's /sys): the battery in the status bar and on the Battery
 # page (360,660); Display's brightness slider (136..556 at y 274) dragged to
-# 60% writes the backlight (9 of 15); Date and Time (360,756): Paris (561).
+# 60% writes the backlight (9 of 15); Date and Time (360,756): Paris (778).
 # Both are kept on the disk for the next start.
 F=build-linux/test/fake
 rm -rf $F; mkdir -p $F/ps/BAT0 $F/bl/acpi_video0
@@ -567,7 +567,7 @@ export LKX_POWER_SUPPLY=$PWD/$F/ps LKX_BACKLIGHT=$PWD/$F/bl
 cp build/litekernx.img build-linux/test/machine.img
 path; open_app "Settings"; go 360 660; click; add sleep:1 phone_back sleep:0.5; go 360 344; click; add sleep:1
 go 176 274; add sleep:0.2 press:1; go 300 274; go 388 274; add release sleep:1 phone_back sleep:0.5
-go 360 756; click; add sleep:1; go 360 561; click; add sleep:1
+go 360 756; click; add sleep:1; go 360 778; click; add sleep:1
 SCREEN="has=ffffff@560,5,700,50" run $SHELL_BIN build-linux/test/machine.img "$P"
 out+=$'\n'"backlight: $(cat $F/bl/acpi_video0/brightness)"
 check "the battery in the status bar and Settings; the brightness; a time zone" \
@@ -695,6 +695,18 @@ out=$(grep -E 'joining|join Kitchen|connected' <<<"$out" | sed 's/ to Kitchen.*/
 ' '|')
 check "Settings' Wi-Fi waits for a slow join before saying it connected"     'join : asked\|net: Wi-Fi connected\|user: settings: network : connected\|'
 unset LKX_FAKE_WIFI
+
+# About Phone (360,880): Rename (520,266) and a new name; then, scrolled five notches, seven taps
+# on the first Software row (360,716) find the egg. The name is kept: the next start's list has it.
+cp build/litekernx.img build-linux/test/about.img
+path; open_app "Settings"; go 360 880; click; add sleep:1; go 520 266; click; add sleep:1 z a c h ret sleep:1 wheel:5 sleep:0.8
+go 360 716; for i in 1 2 3 4 5 6 7; do click; add sleep:0.4; done
+run $SHELL_BIN build-linux/test/about.img "$P" --keyboard qwerty
+check "Settings' About Phone: renaming the phone, and the egg" \
+    '^user: settings: page about$' \
+    '^user: settings: phone named zach$' \
+    '^user: settings: easter egg$' \
+    '!refused|crashed|PANIC'
 
 # Blocksmith: F5 runs the starter project, a click on the stage, Esc, Ctrl+S
 # saves it as "Test" (SYS_FS_WRITE).

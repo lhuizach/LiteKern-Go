@@ -208,9 +208,9 @@ check "Wi-Fi: a remembered network is joined by itself after a restart" \
 # Linux's messages in the Log; London's time. Settings, Date and Time (its
 # row, 360,756): QEMU's wheel (a notch down: mouse_move's dz -1) reaches the
 # time zones through Linux (evdev) and scrolls a row, so Paris is the third
-# (360,565).
+# (360,682).
 path; tap_app 2; go 360 756; click; add sleep:1.5; go 360 800; add sleep:0.3 move:0,0,-1 sleep:0.8
-go 360 565; click; add sleep:1
+go 360 682; click; add sleep:1
 KEYS="$P" KEYS_DONE='^machine: time zone Paris' boot_until $T/disk.img "$ready_re" 120
 check "the Log has Linux's messages; QEMU's wheel scrolls the time zones; one is picked" \
     "^linux: \(Linux's warnings while starting; its news from now on\)$" \

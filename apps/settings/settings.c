@@ -4,9 +4,8 @@
  * (network.c), Display, Lock Screen, Battery and Date and Time (system.c)
  * and About Phone. A tap opens one; the top bar's back button (ui.c), or the
  * phone's Back key, goes up a level. Auto-Lock is a page under Display, Clock
- * Style (clockedit.c) one under Lock Screen. The list, Auto-Lock, Display and
- * Lock Screen are made of the kit's cards and rows; the other pages will be
- * (docs/SETTINGS-PLAN.md).
+ * Style (clockedit.c) one under Lock Screen. Every page is made of the kit's
+ * cards and rows (docs/SETTINGS-PLAN.md).
  *
  * Display: the brightness, the style (dark or light, as two little window
  * previews), the accent colour, the auto-lock's page (idle that long, it locks
@@ -501,19 +500,20 @@ static int sheet_page(void)
     return page == P_DISPLAY || page == P_WALLPAPER || page == P_LOCK;
 }
 
-static struct wg_list *page_list(void)
+/* The list on show, which a flick may leave gliding. */
+static struct ui_list *page_ui(void)
 {
-    return page == P_TIME ? system_page_list() : 0;
+    return kit_page() ? &menu : sheet_page() ? page_sheet() : page == P_WIFI ? network_page_ui()
+           : page == P_ABOUT ? about_ui() : system_page_ui();
 }
+
+static void draw(void);
 
 static void timer_follow(void)
 {
     static uint32_t was = 1;
-    struct wg_list *l = page_list();
-    uint32_t want = (l && wg_list_gliding(l)) || (kit_page() && ui_gliding(&menu)) ||
-                    (sheet_page() && ui_gliding(page_sheet())) ||
-                    (page == P_WIFI && ui_gliding(network_page_ui())) ? 16 :
-                    page == P_WIFI && network_page_spinning() ? 33 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
+    uint32_t want = ui_gliding(page_ui()) ? 16 : page == P_WIFI && network_page_spinning() ? 33
+                    : page == P_WIFI || page == P_BATTERY || page == P_TIME ? 2000 : 0;
     if (want != was)
         k86_timer_set(want);
     was = want;
@@ -522,26 +522,13 @@ static void timer_follow(void)
 static void timer(void)
 {
     uint32_t now = k86_uptime_ms();
-    struct wg_list *l = page_list();
-    if (kit_page() && ui_gliding(&menu)) {
-        ui_tick(&menu, now);
-        menu_draw();
-    }
-    if (l && wg_list_gliding(l)) {
-        wg_list_tick(l, now);
+    if (ui_gliding(page_ui())) {
+        ui_tick(page_ui(), now);
         draw();
-    }
-    if (page == P_WIFI && ui_gliding(network_page_ui())) {
-        ui_tick(network_page_ui(), now);
-        network_page_draw();
     }
     if (page == P_WIFI)
         network_page_frame(now);
-    if (sheet_page() && ui_gliding(page_sheet())) {
-        ui_tick(page_sheet(), now);
-        sheet_draw();
-    }
-    if ((page == P_WIFI || page == P_BATTERY) && (int32_t)(now - next_refresh) >= 0) {
+    if ((page == P_WIFI || page == P_BATTERY || page == P_TIME) && (int32_t)(now - next_refresh) >= 0) {
         next_refresh = now + 2000;
         if (page == P_WIFI)
             network_page_tick();
@@ -571,7 +558,7 @@ static void show_page(enum page p)
     if (page == P_ABOUT)
         about_open(&canvas, app.wallpaper);
     header();
-    next_refresh = k86_uptime_ms() + 2000;  /* Wi-Fi and Battery refresh themselves */
+    next_refresh = k86_uptime_ms() + 2000;  /* Wi-Fi, Battery, Date and Time refresh themselves */
     if (!returning && (p == P_DISPLAY || p == P_LOCK))
         ui_reset(&sheet);
     if (p == P_WALLPAPER)
@@ -805,8 +792,6 @@ static void relayout(void)
     pin_layout();
     switch (page) {
     case P_WIFI:    network_page_layout(); break;
-    case P_BATTERY:
-    case P_TIME:    system_page_layout(); break;
     case P_HOME:
     default:        break;                      /* the kit's pages: built as they're drawn */
     }
@@ -917,6 +902,8 @@ int main(void)
                 network_page_scroll(&ev);
             else if (page == P_BATTERY || page == P_TIME)
                 system_page_scroll(&ev);
+            else if (page == P_ABOUT)
+                about_scroll(&ev);
             break;
         case K86_EVENT_KEY:
             key(&ev.key);
