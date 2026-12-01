@@ -27,8 +27,8 @@
 #define PHONE_H 420
 #define NAME_FILE "phone-name.txt"
 #define EGG_TAPS 7
-#define THUMB_W 256
-#define THUMB_H 160
+#define THUMB_W 208
+#define THUMB_H 370
 
 static struct gfx_surface *cv;
 static int scroll, content_h, press_y, scroll0, dragging, pressed;
@@ -204,15 +204,15 @@ static void draw_phone(int x, int y)
     int sx = x + 16, sy = y + 54, sw = w - 32, sh = h - 54 - 66;
     gfx_fill_rect(cv, sx, sy, sw, sh, 0x0b0c10);
     if (have_thumb) {
-        int crop = THUMB_H * sw / sh, left = (THUMB_W - crop) / 2;
+        int crop = THUMB_W * sh / sw, top = (THUMB_H - crop) / 2;   /* the phone's screen is a little squatter */
         for (int j = 0; j < sh; j++) {
             if (sy + j < 0 || sy + j >= cv->h)
                 continue;           /* scrolled off */
             uint32_t *row = cv->px + (size_t)(sy + j) * (size_t)cv->stride + sx;
-            int fy = j * (THUMB_H - 1) * 256 / (sh > 1 ? sh - 1 : 1), y0 = fy >> 8, wy = fy & 255;
+            int fy = top * 256 + j * (crop - 1) * 256 / (sh > 1 ? sh - 1 : 1), y0 = fy >> 8, wy = fy & 255;
             const uint32_t *ta = thumb + (size_t)y0 * THUMB_W, *tb = y0 + 1 < THUMB_H ? ta + THUMB_W : ta;
             for (int i = 0; i < sw; i++) {
-                int fx = left * 256 + i * (crop - 1) * 256 / (sw > 1 ? sw - 1 : 1), x0 = fx >> 8, wx = fx & 255;
+                int fx = i * (THUMB_W - 1) * 256 / (sw > 1 ? sw - 1 : 1), x0 = fx >> 8, wx = fx & 255;
                 int x1 = x0 + 1 < THUMB_W ? x0 + 1 : x0;
                 row[i] = gfx_mix(0, bilinear(ta[x0], ta[x1], tb[x0], tb[x1], wx, wy), 70);   /* dimmed, as the lock screen is */
             }

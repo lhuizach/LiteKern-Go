@@ -58,7 +58,7 @@ int ui_bar_pointer(const struct k86_event *ev, enum ui_tapped *tapped);
 
 /* --- rows --- */
 enum ui_icon { UI_ICON_NONE, UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_LOCK, UI_ICON_BATTERY, UI_ICON_CLOCK,
-               UI_ICON_PHONE };
+               UI_ICON_PHONE, UI_ICON_PICTURE };
 /* The coloured square with its symbol, UI_ICON_SIZE across, at x, y (icons.c). */
 #define UI_ICON_SIZE 60
 void ui_icon_draw(struct gfx_surface *s, enum ui_icon icon, int x, int y);

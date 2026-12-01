@@ -35,7 +35,7 @@
 #define SYS_APPEARANCE_SET  15  /* ebx: style (0 dark, 1 light, -1 keep), ecx: accent (-1 keep),
                                  * edx: wallpaper name (NULL keep, "" none). Every app window
                                  * gets K86_EVENT_THEME */
-#define SYS_WALLPAPER_THUMB 16  /* ebx: name, ecx: uint32_t * out, edx: w, esi: h (<= 256 x 160) */
+#define SYS_WALLPAPER_THUMB 16  /* ebx: name, ecx: uint32_t * out, edx: w, esi: h (<= 256 x 384) */
 #define SYS_FS_READ         17  /* ebx: volume, ecx: folder path, edx: name, esi: buffer,
                                  * edi: length (<= 32 MiB). Reads from the start; returns the
                                  * bytes read */

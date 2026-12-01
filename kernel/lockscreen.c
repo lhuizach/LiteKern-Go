@@ -1495,17 +1495,27 @@ static void clock_choices(const struct lock_settings *s)
 int lockscreen_preview(const struct lock_settings *s, uint32_t *out, int w, int h)
 {
     static struct gfx_surface shot;
-    static char drawn[32];
+    static char drawn[sizeof(s->wallpaper) + 40];
     if (!shot.px && screen_buffer(&shot))
         return -ENOMEM;
     if (!ls.bg.px && screen_buffer(&ls.bg))
         return -ENOMEM;
     struct lock_settings keep = ls.set;
-    if (!ls.active && strcmp(drawn, s->wallpaper)) {    /* only once: this takes a while */
+    /* What the picture is made from: the setting, the home screen's wallpaper (which
+     * "desktop" shows) and the style. Made only when that changes: it takes a while. */
+    char key[sizeof(drawn)];
+    int n = 0;
+    for (const char *p = s->wallpaper; *p && n < (int)sizeof(s->wallpaper); p++)
+        key[n++] = *p;
+    key[n++] = theme_is_light() ? 'L' : 'D';
+    for (const char *p = wallpaper_current(); *p && n < (int)sizeof(key) - 1; p++)
+        key[n++] = *p;
+    key[n] = '\0';
+    if (!ls.active && strcmp(drawn, key)) {
         memcpy(ls.set.wallpaper, s->wallpaper, sizeof(ls.set.wallpaper));
         make_background();
         clock_gen++;
-        memcpy(drawn, s->wallpaper, sizeof(drawn));
+        memcpy(drawn, key, (size_t)n + 1);
     }
     clock_choices(s);
     struct rtc_time was = ls.shown;

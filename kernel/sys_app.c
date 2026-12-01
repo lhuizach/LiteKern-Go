@@ -321,7 +321,7 @@ static int appearance_set(int style, int accent, uintptr_t uname)
 static int wallpaper_thumbnail(uintptr_t uname, uintptr_t out, int w, int h)
 {
     char name[32];
-    if (w <= 0 || h <= 0 || w > 256 || h > 160)
+    if (w <= 0 || h <= 0 || w > 256 || h > 384)
         return -EINVAL;
     if (user_check(out, (uint32_t)(w * h * 4), 1))
         return -EFAULT;

@@ -28,7 +28,8 @@ static void ring(struct gfx_surface *s, int cx, int cy, int r0, int r1, int up_o
 
 void ui_icon_draw(struct gfx_surface *s, enum ui_icon icon, int x, int y)
 {
-    static const uint32_t colours[] = { 0, 0x3584e4, 0xe5a50a, 0x9141ac, 0x3a944a, 0xed5b00, 0x5e5c64 };
+    static const uint32_t colours[] = { 0, 0x3584e4, 0xe5a50a, 0x9141ac, 0x3a944a, 0xed5b00, 0x5e5c64,
+                                        0x2190a4 };
     const uint32_t white = 0xffffff;
     if (icon == UI_ICON_NONE)
         return;
@@ -69,6 +70,12 @@ void ui_icon_draw(struct gfx_surface *s, enum ui_icon icon, int x, int y)
     case UI_ICON_PHONE:
         gfx_fill_round_rect(s, cx - 12, cy - 19, 24, 38, 6, white);
         gfx_fill_round_rect(s, cx - 8, cy - 13, 16, 24, 2, back);
+        break;
+    case UI_ICON_PICTURE:               /* a frame with a sun and a hill */
+        gfx_fill_round_rect(s, cx - 19, cy - 15, 38, 30, 5, white);
+        ring(s, cx - 8, cy - 5, 0, 4, 0, back);
+        gfx_thick_line(s, cx - 13, cy + 9, cx + 1, cy - 1, 4, back);
+        gfx_thick_line(s, cx + 1, cy - 1, cx + 13, cy + 9, 4, back);
         break;
     case UI_ICON_NONE:
         break;

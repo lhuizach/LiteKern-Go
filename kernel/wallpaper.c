@@ -275,12 +275,18 @@ int wallpaper_thumb(const char *name, uint32_t *out, int w, int h)
     uint32_t raw_bytes;
     /* The build makes a small "<name>.thumb" for each: much quicker than
      * unpacking the whole wallpaper. Without one, the wallpaper itself. */
-    char small[40];
+    char small[48];
     int k = 0;
     for (; name[k] && k < 30; k++)
         small[k] = name[k];
+    int err = -ENOENT;
+    if (theme_is_light()) {                 /* the light style's own, where there is one */
+        memcpy(small + k, "-light.thumb", 13);
+        err = unpack(small, &hd, &raw, &raw_bytes);
+    }
     memcpy(small + k, ".thumb", 7);
-    int err = unpack(small, &hd, &raw, &raw_bytes);
+    if (err)
+        err = unpack(small, &hd, &raw, &raw_bytes);
     if (err)
         err = unpack(name, &hd, &raw, &raw_bytes);
     if (err)

@@ -10,10 +10,12 @@
  *
  * Display: the brightness, the style (dark or light, as two little window
  * previews), the accent colour, the auto-lock's page (idle that long, it locks
- * and goes dark), Reset Screen and the background (the wallpapers in the
- * ramdisk, or none).
- * Lock Screen: a live picture of it, its clock, the PIN (pin.c), Lock Now and
- * its own background. A tap applies it at once: the kernel redraws the shell,
+ * and goes dark) and Reset Screen.
+ * Wallpaper: tall previews of the wallpapers in the ramdisk, with a tab for the
+ * home screen's and one for the lock screen's. It's opened from the list, or
+ * from Lock Screen (then on its tab, and Back goes there).
+ * Lock Screen: a live picture of it, its clock, its wallpaper's page, the PIN
+ * (pin.c) and Lock Now. A tap applies it at once: the kernel redraws the shell,
  * sends every window K86_EVENT_THEME, and saves it (kernel/settings.h).
  * The Users page (users.c) is kept but hidden: the
  * phone has one user (UI-PLAN.md). Actions are logged ("user: settings:
@@ -31,20 +33,24 @@
 #include "apps/settings/system.h"
 #include "apps/settings/ui.h"
 
-#define THUMB_W 160
-#define THUMB_H 94
+#define THUMB_W 208                     /* a wallpaper's preview, as the build packs them */
+#define THUMB_H 370
+#define TILE_GAP 24
+#define TABS_H 72
 #define DOT_R 26
 #define BRIGHT_H 120                    /* the brightness slider's card */
 #define STYLE_H 384                     /* the styles and the accents' card */
 #define PREVIEW_W 250                   /* the picture of the lock screen */
 #define PREVIEW_H 444
 
-enum page { P_HOME, P_WIFI, P_DISPLAY, P_LOCK, P_BATTERY, P_TIME, P_ABOUT, P_AUTOLOCK, NPAGES };
-static const char *const titles[NPAGES] = { "Settings", "Wi-Fi", "Display", "Lock Screen", "Battery",
-                                            "Date and Time", "About Phone", "Auto-Lock" };
-static const char *const names[NPAGES] = { "home", "wifi", "display", "lock", "battery", "time", "about",
-                                           "autolock" };
-static const enum page parents[NPAGES] = { [P_AUTOLOCK] = P_DISPLAY };      /* the rest: the main list */
+enum page { P_HOME, P_WIFI, P_DISPLAY, P_WALLPAPER, P_LOCK, P_BATTERY, P_TIME, P_ABOUT, P_AUTOLOCK, NPAGES };
+static const char *const titles[NPAGES] = { "Settings", "Wi-Fi", "Display", "Wallpaper", "Lock Screen",
+                                            "Battery", "Date and Time", "About Phone", "Auto-Lock" };
+static const char *const names[NPAGES] = { "home", "wifi", "display", "wallpaper", "lock", "battery", "time",
+                                           "about", "autolock" };
+/* Where Back goes: the main list, unless set here. Wallpaper's is set as it's opened. */
+static enum page parents[NPAGES] = { [P_AUTOLOCK] = P_DISPLAY };
+static int wall_for_lock;               /* Wallpaper's tab: the lock screen's */
 #define NHOME P_ABOUT                   /* the list's pages: P_WIFI to P_ABOUT */
 
 static struct k86_window win;
@@ -57,6 +63,7 @@ static struct k86_users users;
 static enum page page;
 static uint32_t thumbs[K86_MAX_WALLPAPERS][THUMB_W * THUMB_H];
 static int have_thumb[K86_MAX_WALLPAPERS];
+static int thumbs_style = -1;           /* the style they were read in (-1: not read) */
 
 static int has_pin(void)
 {
@@ -76,6 +83,16 @@ static void copy(char *dst, const char *src, int size)
 static struct ui_list menu;             /* the main list's rows, or Auto-Lock's */
 static char details[NHOME][64];
 
+/* A wallpaper's setting, as words: "Veil", "None", "Picture" (an app gave it) or, for
+ * the lock screen, "Home screen's". */
+static void wallpaper_words(char *out, const char *w)
+{
+    copy(out, !w[0] || !strcmp(w, "none") ? "None" : !strcmp(w, "desktop") ? "Home screen's"
+              : !strcmp(w, "Custom") ? "Picture" : w, 48);
+    if (out[0] >= 'a' && out[0] <= 'z')
+        out[0] = (char)(out[0] - 32);
+}
+
 /* What each page is set to now, beside its name. */
 static void home_details(void)
 {
@@ -86,6 +103,7 @@ static void home_details(void)
                               : net.wifi == K86_NET_NONE ? "None on this phone"
                               : net.wifi == K86_NET_OFF ? "Off" : "Not connected", 64);
     copy(details[P_DISPLAY - 1], app.style ? "Light" : "Dark", 64);
+    wallpaper_words(details[P_WALLPAPER - 1], app.wallpaper);
     copy(details[P_LOCK - 1], has_pin() ? "PIN" : "Swipe", 64);
     char b[64];
     system_battery_lines(&machine, details[P_BATTERY - 1], b, 64);
@@ -111,8 +129,8 @@ static int kit_page(void)
 
 static void menu_build(void)
 {
-    static const enum ui_icon icons[NHOME] = { UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_LOCK, UI_ICON_BATTERY,
-                                               UI_ICON_CLOCK, UI_ICON_PHONE };
+    static const enum ui_icon icons[NHOME] = { UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_PICTURE, UI_ICON_LOCK,
+                                               UI_ICON_BATTERY, UI_ICON_CLOCK, UI_ICON_PHONE };
     ui_clear(&menu, canvas.w);
     if (page == P_AUTOLOCK) {
         for (int i = 0; i < NSAVER; i++)
@@ -137,16 +155,19 @@ static void menu_draw(void)
     ui_present_page(0);
 }
 
-/* --- Display and Lock Screen -------------------------------------------------------------- */
+/* --- Display, Wallpaper and Lock Screen --------------------------------------------------- */
 
 /* What can be tapped on them: a row's or a target's id is its kind and index. */
 enum kind { K_STYLE = 1, K_ACCENT, K_WALLPAPER, K_NONE_WALLPAPER, K_AUTOLOCK, K_LOCK_NOW, K_CLOCK_EDIT,
-            K_CLOCK24, K_LOCK_DESKTOP, K_LOCK_PICTURE, K_PIN_SET, K_PIN_CHANGE, K_PIN_REMOVE, K_RESET_SCREEN };
+            K_CLOCK24, K_LOCK_DESKTOP, K_LOCK_PICTURE, K_PIN_SET, K_PIN_CHANGE, K_PIN_REMOVE, K_RESET_SCREEN,
+            K_WALL_TAB, K_LOCK_WALL };
 #define ID(kind, index) ((kind) * 100 + (index))
 #define KIND(id) ((enum kind)((id) / 100))
 #define INDEX(id) ((id) % 100)
 
-static struct ui_list sheet;            /* the page's cards; its scroll stays while Auto-Lock is open */
+static struct ui_list sheet;            /* Display's or Lock Screen's; its scroll stays while a page
+                                         * opened from it is */
+static struct ui_list walls;            /* Wallpaper's */
 static char lock_msg[64];
 static int lock_msg_bad;
 static struct gfx_rect bright_r;        /* the brightness slider's card, in the page (w 0: none) */
@@ -235,7 +256,7 @@ static int desktop_preset(void)
 
 static int tile_selected(int id)
 {
-    if (page != P_LOCK)
+    if (!wall_for_lock)
         return KIND(id) == K_NONE_WALLPAPER ? !app.wallpaper[0]
                                             : !strcmp(app.wallpaper, app.wallpapers[INDEX(id)]);
     switch (KIND(id)) {
@@ -246,54 +267,87 @@ static int tile_selected(int id)
     }
 }
 
-/* A background to pick: the picture, and its name under it. */
+/* A wallpaper to pick: the picture, ringed if it's the one, and its name under it. */
 static void draw_tile(struct gfx_surface *s, struct gfx_rect r, int id, int lit)
 {
     const struct theme *t = theme_get();
-    struct gfx_rect pic = { r.x, r.y, r.w, r.w * THUMB_H / THUMB_W };
+    struct gfx_rect pic = { r.x, r.y, THUMB_W, THUMB_H };
     int selected = tile_selected(id);
     if (selected || lit) {
-        gfx_fill_round_rect(s, pic.x - 6, pic.y - 6, pic.w + 12, pic.h + 12, 18,
-                            selected ? t->accent_bg : gfx_mix(t->ink, ui_card_colour(), 60));
-        gfx_fill_round_rect(s, pic.x - 2, pic.y - 2, pic.w + 4, pic.h + 4, 14, ui_card_colour());
+        gfx_fill_round_rect(s, pic.x - 7, pic.y - 7, pic.w + 14, pic.h + 14, 29,
+                            selected ? t->accent_bg : gfx_mix(t->ink, ui_bg(), 60));
+        gfx_fill_round_rect(s, pic.x - 3, pic.y - 3, pic.w + 6, pic.h + 6, 25, ui_bg());
     }
     int thumb_of = KIND(id) == K_WALLPAPER ? INDEX(id) : KIND(id) == K_LOCK_DESKTOP ? desktop_preset() : -1;
     if (thumb_of >= 0 && have_thumb[thumb_of]) {
         struct gfx_surface thumb = { thumbs[thumb_of], THUMB_W, THUMB_H, THUMB_W };
-        gfx_blit_scaled(s, pic, &thumb, (struct gfx_rect){ 0, 0, THUMB_W, THUMB_H }, 255, 0);
-        gfx_round_corners(s, pic.x, pic.y, pic.w, pic.h, 12, ui_card_colour());
+        gfx_blit(s, pic.x, pic.y, &thumb, 0, 0, THUMB_W, THUMB_H);
+        gfx_round_corners(s, pic.x, pic.y, pic.w, pic.h, 22, ui_bg());
     } else {
-        gfx_fill_round_rect(s, pic.x, pic.y, pic.w, pic.h, 12,
+        gfx_fill_round_rect(s, pic.x, pic.y, pic.w, pic.h, 22,
                             KIND(id) == K_LOCK_PICTURE ? gfx_mix(t->accent_bg, 0x202634, 90)
                             : t->light ? 0xc8ccd6 : 0x202634);
     }
-    const char *label = KIND(id) == K_NONE_WALLPAPER ? "None" : KIND(id) == K_LOCK_DESKTOP ? "Home screen's"
-                      : KIND(id) == K_LOCK_PICTURE ? "Picture" : app.wallpapers[INDEX(id)];
     char name[48];
-    copy(name, label, sizeof(name));
-    if (name[0] >= 'a' && name[0] <= 'z')
-        name[0] = (char)(name[0] - 32);                    /* "Aurora" */
-    text_draw_fit(s, pic.x, pic.y + pic.h + 10, name, pic.w, TEXT_SMALL, selected ? t->fg : t->fg_dim);
+    wallpaper_words(name, KIND(id) == K_NONE_WALLPAPER ? "none" : KIND(id) == K_LOCK_DESKTOP ? "desktop"
+                          : KIND(id) == K_LOCK_PICTURE ? "Custom" : app.wallpapers[INDEX(id)]);
+    int tw = text_width(name, TEXT_SMALL);
+    text_draw_fit(s, pic.x + (tw < pic.w ? (pic.w - tw) / 2 : 0), pic.y + pic.h + 14, name, pic.w, TEXT_SMALL,
+                  selected ? t->fg : t->fg_dim);
 }
 
-/* The backgrounds, three a row, on a card of their own. */
-static void tiles(int for_lock)
+/* The two tabs, on a pill drawn under them. */
+static void draw_pill(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
 {
+    (void)arg, (void)lit;
+    gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h / 2, ui_card_colour());
+}
+
+static void draw_tab(struct gfx_surface *s, struct gfx_rect r, int i, int lit)
+{
+    const struct theme *t = theme_get();
+    static const char *const tab_name[] = { "Home screen", "Lock screen" };
+    int on = wall_for_lock == i;
+    if (on || lit)
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h / 2, on ? t->accent_bg : ui_lit_colour());
+    text_draw(s, r.x + (r.w - text_width(tab_name[i], TEXT_BODY)) / 2, r.y + (r.h - text_height(TEXT_BODY)) / 2,
+              tab_name[i], TEXT_BODY, on ? t->accent_fg : t->fg);
+}
+
+/* The previews: read when the page is first drawn, and again in the other style (some
+ * wallpapers have a light one). */
+static void thumbs_load(void)
+{
+    if (thumbs_style == app.style)
+        return;
+    k86_loading(1);
+    for (int i = 0; i < app.nwallpapers; i++)
+        have_thumb[i] = k86_wallpaper_thumb(app.wallpapers[i], thumbs[i], THUMB_W, THUMB_H) == 0;
+    k86_loading(0);
+    thumbs_style = app.style;
+}
+
+static void wallpaper_build(void)
+{
+    struct gfx_rect bar = ui_space(&walls, TABS_H);
+    ui_target(&walls, bar, UI_NONE, draw_pill, 0);
+    for (int i = 0; i < 2; i++)
+        ui_target(&walls, (struct gfx_rect){ bar.x + 6 + i * (bar.w - 12) / 2, bar.y + 6, (bar.w - 12) / 2,
+                                             bar.h - 12 }, ID(K_WALL_TAB, i), draw_tab, i);
     int ids[K86_MAX_WALLPAPERS + 3], n = 0;
-    if (for_lock)
+    if (wall_for_lock)
         ids[n++] = ID(K_LOCK_DESKTOP, 0);
     ids[n++] = ID(K_NONE_WALLPAPER, 0);
     for (int i = 0; i < app.nwallpapers; i++)
         ids[n++] = ID(K_WALLPAPER, i);
-    if (for_lock && lock.has_picture)
+    if (wall_for_lock && lock.has_picture)
         ids[n++] = ID(K_LOCK_PICTURE, 0);
-    int w = canvas.w - 2 * UI_SIDE, gap = 20, tw = (w - 2 * UI_PAD - 2 * gap) / 3;
-    int cell = tw * THUMB_H / THUMB_W + 10 + text_height(TEXT_SMALL), rows = (n + 2) / 3;
-    ui_caption(&sheet, "Background");
-    struct gfx_rect card = ui_block(&sheet, UI_PAD + rows * cell + (rows - 1) * UI_PAD + 16);
+    int cell = THUMB_H + 14 + text_height(TEXT_SMALL), rows = (n + 2) / 3;
+    int left = (canvas.w - 3 * THUMB_W - 2 * TILE_GAP) / 2;
+    struct gfx_rect grid = ui_space(&walls, 4 + rows * cell + (rows - 1) * TILE_GAP);
     for (int k = 0; k < n; k++)
-        ui_target(&sheet, (struct gfx_rect){ card.x + UI_PAD + k % 3 * (tw + gap),
-                                             card.y + UI_PAD + k / 3 * (cell + UI_PAD), tw, cell },
+        ui_target(&walls, (struct gfx_rect){ left + k % 3 * (THUMB_W + TILE_GAP),
+                                             grid.y + 4 + k / 3 * (cell + TILE_GAP), THUMB_W, cell },
                   ids[k], draw_tile, ids[k]);
 }
 
@@ -331,7 +385,6 @@ static void display_build(void)
         ui_add(&sheet, (struct ui_row){ .kind = UI_ACTION, .id = ID(K_RESET_SCREEN, 0), .label = "Reset Screen",
                                         .sub = "If the colours look wrong" });
     }
-    tiles(0);
 }
 
 static void draw_preview(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
@@ -358,6 +411,10 @@ static void lock_build(void)
                                     .value = clockedit_font_name(lock.clock_font) });
     ui_add(&sheet, (struct ui_row){ .kind = UI_SWITCH, .id = ID(K_CLOCK24, 0), .label = "24-Hour Clock",
                                     .on = lock.clock24 });
+    static char wall[48];
+    wallpaper_words(wall, lock.wallpaper);
+    ui_add(&sheet, (struct ui_row){ .kind = UI_NAV, .id = ID(K_LOCK_WALL, 0), .label = "Wallpaper",
+                                    .value = wall });
     ui_gap(&sheet);
     if (has_pin()) {
         ui_add(&sheet, (struct ui_row){ .kind = UI_NAV, .id = ID(K_PIN_CHANGE, 0), .label = "Change PIN" });
@@ -369,7 +426,11 @@ static void lock_build(void)
                                                        : "No PIN: a swipe up unlocks the phone.",
             lock_msg[0] && lock_msg_bad);
     ui_add(&sheet, (struct ui_row){ .kind = UI_ACTION, .id = ID(K_LOCK_NOW, 0), .label = "Lock Now" });
-    tiles(1);
+}
+
+static struct ui_list *page_sheet(void)
+{
+    return page == P_WALLPAPER ? &walls : &sheet;
 }
 
 static void sheet_draw(void)
@@ -382,13 +443,17 @@ static void sheet_draw(void)
         k86_loading(0);
         preview_stale = 0;
     }
-    ui_clear(&sheet, canvas.w);
+    if (page == P_WALLPAPER)
+        thumbs_load();
+    ui_clear(page_sheet(), canvas.w);
     bright_r.w = 0;
     if (page == P_DISPLAY)
         display_build();
+    else if (page == P_WALLPAPER)
+        wallpaper_build();
     else
         lock_build();
-    ui_draw(&sheet, &canvas);
+    ui_draw(page_sheet(), &canvas);
     pin_draw();
     ui_present_page(pin_dim());
 }
@@ -433,7 +498,7 @@ static uint32_t next_refresh;
 
 static int sheet_page(void)
 {
-    return page == P_DISPLAY || page == P_LOCK;
+    return page == P_DISPLAY || page == P_WALLPAPER || page == P_LOCK;
 }
 
 static struct wg_list *page_list(void)
@@ -446,7 +511,7 @@ static void timer_follow(void)
     static uint32_t was = 1;
     struct wg_list *l = page_list();
     uint32_t want = (l && wg_list_gliding(l)) || (kit_page() && ui_gliding(&menu)) ||
-                    (sheet_page() && ui_gliding(&sheet)) ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
+                    (sheet_page() && ui_gliding(page_sheet())) ? 16 : page == P_WIFI || page == P_BATTERY ? 2000 : 0;
     if (want != was)
         k86_timer_set(want);
     was = want;
@@ -464,8 +529,8 @@ static void timer(void)
         wg_list_tick(l, now);
         draw();
     }
-    if (sheet_page() && ui_gliding(&sheet)) {
-        ui_tick(&sheet, now);
+    if (sheet_page() && ui_gliding(page_sheet())) {
+        ui_tick(page_sheet(), now);
         sheet_draw();
     }
     if ((page == P_WIFI || page == P_BATTERY) && (int32_t)(now - next_refresh) >= 0) {
@@ -477,21 +542,32 @@ static void timer(void)
     }
 }
 
+static void show_page(enum page p);
+
+/* The Wallpaper page, on a tab; Back goes where it was opened from. */
+static void open_wallpaper(int for_lock)
+{
+    wall_for_lock = for_lock;
+    parents[P_WALLPAPER] = for_lock ? P_LOCK : P_HOME;
+    show_page(P_WALLPAPER);
+}
+
 static void show_page(enum page p)
 {
     if (p == page)
         return;
     pin_cancel();
-    /* To Auto-Lock and back: Display stays as it was left. */
-    int keep_sheet = (page == P_DISPLAY && p == P_AUTOLOCK) || (page == P_AUTOLOCK && p == P_DISPLAY);
+    int returning = parents[page] == p;     /* back up to it: it stays as it was left */
     page = p;
     k86_logf("settings: page %s", names[page]);
     if (page == P_ABOUT)
         about_open(&canvas, app.wallpaper);
     header();
     next_refresh = k86_uptime_ms() + 2000;  /* Wi-Fi and Battery refresh themselves */
-    if (!keep_sheet)
+    if (!returning && (p == P_DISPLAY || p == P_LOCK))
         ui_reset(&sheet);
+    if (p == P_WALLPAPER)
+        ui_reset(&walls);
     sheet.pressed = UI_NONE;
     preview_stale = 1;
     lock_msg[0] = '\0';
@@ -539,7 +615,7 @@ static void choose(int id)
 {
     enum kind kind = KIND(id);
     int i = INDEX(id);
-    if (page == P_LOCK && (kind == K_WALLPAPER || kind == K_NONE_WALLPAPER)) {
+    if (page == P_WALLPAPER && wall_for_lock && (kind == K_WALLPAPER || kind == K_NONE_WALLPAPER)) {
         if (kind == K_WALLPAPER)
             set_lock_wallpaper(app.wallpapers[i], app.wallpapers[i]);
         else
@@ -597,6 +673,15 @@ static void choose(int id)
     case K_AUTOLOCK:
         show_page(P_AUTOLOCK);
         return;
+    case K_LOCK_WALL:
+        open_wallpaper(1);
+        return;
+    case K_WALL_TAB:
+        if (wall_for_lock != i) {
+            wall_for_lock = i;
+            ui_reset(&walls);
+        }
+        return;
     }
     k86_appearance(&app);                   /* a new theme's redraw comes with K86_EVENT_THEME */
 }
@@ -607,6 +692,7 @@ static void sheet_pointer(const struct k86_event *ev)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
     int y = p.y + sheet.scroll;
+    struct ui_list *list = page_sheet();
     if (bright_r.w && (bright_held || (p.down && p.x >= track_x(bright_r) - UI_KNOB_R - 8 &&
                                        p.x <= track_x(bright_r) + track_w(bright_r) + UI_KNOB_R + 8 &&
                                        y >= bright_r.y && y < bright_r.y + bright_r.h))) {
@@ -622,15 +708,15 @@ static void sheet_pointer(const struct k86_event *ev)
         sheet_draw();
         return;
     }
-    int id = ui_pointer(&sheet, ev);
+    int id = ui_pointer(list, ev);
     if (id != UI_NONE) {
         enum page was = page;
         choose(id);
         if (page != was || clockedit_active() || pin_active())
             return;                         /* what opened has drawn itself */
-        sheet.dirty = 1;
+        list->dirty = 1;
     }
-    if (sheet.dirty)
+    if (list->dirty)
         sheet_draw();
 }
 
@@ -638,7 +724,10 @@ static void sheet_pointer(const struct k86_event *ev)
 static void menu_chose(int id)
 {
     if (id != UI_NONE && page == P_HOME) {
-        show_page((enum page)id);
+        if (id == P_WALLPAPER)
+            open_wallpaper(0);
+        else
+            show_page((enum page)id);
         return;
     }
     if (id != UI_NONE) {
@@ -737,8 +826,6 @@ int main(void)
     k86_window_bare(1);                         /* no header bar of the shell's: ui.c draws ours */
     network_page_available();               /* logs what there is */
     reload();
-    for (int i = 0; i < app.nwallpapers; i++)
-        have_thumb[i] = k86_wallpaper_thumb(app.wallpapers[i], thumbs[i], THUMB_W, THUMB_H) == 0;
     ui_reset(&menu);
     ui_reset(&sheet);
     header();
@@ -809,8 +896,8 @@ int main(void)
                 if (menu.dirty)
                     menu_draw();
             } else if (sheet_page()) {
-                ui_wheel(&sheet, ev.id);
-                if (sheet.dirty)
+                ui_wheel(page_sheet(), ev.id);
+                if (page_sheet()->dirty)
                     sheet_draw();
             } else if (page == P_WIFI)
                 network_page_scroll(&ev);

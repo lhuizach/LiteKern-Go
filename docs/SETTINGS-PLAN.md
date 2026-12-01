@@ -1,6 +1,6 @@
 # Settings remake: plan
 
-Status: **phase 1 works on the phone (owner, 30 Nov 2026; pushed over Wi-Fi, so not yet in the system image). Phase 2 works on the phone too (owner, 1 Dec 2026; also pushed only).** Phases 3 to 6 are not started.
+Status: **phase 1 works on the phone (owner, 30 Nov 2026; pushed over Wi-Fi, so not yet in the system image). Phase 2 works on the phone too (owner, 1 Dec 2026; also pushed only). Phase 3 is built on the PC (1 Dec 2026) and not on the phone: it needs a new system.** Phases 4 to 6 are not started.
 
 A new look and layout for `apps/settings`. Every setting and feature that exists today stays; the full list is under [What must survive](#what-must-survive).
 
@@ -113,6 +113,8 @@ Each phase ends with a working app, `bash tools/check-app.sh settings`, new head
 Phase 1 is `ui.c` (the bar and the rows) and `icons.c`. The kit has only the row kinds phase 1 uses (opens a page, choice) and the footnote; switch, action, destructive and information rows, captions and second lines come with the pages that need them. Display's Auto-Lock row is one kit row placed on the old page, so it sits 24 px from the edges while the rest of Display is still at 32 px until phase 2. The other pages have the new bar and, in light, the greyer background, but are otherwise unchanged. The tap positions in `test-image.sh` were moved but that test was not run.
 
 Phase 2 added the other row kinds, captions, second lines, and "targets" for what a page draws itself (slider, style previews, accent dots, wallpaper tiles, lock preview), so Display and Lock Screen now use the kit. Their wallpaper grid is on a card at the bottom until phase 3, and Lock Screen has no Wallpaper row yet. About Phone only gained Run Setup Again; its restyle is phase 5. The main list now says just "Dark" or "Light" and the battery percentage (with the charger state when plugged in). All 65 desktop tests pass. Not measured on the phone: how long Lock Screen takes to open (it makes the preview first) and how smooth the bigger Clock Style preview is while dragging.
+
+Phase 3 added the Wallpaper page. The build now packs 208 x 370 previews made the way the phone's screen shows each file (12 of them, about 170 KB), and the shell's preview limit is 256 x 384. In the light style the previews use the light files. The four 1024 x 600 wallpapers (Aurora, Crossing, Drift, Dusk) really do show on the phone's screen as a middle band with flat colour above and below, so their previews look like that, not like the mockup's. It also fixed a fault from phase 2: the Lock Screen preview didn't change after the home wallpaper or style did. All 67 desktop tests pass. Not measured on the phone: how long the Wallpaper page takes to open and how it scrolls. Pushing only the app is not enough for this phase.
 
 | Phase | What | Shell changes |
 |---|---|---|

@@ -3,7 +3,8 @@
 
 Usage: python3 tools/wallpaper-pack.py [--thumb] WALLPAPER.png OUT.lkxw
 
---thumb packs a 160x94 preview instead (for the Settings app).
+--thumb packs a 208x370 preview instead (for the Settings app): the picture as the
+phone's 720x1280 screen shows it, shrunk.
 
 The kernel has no PNG decoder and can't hold a raw 1024x600 image (2.4 MB,
 over its 448 KiB limit), so the image is packed the way PNG packs it, only
@@ -70,7 +71,22 @@ def hexrgb(c):
     return (c[0] << 16) | (c[1] << 8) | c[2]
 
 
-THUMB_W, THUMB_H = 160, 94     # the Settings app's previews
+THUMB_W, THUMB_H = 208, 370   # the Settings app's previews
+SCREEN_W, SCREEN_H = 720, 1280
+
+
+def on_screen(px, w, h):
+    """The picture as the phone shows it (kernel/wallpaper.c draw_preset): centred, cut
+    off where it's bigger, the top and bottom rows' average colour where it's shorter."""
+    ox, oy = int((SCREEN_W - w) / 2), int((SCREEN_H - h) / 2)
+    top, bottom = average(px[0]) + (255,), average(px[-1]) + (255,)
+    out = []
+    for y in range(SCREEN_H):
+        if y < oy or y >= oy + h:
+            out.append([top if y < oy else bottom] * SCREEN_W)
+        else:
+            out.append(px[y - oy][-ox:-ox + SCREEN_W])
+    return out
 
 
 def shrink(px, w, h, tw, th):
@@ -106,12 +122,8 @@ def main():
         fail(f"{src}: is {w}x{h}, must be one of {SIZES} (docs/ASSET-PROMPTS.md §8)")
     if any(p[3] != 255 for row in px for p in row):
         fail(f"{src}: has transparency; wallpapers must be opaque")
-    if thumb:                       # a 160x94 preview, packed the same way
-        if h > w:                   # portrait: the band low down, where the picture is
-            band = w * THUMB_H // THUMB_W
-            top = h * 11 // 20
-            px, h = px[top:top + band], band
-        px = shrink(px, w, h, THUMB_W, THUMB_H)
+    if thumb:                       # a preview, packed the same way
+        px = shrink(on_screen(px, w, h), SCREEN_W, SCREEN_H, THUMB_W, THUMB_H)
         w, h = THUMB_W, THUMB_H
 
     rgb_rows = [bytes(c for p in row for c in p[:3]) for row in px]
