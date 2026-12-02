@@ -18,6 +18,7 @@
 #include "platform/drive.h"
 #include "kernel/apps.h"
 #include "kernel/autolock.h"
+#include "kernel/family.h"
 #include "kernel/console.h"
 #include "kernel/cursor.h"
 #include "kernel/desktop.h"
@@ -213,6 +214,7 @@ void idle_step(int busy)
     charger_tick();
     lockscreen_tick();
     autolock_poll();
+    family_poll();
     net_poll();
     kmsg_poll();
 #ifdef LKX_CONNEKT

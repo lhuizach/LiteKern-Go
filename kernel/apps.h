@@ -23,7 +23,7 @@ struct app {
     int bare;               /* no header bar (kerns.json "bare"): known before its opening animation */
 };
 
-#define APPS_MAX 24
+#define APPS_MAX 32
 extern struct app builtin_apps[APPS_MAX];
 extern int builtin_app_count;
 

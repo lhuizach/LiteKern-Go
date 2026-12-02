@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where an app's icon is on the phone's home screen, by the app's name: prints "X Y".
+"""Where an app's icon is on the phone's home screen, by the app's name: prints "X Y" (and the page, if it isn't the first: "X Y PAGE").
 
   appslot.py NAME                      the real apps (apps/*)
   appslot.py NAME --tests "DIR DIR"    the same plus those app folders (the tests' misbehaving apps),
@@ -66,7 +66,9 @@ def main():
         return
     grid = [n for n in names if n not in dock]
     g = grid.index(name)
-    print((W - 4 * 168) // 2 + 84 + (g % 4) * 168, 352 + 72 + (g // 4) * 184)
+    page, cell = divmod(g, 16)                  # 16 cells a page (kernel/desktop.c HOME_PER_PAGE)
+    xy = "%d %d" % ((W - 4 * 168) // 2 + 84 + (cell % 4) * 168, 352 + 72 + (cell // 4) * 184)
+    print(xy + (" %d" % page if page else ""))  # a third number: the page, swiped to from the first
 
 
 if __name__ == "__main__":

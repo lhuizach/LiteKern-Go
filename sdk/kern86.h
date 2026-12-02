@@ -252,6 +252,12 @@ static inline int k86_keylight(int mode)
     return k86_call(SYS_KEYLIGHT, (uintptr_t)mode, 0, 0, 0);
 }
 
+/* LiteKern Go: screen time, today and the last 7 days (kernel/kern86_abi.h, SYS_FAMILY). */
+static inline int k86_family(struct k86_family *out)
+{
+    return k86_call(SYS_FAMILY, (uintptr_t)out, 0, 0, 0);
+}
+
 /* The machine (the Linux port; the kernel version: no battery, -1s, -ENODEV). */
 static inline int k86_machine(struct k86_machine *out)
 {

@@ -1,6 +1,6 @@
 # Family controls plan
 
-Parental controls for the brother's phone, for parents who know Google Family Link. Written 27 Nov 2026. Nothing here is built.
+Parental controls for the brother's phone, for parents who know Google Family Link. Written 27 Nov 2026. **Phase 1 (Activity) is built and tested on the PC (2 Dec 2026); it was written to the phone on 2 Dec 2026 and has not been seen after a restart.** The other phases are not built.
 
 Working name: **Family**.
 
@@ -48,12 +48,22 @@ Not planned:
 |---|---|
 | Restart to reset the count | Save the count at least once a minute |
 | Change the time zone to dodge bedtime | Time zone needs the parent PIN while controls are on |
-| Let the clock go wrong while offline | Count use with the uptime clock; never give a new day when the date goes backwards. **Check first** whether the phone keeps the time when off |
+| Let the clock go wrong while offline | Count use with the uptime clock; never give a new day when the date goes backwards. **Checked 2 Dec 2026: the phone does not keep the date when off**, see "The phone's clock" below; phase 2 needs an answer for bedtime |
 | Switch user, add a user, run setup again | The limits belong to the phone, not the user account |
 | Airplane mode to avoid new rules | The last rules stay in force offline |
 | Cover screen | Time keeps counting, and a lock still applies |
 | Another way into a blocked app (open a file from Files, a widget's helper) | Check where the shell starts and opens apps, not just the home screen icon |
 | NetSurf instead of Browser | Block it, or remove it, when website rules are on |
+
+## The phone's clock (checked 2 Dec 2026, read-only over ssh)
+
+The plan asked whether the phone keeps the time while off. Short answer: **it keeps a counter, not the date.**
+
+- The only clock is the PMIC's RTC (`rtc-pm8xxx`, `rtc@6000`). At the last start (about 17:39 UTC on 2 Dec) it held **1970-01-31 20:34:47** (2,666,087 s): a counter that has run for about 30.9 days since it was last zeroed (about 1 Nov 2026), through restarts and probably power-offs, but never holding a date. The kernel sets the system clock from it at boot (`setting system clock to 1970-01-31T20:34:47`).
+- **It can't be set.** After "net: clock set from the internet" (17:39) the RTC still read 1970-01-31 (`hwclock -r`, `/sys/class/rtc/rtc0/date`), so the shell's `hwclock -w` (platform/net.c) does nothing on this phone. The device tree node has no `allow-set-time` property; from the driver's source (not tried) that is what makes it refuse writes.
+- So after **every** start, until the phone has been online long enough for ntpd (busybox, once, retried each minute: `platform/net.c`), the date is January 1970. In airplane mode or off Wi-Fi after a restart it stays that way.
+- Phase 1 copes (it never counts under a pre-2026 date). **Phase 2 needs a plan for bedtime and the daily reset without a date.** Options: (a) save the last known date and the RTC's seconds with each usage save, and after a start take the date as saved date plus RTC seconds since (works if the counter really runs while the phone is off: the 31 days suggest it does, but it isn't proven: read `/sys/class/rtc/rtc0/since_epoch`, power off for a known time, read it again); (b) add `allow-set-time` to the device tree in `phone/kernel/` so the NTP time sticks (a kernel patch, needs a flash); (c) accept "bedtime only works after the first online time since a restart" and say so. Also an RTC that restarts from zero when the battery is pulled would make (a) wrong until the next NTP; the shell should only trust a saved offset that still adds up.
+- Not checked: how it behaves with the battery out or flat (the zero point near 1 Nov hints that it resets then).
 
 ## Remote control (phase 3)
 
@@ -70,6 +80,14 @@ Not planned:
 Each ends with PC tests passing, then a push to the phone with the owner's yes. PC tests need a way to speed up or set the clock.
 
 1. **Activity.** Count time per app and show today and 7 days. Blocks nothing, so the counting can be proven right first.
+   **Phase 1 status (2 Dec 2026): built, tested on the PC (90 tests pass), written to the phone with the owner's yes (backup `~/lkx-phone/backup/initramfs-2026-12-02-before-family-phase1`).**
+   - `kernel/family.c` (the shell) counts once a second while the screen is on, the phone is unlocked and the first-run setup isn't showing: one second to today's total and to the front app (no front app, as on the home screen: the total only; an app in the background is never counted). It counts with the uptime clock, so a wrong clock can't change the amount. It keeps the last 7 days.
+   - The date only says which day a second belongs to. It never goes back: a date earlier than the newest saved day stays on that day. A date before 2026-01-01 is no date (see "The phone's clock" below): the count stays on the newest saved day, or, with none, on a provisional day that the real date then takes over. The time zone setting is already in the date the shell reads, so a zone change moves the day at the next second (a phase 2 job: it needs the parent PIN).
+   - Saved in `/LiteKern/family/usage.a` and `usage.b` (written in turn, each with a number and an end line, so a cut-off write leaves the other whole): at least once a minute while there is something new, when use stops (lock or screen off), and at midnight. A restart loses at most a minute.
+   - No app can reach the folder: `settings_private` says yes for `/LiteKern/family` for everyone (also an admin, also a one-user phone), and the `LiteKern` folder itself can't be deleted or renamed by an app (`settings_locked`). The USB "Phone" folder already hid `/LiteKern`, and LiteConnekt's own check refuses it. Not covered: the owner's ssh key and a PC with the disk.
+   - Apps get numbers only through `SYS_FAMILY` (54, `k86_family`): today, 7 daily totals, today per app. The Family app (`apps/family`, own bar, Settings' kit) shows today's total, a 7-day bar chart and per-app time, refreshed every 2 s. The brother can always open it.
+   - Test hooks (PC only): `LKX_FAMILY_SPEED=N` (counting clock N times faster), `LKX_FAMILY_WALL="T=YYYY-MM-DD HH:MM:SS;T=..."` (a scripted date, which may go backwards; `platform/familyhost.c`). Tests: the "family:" block in `tests/linux/test-linux.sh` with `tests/linux/family-check.py`, and `tests/apps/familyspy`.
+   - **Unverified on the phone:** everything: that the count follows real use, the save cost on the FAT data disk each minute, the app's look on the real screen, the first start with no earlier count. Limits: the day is the phone's local date; per-app time is by app name; 32 apps and 7 days are kept; screen-on time under a game steered by tilt counts like any other.
 2. **Limits on the phone.** Parent PIN, daily limit, bedtime, app limits, block, lock now, bonus time, the time's-up screen, and the table of tricks above. Parents use it by typing their PIN on his phone.
 3. **From the parents' phones.** The server, the web page, sync, requests.
 4. **Website rules.** `lkx-webd` already blocks ad hosts, so it's the place for this. Covers the Browser only; R3lay and other online apps are controlled by blocking or limiting them.

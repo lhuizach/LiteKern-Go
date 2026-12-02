@@ -16,6 +16,7 @@
 #include "kernel/wm.h"
 
 #define FOLDER      "LiteKern"
+#define FAMILY_DIR  "family"            /* in it: the family controls (kernel/family.c) */
 #define USERS_DIR   "users"             /* in it: one folder a user (accounts mode) */
 #define HOMES       "Users"             /* at the root: the home folders */
 #define TEXT_FILE   "settings.txt"
@@ -149,6 +150,53 @@ int settings_write_file(const char *name, const void *data, uint32_t len)
 int settings_read_file(const char *name, void *buf, uint32_t len)
 {
     return top_load(name, buf, len);
+}
+
+/* LiteKern/family: the family controls' own files (kernel/family.c). No app reaches them: see
+ * settings_private. */
+static int family_dir(struct fat_volume *v, int make, uint32_t *out)
+{
+    int err = subdir(v, fat_root(v), FOLDER, make, out);
+    if (!err)
+        err = subdir(v, *out, FAMILY_DIR, make, out);
+    return err;
+}
+
+int settings_family_write(const char *name, const void *data, uint32_t len)
+{
+    struct fat_volume *v = boot_volume();
+    uint32_t dir;
+    struct fat_entry e;
+    if (!v)
+        return -ENODEV;
+    int err = family_dir(v, 1, &dir);
+    if (!err) {
+        err = fat_find(v, dir, name, &e);
+        if (err == -ENOENT)
+            err = fat_create(v, dir, name, 0, &e);
+    }
+    if (!err)
+        err = fat_write(v, &e, data, len);
+    return err;
+}
+
+int settings_family_read(const char *name, void *buf, uint32_t len)
+{
+    struct fat_volume *v = boot_volume();
+    uint32_t dir;
+    struct fat_entry e;
+    if (!v)
+        return -ENODEV;
+    int err = family_dir(v, 0, &dir);
+    if (!err)
+        err = fat_find(v, dir, name, &e);
+    if (!err && e.is_dir)
+        err = -EINVAL;
+    if (!err && e.size > len)
+        err = -EINVAL;
+    if (!err)
+        err = fat_read(v, &e, 0, buf, e.size);
+    return err;
 }
 
 /* --- reading ------------------------------------------------------------------------------- */
@@ -597,14 +645,24 @@ static int same_n(const char *a, int n, const char *b)
 int settings_private(const char *path)
 {
     const struct user *u = users_get(users_current());
-    if (!users_need_login() || (u && u->admin))
-        return 0;                           /* one user, or an admin: everything */
     const char *p = path;
     while (*p == '/')
         p++;
     int n = 0;
     while (p[n] && p[n] != '/')
         n++;
+    if (same_n(p, n, FOLDER)) {             /* LiteKern/family is nobody's to see or change, an admin or */
+        const char *q = p + n;              /* a one-user phone included: the family controls' own */
+        while (*q == '/')
+            q++;
+        int m = 0;
+        while (q[m] && q[m] != '/')
+            m++;
+        if (same_n(q, m, FAMILY_DIR))
+            return 1;
+    }
+    if (!users_need_login() || (u && u->admin))
+        return 0;                           /* one user, or an admin: everything */
     if (same_n(p, n, FOLDER))
         return 1;                           /* the system's (password hashes included) */
     if (!same_n(p, n, HOMES))
@@ -615,4 +673,18 @@ int settings_private(const char *path)
     for (n = 0; p[n] && p[n] != '/'; n++)
         ;
     return n && (!u || !same_n(p, n, u->name));     /* someone else's home */
+}
+
+int settings_locked(const char *path)
+{
+    const char *p = path;
+    while (*p == '/')
+        p++;
+    int n = 0;
+    while (p[n] && p[n] != '/')
+        n++;
+    const char *q = p + n;
+    while (*q == '/')
+        q++;
+    return same_n(p, n, FOLDER) && !*q;
 }

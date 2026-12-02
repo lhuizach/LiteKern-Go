@@ -16,6 +16,7 @@
 #include "kernel/printk.h"
 #include "kernel/rtc.h"
 #include "kernel/autolock.h"
+#include "kernel/family.h"
 #include "kernel/settings.h"
 #include "kernel/storage.h"
 #include "kernel/string.h"
@@ -146,6 +147,18 @@ static int private_entry(const char *name)
     return settings_private(full);
 }
 
+/* The same, for changing it: the LiteKern folder can't be deleted or renamed by an app. */
+static int locked_entry(const char *name)
+{
+    char full[K86_PATH_MAX + K86_NAME_MAX + 2];
+    int n = (int)strlen(resolved);
+    memcpy(full, resolved, (size_t)n);
+    if (!n || full[n - 1] != '/')
+        full[n++] = '/';
+    memcpy(full + n, name, strlen(name) + 1);
+    return settings_locked(full);
+}
+
 /* The volume, and the cluster of the folder at `upath` ("/", "/Documents"). */
 static int resolve(uintptr_t vol, uintptr_t upath, struct fat_volume **v, uint32_t *dir)
 {
@@ -235,7 +248,7 @@ static int fs_change(uintptr_t nr, uintptr_t vol, uintptr_t upath, uintptr_t una
         err = user_string(name, uname, sizeof(name));
     if (err)
         return err;
-    if (private_entry(name))
+    if (private_entry(name) || locked_entry(name))
         return -EACCES;
     if (nr == SYS_FS_CREATE)
         return fat_create(v, dir, name, arg != 0, 0);
@@ -246,7 +259,7 @@ static int fs_change(uintptr_t nr, uintptr_t vol, uintptr_t upath, uintptr_t una
         return fat_delete(v, &e);
     if ((err = user_string(other, arg, sizeof(other))))
         return err;
-    if (private_entry(other))
+    if (private_entry(other) || locked_entry(other))
         return -EACCES;
     return fat_rename(v, &e, other);
 }
@@ -657,6 +670,10 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
         if ((int)a1 >= 0 && machine_set_keylight((int)a1))
             return -EINVAL;
         return machine_keylight();
+    case SYS_FAMILY:
+        if (user_check(a1, sizeof(struct k86_family), 1))
+            return -EFAULT;
+        return family_report((struct k86_family *)a1);
     case SYS_MACHINE:        return machine_out(a1);
     case SYS_BRIGHTNESS_SET: return machine_set_brightness((int)a1);
     case SYS_TIMEZONE_SET:   return machine_set_timezone((int)a1);

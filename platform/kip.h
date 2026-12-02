@@ -127,6 +127,7 @@ static const struct kip_call kip_calls[] = {
     [SYS_TAKE_OPEN]       = { { OUT(sizeof(struct k86_open_request)) } },
     [SYS_NET_WIFI]        = { { V } },
     [SYS_KEYLIGHT]        = { { V } },
+    [SYS_FAMILY]          = { { OUT(sizeof(struct k86_family)) } },
     [SYS_LOCK_PREVIEW]    = { { IN(sizeof(struct k86_lock)), { KIP_OUT, 3, 4, 4 }, V, V } },
 };
 #define KIP_CALLS (sizeof(kip_calls) / sizeof(kip_calls[0]))

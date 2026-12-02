@@ -66,8 +66,12 @@ int settings_home(char *out, int size);
 int settings_boot_volume(void);
 
 /* 1 if whoever's logged in mustn't see a path: /LiteKern, or someone
- * else's home folder, unless they're an admin (or there are no accounts). */
+ * else's home folder, unless they're an admin (or there are no accounts).
+ * /LiteKern/family is private to everyone. */
 int settings_private(const char *path);
+/* 1 if a path is the LiteKern folder itself: apps may not delete, rename or replace it (its
+ * family folder would go with it). Seeing inside is settings_private's call. */
+int settings_locked(const char *path);
 
 /* Other files in the LiteKern folder (kernel/users.h's users.txt): write
  * one (replacing it), or read one into buf (its size, -ENOENT, -EINVAL if
@@ -77,6 +81,10 @@ int settings_write_file(const char *name, const void *data, uint32_t len);
  * home folder ("/" without accounts), made if missing. 0 or an error. */
 int settings_save_screenshot(const char *name, const void *data, uint32_t len);
 int settings_read_file(const char *name, void *buf, uint32_t len);
+/* The same in LiteKern/family, the family controls' own folder (made on a write). No app may reach
+ * it: settings_private says 1 for it whoever is logged in, with or without accounts. */
+int settings_family_write(const char *name, const void *data, uint32_t len);
+int settings_family_read(const char *name, void *buf, uint32_t len);
 
 /* The lock screen's own picture: read (at boot, from settings_load) and written. */
 int settings_load_lock_picture(void);

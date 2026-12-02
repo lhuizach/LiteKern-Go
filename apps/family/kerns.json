@@ -1,0 +1,12 @@
+{
+  "name": "Family",
+  "icon": "family",
+  "bare": 1,
+  "entry": "family.lkx",
+  "version": "1.0",
+  "order": 30,
+  "width": 720,
+  "height": 1224,
+  "min_width": 360,
+  "min_height": 600
+}

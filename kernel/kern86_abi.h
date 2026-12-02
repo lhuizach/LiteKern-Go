@@ -329,6 +329,25 @@ struct k86_dirent {
 /* LiteKern Go: the lights behind Back and Recents. ebx: 0 off, 1 always on, 2 on with a touch and
  * off 2 s later; -1 just asks. Returns the mode now (or -EINVAL). Saved. */
 #define SYS_KEYLIGHT        53
+/* LiteKern Go, family controls phase 1 (docs/FAMILY-PLAN.md): ebx: struct k86_family * out: how long
+ * the phone has been in use (screen on, unlocked) today and over the last 7 days, and today per app.
+ * The shell counts (kernel/family.c); this only reports. The files behind it, /LiteKern/family, are
+ * closed to every app, so this call is the one way to the numbers. Returns 0. */
+#define SYS_FAMILY          54
+#define K86_FAMILY_DAYS     7
+#define K86_FAMILY_APPS     32
+struct k86_family_app {
+    char name[32];
+    uint32_t seconds;
+};
+struct k86_family {
+    uint32_t today_s;                   /* the same as day_s[K86_FAMILY_DAYS - 1] */
+    uint32_t day_s[K86_FAMILY_DAYS];    /* seconds: 6 days ago first, today last */
+    uint8_t weekday[K86_FAMILY_DAYS];   /* of each: 0 = Sunday */
+    int32_t counting;                   /* 1 once the shell has a date to count under */
+    int32_t napps;
+    struct k86_family_app app[K86_FAMILY_APPS];     /* today's, the most time first */
+};
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
 #define K86_TASK_SELF       2   /* ... it's the one asking */

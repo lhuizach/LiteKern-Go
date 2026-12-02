@@ -13,7 +13,7 @@ failures=0
 W=720 H=1280
 # The shell and the apps, the tests' misbehaving ones too; their disk image
 # (the kernel build's, with them in the ramdisk).
-TEST_APPS="tests/apps/crash tests/apps/badcalls tests/apps/hang tests/apps/notify"
+TEST_APPS="tests/apps/crash tests/apps/badcalls tests/apps/hang tests/apps/notify tests/apps/familyspy"
 make -s -f platform/Makefile EXTRA_APPS="$TEST_APPS" >/dev/null || exit 1
 rm -f build/test-apps/litekernx.img build/test-apps/mbr.bin     # FAT_MB isn't a make dependency
 make -s BUILD=build/test-apps FAT_MB=64 "EXTRA_APPS=$TEST_APPS" build/test-apps/litekernx.img >/dev/null || exit 1
@@ -90,7 +90,12 @@ add() { P+=" $*"; }
 tap_app() {
     local xy
     xy=$(python3 tests/linux/appslot.py "$1" ${APPSET:+--tests "$TEST_APPS"}) || { echo "tap_app: no app $1" >&2; exit 1; }
-    go "${xy% *}" "${xy#* }"; click; add sleep:1.5
+    local x y pg
+    read -r x y pg <<<"$xy"
+    if [ -n "$pg" ]; then            # on a later home page: swipe to it first
+        for _ in $(seq "$pg"); do go 600 640; add sleep:0.2 press:1 sleep:0.1; go 450 640; add sleep:0.05; go 300 640; add sleep:0.05; go 150 640; add sleep:0.1 release sleep:1.0; done
+    fi
+    go "$x" "$y"; click; add sleep:1.5
 }
 PLAIN=202634
 
@@ -848,9 +853,9 @@ path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 359 1196; click; a
 go 441 864; click; add sleep:0.6; go 201 1034; click; add sleep:0.6; go 630 783; click; add sleep:1
 go 495 1196; click; add sleep:1.2; go 186 864; click; add sleep:0.8
 run $SHELL_BIN build-linux/test/disk.img "$P"
-check "home edit: icon shape and app names, a page added"     '^shell: home icons: shape 2, size 112, names off$'     '^shell: home pages: 2$'     '!crashed|PANIC'
+check "home edit: icon shape and app names, a page added"     '^shell: home icons: shape 2, size 112, names off$'     '^shell: home pages: 3$'     '!crashed|PANIC'
 run $SHELL_BIN build-linux/test/disk.img "sleep:1"
-check "the icons' shape, the app names and the pages are kept across a restart"     '^home: style shape 2, size 112, names 0, pages 2$'     '!crashed|PANIC'
+check "the icons' shape, the app names and the pages are kept across a restart"     '^home: style shape 2, size 112, names 0, pages 3$'     '!crashed|PANIC'
 
 # Home edit: a widget (Date) added from the Add sheet, kept across a restart.
 path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 223 1196; click; add sleep:1.2
@@ -869,8 +874,8 @@ check "the widget is kept across a restart" \
 # The first page has no two free cells side by side (LiteSuite took one), so it's on the second: swipe there.
 path; go 600 560; add sleep:0.2 press:1 sleep:0.1; go 450 560; add sleep:0.05; go 300 560; add sleep:0.05; go 150 560; add sleep:0.1 release sleep:1.2
 go 360 200; add press:1 sleep:2.6 release sleep:0.3
-go 240 423; click; add sleep:0.5
-go 354 423; add sleep:0.2 press:1 sleep:0.2; go 400 423; add sleep:0.1; go 470 423; add sleep:0.3 release sleep:0.8
+go 300 423; click; add sleep:0.5
+go 473 423; add sleep:0.2 press:1 sleep:0.2; go 519 423; add sleep:0.1; go 589 423; add sleep:0.3 release sleep:0.8
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "home edit: a widget is selected and a dot on its frame makes it wider" \
     '^shell: home widget: Date is 3x1$' \
@@ -894,6 +899,116 @@ check "the cover screen: held flashlight tile starts it, keys do nothing, held P
     '!^shell: lock' \
     '!^shell: Home$' \
     '!crashed|PANIC'
+
+# Family controls, phase 1 (kernel/family.c): the screen time count. The shell runs with a quick clock
+# (LKX_FAMILY_SPEED: a second of real time counts as N) and a scripted date (LKX_FAMILY_WALL, see
+# platform/familyhost.c); tests/linux/family-check.py judges the sizes. Disk copies of their own.
+FAM="build-linux/test"
+FAMDAY=$(python3 -c "import datetime; print((datetime.date(2026,12,2)-datetime.date(1970,1,1)).days)")
+famfile() { mtype -i "$1@@8388608" "::/LiteKern/family/$2" 2>/dev/null; }
+cp build/litekernx.img $FAM/fam-gating.img
+path; add sleep:1.0; tap_app Calculator; add sleep:1.0 phone_home sleep:3.0 phone_power sleep:5.0 phone_home sleep:0.6 spc sleep:1.0
+LKX_FAMILY_SPEED=200 LKX_FAMILY_WALL="0=2026-12-02 12:00:00" run $SHELL_BIN $FAM/fam-gating.img "$P"
+out+=$'\n'$(python3 tests/linux/family-check.py gating <<<"$out")
+check "family: counts only with the screen on and unlocked, the front app only, saves when use stops" \
+    "^family: counting under day $FAMDAY\$" \
+    '^family: saved day [0-9]+: [0-9]+ s \[Calculator [0-9]+\]' \
+    '^famcheck: calculator counted ok$' \
+    '^famcheck: background not counted ok$' \
+    '^famcheck: home counted in the total only ok$' \
+    '^famcheck: locked time not counted ok$' \
+    '^famcheck: saved when it stopped ok$' \
+    '!famcheck: .* FAIL' '!crashed|PANIC'
+FAMLAST=$(grep '^famcheck: last' <<<"$out" | awk '{print $4}')
+
+# A restart: the count comes back from the disk and carries on.
+LKX_FAMILY_SPEED=200 LKX_FAMILY_WALL="0=2026-12-02 12:00:00" run $SHELL_BIN $FAM/fam-gating.img "sleep:2.5"
+out+=$'\n'$(python3 tests/linux/family-check.py reload "$FAMLAST" <<<"$out")
+check "family: the count is saved and read again after a restart" \
+    "^family: loaded, day $FAMDAY so far [0-9]+ s\$" \
+    '^famcheck: reload keeps the count ok$' \
+    '^famcheck: reload counts on ok$' \
+    '!famcheck: .* FAIL' '!crashed|PANIC'
+
+# Midnight: the date passes 24:00 at 0.3 s; the new day starts from nothing and the old one stays.
+cp build/litekernx.img $FAM/fam-midnight.img
+LKX_FAMILY_SPEED=100 LKX_FAMILY_WALL="0=2026-12-02 23:59:30" run $SHELL_BIN $FAM/fam-midnight.img "sleep:4"
+check "family: at midnight a new day starts and the old one is kept" \
+    "^family: counting under day $FAMDAY\$" \
+    "^family: new day $((FAMDAY + 1))\$" \
+    "^family: saved day $((FAMDAY + 1)): [0-9]+ s" \
+    '!crashed|PANIC'
+files="$(famfile $FAM/fam-midnight.img usage.a)$(famfile $FAM/fam-midnight.img usage.b)"
+out="$files"
+check "family: both days are in the files, the old one with its time" \
+    "^day $FAMDAY [1-9][0-9]*\$" \
+    "^day $((FAMDAY + 1)) [0-9]+\$"
+# Days with nobody using it in between stay empty; a week or more later nothing old is left.
+LKX_FAMILY_SPEED=10 LKX_FAMILY_WALL="0=2026-12-05 10:00:00" run $SHELL_BIN $FAM/fam-midnight.img "sleep:3"
+check "family: after a gap the days in between are empty and the older ones are kept" \
+    "^family: loaded, day $((FAMDAY + 1)) so far [0-9]+ s\$" \
+    "^family: new day $((FAMDAY + 3))\$" \
+    "^family: saved day $((FAMDAY + 3)): [0-9]+ s"
+out="$(famfile $FAM/fam-midnight.img usage.a)$(famfile $FAM/fam-midnight.img usage.b)"
+check "family: the gap's files keep the 7-day window" \
+    "^day $FAMDAY [1-9][0-9]*\$" \
+    "^day $((FAMDAY + 3)) [0-9]+\$"
+LKX_FAMILY_SPEED=10 LKX_FAMILY_WALL="0=2026-12-20 10:00:00" run $SHELL_BIN $FAM/fam-midnight.img "sleep:3"
+check "family: after more than a week nothing old is left" \
+    "^family: new day $((FAMDAY + 18))\$"
+out="$(famfile $FAM/fam-midnight.img usage.a)$(famfile $FAM/fam-midnight.img usage.b)"
+check "family: ... and the old days are gone from the files" \
+    "^day $((FAMDAY + 18)) [0-9]+\$" \
+    "!^day $FAMDAY "
+
+# The clock going back (at 3 s and 6 s of the quick clock it is yesterday, then later today): never a new day.
+cp build/litekernx.img $FAM/fam-back.img
+LKX_FAMILY_SPEED=100 LKX_FAMILY_WALL="0=2026-12-02 12:00:00;300=2026-12-01 12:00:00;600=2026-12-02 13:00:00" \
+    run $SHELL_BIN $FAM/fam-back.img "sleep:8"
+check "family: the clock going back doesn't start a day, and counting goes on" \
+    "^family: the clock went back \(day $((FAMDAY - 1)), today is $FAMDAY\): staying on today\$" \
+    "^family: saved day $FAMDAY: [0-9]{3,} s" \
+    '!^family: new day' \
+    "!^family: saved day $((FAMDAY - 1))" \
+    '!crashed|PANIC'
+# ... and a restart with the clock earlier than the saved day stays on the saved day.
+LKX_FAMILY_SPEED=40 LKX_FAMILY_WALL="0=2026-11-20 09:00:00" run $SHELL_BIN $FAM/fam-midnight.img "sleep:3"
+check "family: a restart with the clock back stays on the newest saved day" \
+    "^family: loaded, day $((FAMDAY + 18)) so far " \
+    "^family: the clock went back \(day $((FAMDAY - 12)), today is $((FAMDAY + 18))\): staying on today\$" \
+    "^family: saved day $((FAMDAY + 18)): "
+
+# A clock nobody has set (the phone's reads January 1970 after a start, until it is online): with a saved day
+# it counts on under that day; with none it counts under a provisional day, which the real date then takes over.
+LKX_FAMILY_SPEED=40 LKX_FAMILY_WALL="0=1970-01-31 20:34:00" run $SHELL_BIN $FAM/fam-gating.img "sleep:3"
+check "family: no date yet, the count goes on under the saved day" \
+    "^family: loaded, day $FAMDAY so far " \
+    "^family: saved day $FAMDAY: " \
+    '!^family: new day' '!^family: the clock went back' '!crashed|PANIC'
+cp build/litekernx.img $FAM/fam-nodate.img
+LKX_FAMILY_SPEED=100 LKX_FAMILY_WALL="0=1970-01-31 20:34:00;300=2026-12-02 12:00:00" run $SHELL_BIN $FAM/fam-nodate.img "sleep:6"
+check "family: with no saved day, seconds counted before the date is known go to the day it turns out to be" \
+    '^family: no date yet: counting under a provisional day$' \
+    "^family: the date is known: day $FAMDAY, [1-9][0-9]* s counted before it kept\$" \
+    "^family: saved day $FAMDAY: [0-9]{3,} s" \
+    '!crashed|PANIC'
+
+# Closed to every app: FamilySpy tries every way into /LiteKern/family; nothing gets through and the files don't change.
+cp build/test-apps/litekernx.img $FAM/fam-spy.img
+LKX_FAMILY_SPEED=200 LKX_FAMILY_WALL="0=2026-12-02 12:00:00" run $SHELL_BIN $FAM/fam-spy.img "sleep:2.5"
+before=$(famfile $FAM/fam-spy.img usage.a | md5sum; famfile $FAM/fam-spy.img usage.b | md5sum)
+path; APPSET=tests tap_app FamilySpy; add sleep:1.5
+run $SHELL_BIN $FAM/fam-spy.img "$P"
+after=$(famfile $FAM/fam-spy.img usage.a | md5sum; famfile $FAM/fam-spy.img usage.b | md5sum)
+check "family: no app can list, read, write, delete or rename the family files, nor the folders above" \
+    '^user: familyspy: /LiteKern lists [0-9]+ entries' \
+    '^user: familyspy: all refused$' \
+    '!LEAK' '!crashed|PANIC'
+if [ "$before" = "$after" ] && [ -n "$(famfile $FAM/fam-spy.img usage.a)" ]; then
+    echo "PASS  family: the files are the same after the spy"
+else
+    echo "FAIL  family: the files changed or are missing"; failures=$((failures + 1))
+fi
 
 # The kernel's own UI self-tests, unchanged, on Linux.
 for t in wm gfx widgets; do
