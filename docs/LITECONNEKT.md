@@ -48,10 +48,11 @@ either way. The plan, the design and the security rules are in LiteKern X's
 
 ## Known limits
 
-- **Pairings do not survive a restart unless the extras area is mounted.** The
-  daemon's identity (what a pairing recognises it by) lives in its state
-  folder: `/extras/lkx-connekt` when `/extras` is there, else RAM. Putting it
-  on the data disk is the next thing to do.
+- **Where the pairing's identity is kept:** the daemon's identity (what a pairing recognises it by)
+  lives in its state folder: `/extras/lkx-connekt` when `/extras` is mounted, else RAM, where
+  pairings would last only until a restart. On the owner's phone `/extras` is mounted, and the
+  pairing survives restarts (tried). Putting it on the data disk would make that true for every
+  phone.
 - Pairing is by choosing a found device; there is no typing of an address yet.
 - Same Wi-Fi only (no relay, no LiteAccount yet).
 
