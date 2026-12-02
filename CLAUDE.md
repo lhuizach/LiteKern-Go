@@ -182,7 +182,7 @@ Checked on the PC (strict build, all 62 desktop tests, `test-touch.sh`, headless
 
 ## Work of 2 Dec 2026 (family controls, phase 1: Activity)
 
-Plan and status: `docs/FAMILY-PLAN.md`. Built and tested on the PC (all 90 tests pass, strict build); written to the phone's system on 2 Dec 2026 (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-02-before-family-phase1`), not yet seen after a restart. It blocks nothing.
+Plan and status: `docs/FAMILY-PLAN.md`. Built and tested on the PC (all 90 tests pass, strict build); written to the phone's system on 2 Dec 2026 (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-02-before-family-phase1`), the owner says it all works after a restart. It blocks nothing.
 
 - `kernel/family.c` (the shell) counts once a second while the screen is on, the phone is unlocked and the setup isn't showing: to today's total and the front app (a background app never counts). Uptime clock for the amount; the date only picks the day and never goes back (a date before 2026-01-01 is no date: counts stay on the newest saved day, or a provisional one). Last 7 days in `/LiteKern/family/usage.a` and `usage.b` (alternating, whole-file check), saved at least once a minute, when use stops, at midnight. A shell stall of over 10 real seconds isn't counted.
 - Closed to apps: `settings_private` says yes for `/LiteKern/family` for everyone, admins and the one-user phone too; `settings_locked` stops apps deleting or renaming the `LiteKern` folder. `SYS_FAMILY` 54 (`k86_family`) is the only way to the numbers.

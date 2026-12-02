@@ -1,6 +1,6 @@
 # Family controls plan
 
-Parental controls for the brother's phone, for parents who know Google Family Link. Written 27 Nov 2026. **Phase 1 (Activity) is built and tested on the PC (2 Dec 2026); it was written to the phone on 2 Dec 2026 and has not been seen after a restart.** The other phases are not built.
+Parental controls for the brother's phone, for parents who know Google Family Link. Written 27 Nov 2026. **Phase 1 (Activity) is built and tested on the PC (2 Dec 2026); the owner says it all works on the phone (2 Dec 2026).** The other phases are not built.
 
 Working name: **Family**.
 
@@ -80,7 +80,7 @@ The plan asked whether the phone keeps the time while off. Short answer: **it ke
 Each ends with PC tests passing, then a push to the phone with the owner's yes. PC tests need a way to speed up or set the clock.
 
 1. **Activity.** Count time per app and show today and 7 days. Blocks nothing, so the counting can be proven right first.
-   **Phase 1 status (2 Dec 2026): built, tested on the PC (90 tests pass), written to the phone with the owner's yes (backup `~/lkx-phone/backup/initramfs-2026-12-02-before-family-phase1`).**
+   **Phase 1 status (2 Dec 2026): built, tested on the PC (90 tests pass), written to the phone with the owner's yes, and the owner says it all works after a restart (2 Dec 2026; backup `~/lkx-phone/backup/initramfs-2026-12-02-before-family-phase1`).**
    - `kernel/family.c` (the shell) counts once a second while the screen is on, the phone is unlocked and the first-run setup isn't showing: one second to today's total and to the front app (no front app, as on the home screen: the total only; an app in the background is never counted). It counts with the uptime clock, so a wrong clock can't change the amount. It keeps the last 7 days.
    - The date only says which day a second belongs to. It never goes back: a date earlier than the newest saved day stays on that day. A date before 2026-01-01 is no date (see "The phone's clock" below): the count stays on the newest saved day, or, with none, on a provisional day that the real date then takes over. The time zone setting is already in the date the shell reads, so a zone change moves the day at the next second (a phase 2 job: it needs the parent PIN).
    - Saved in `/LiteKern/family/usage.a` and `usage.b` (written in turn, each with a number and an end line, so a cut-off write leaves the other whole): at least once a minute while there is something new, when use stops (lock or screen off), and at midnight. A restart loses at most a minute.
