@@ -1,6 +1,6 @@
 # Features plan
 
-Status as of 30 Nov 2026. Each feature shows where it stands and what we're doing next. Details live in the linked docs. Update this file when a feature changes state.
+Status as of 2 Dec 2026. Each feature shows where it stands and what we're doing next. Details live in the linked docs. Update this file when a feature changes state.
 
 Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image, not fully confirmed), **Built** (on PC, not on the phone yet), **Planned**, **Parked** (deliberately later).
 
@@ -8,8 +8,8 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 
 | Feature | Status | What we're doing next |
 |---|---|---|
-| Traffic Racer (3D view via `lkx-gld`) | On phone (23 Nov) | Owner to drive it: check tilt direction, frame rate and braking. Decide the next step for real 3D (below). |
-| Adreno GPU for apps | Planned | Kernel side works; Mesa works in the sandbox. Apps still draw on the CPU. Decide whether a GL path for apps is worth it, or use our own software 3D renderer. |
+| Traffic Racer (3D view via `lkx-gld`) | Done (owner, 23 Nov) | None. |
+| Adreno GPU for apps | Works for Traffic Racer through the `lkx-gld` helper; no general GL path for apps | Only worth building if another app needs real 3D. |
 | Snake | Done | None. |
 | Brickfit (block puzzle) | Done | None. |
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
@@ -31,11 +31,11 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 
 | Feature | Status | What we're doing next |
 |---|---|---|
-| Browser on WPE WebKit with GPU compositing | Done (about 45% faster than software) | Rebuild the system image so the GPU change reaches the phone. |
+| Browser on WPE WebKit with GPU compositing | Done (about 45% faster than software) | The GPU change is in the source and the system has been written several times since; not looked at on the phone. |
 | Pinch zoom | Planned | Not started. |
 | Tabs | Planned | Not started. |
 | Desktop-site button | Planned | Not started. |
-| Dock Web icon | Planned | Still opens NetSurf. Point it at the Browser app. |
+| Dock Web icon | Done (14 Nov) | The phone's dock has Browser; the PC build keeps NetSurf's Web. |
 
 ## Office (LiteSuite)
 
@@ -80,7 +80,10 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Battery percentage on the lock screen | Done (owner, 30 Nov) | None. |
 | Auto-lock in place of the screen saver | Done (owner, 30 Nov) | None. |
 | Home button and double tap wake the screen | Done (owner, 30 Nov) | Watch for pocket wakes; none reported. |
-| Battery optimisation | Planned, for later (owner) | Not started. |
+| Key lights (Settings > Display > Key Lights: off, on, or lit when touched) | Done (owner, 2 Dec) | None. |
+| Brightness slider in Settings sometimes blacks the screen | Known bug (owner chose to leave it, 1 Dec) | The control centre's slider never does it. The mdp5 driver logs an underflow each time. |
+| LiteConnekt (pair with a LiteKern X computer, send files both ways) | On phone (written 1 Dec; the pairing survives restarts, owner's phone, 2 Dec) | See [LITECONNEKT.md](LITECONNEKT.md). What else the owner has tried isn't recorded. |
+| Battery optimisation | Planned, starting 2 Dec (owner) | Measure what uses power first. |
 | Airplane mode, sound modes | Done (owner, 26 Nov) | None. |
 | USB-OTG | Planned | Not started. |
 

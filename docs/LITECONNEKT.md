@@ -62,7 +62,8 @@ either way. The plan, the design and the security rules are in LiteKern X's
     bash tests/connekt/test-phone.sh     # the phone's desktop, by touch, with a real daemon
 
 `test-phone.sh` builds into `build-linux/` and `build/test-connekt/`, and
-uses ports 47951-47962. Nothing here has been run on the phone yet.
+uses ports 47951-47962. The pairing was tried on the owner's phone (it survives a
+restart, 2 Dec 2026); what else was tried there isn't recorded.
 
 ## Where it touches Go's own files (for merging)
 
