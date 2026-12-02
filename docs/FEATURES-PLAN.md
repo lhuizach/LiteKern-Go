@@ -83,7 +83,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Key lights (Settings > Display > Key Lights: off, on, or lit when touched) | Done (owner, 2 Dec) | None. |
 | Brightness slider in Settings sometimes blacks the screen | Known bug (owner chose to leave it, 1 Dec) | The control centre's slider never does it. The mdp5 driver logs an underflow each time. |
 | LiteConnekt (pair with a LiteKern X computer, send files both ways) | On phone (written 1 Dec; the pairing survives restarts, owner's phone, 2 Dec) | See [LITECONNEKT.md](LITECONNEKT.md). What else the owner has tried isn't recorded. |
-| Battery optimisation | Planned, starting 2 Dec (owner) | Measure what uses power first. |
+| Battery optimisation | Survey done 2 Dec (read-only); no drain measured yet | See [BATTERY-PLAN.md](BATTERY-PLAN.md). Userland is already near idle with the screen off; the kernel has no suspend (`CONFIG_SUSPEND` off), the likely big win. Next: timed drain runs with the phone unplugged. |
 | Airplane mode, sound modes | Done (owner, 26 Nov) | None. |
 | USB-OTG | Planned | Not started. |
 
