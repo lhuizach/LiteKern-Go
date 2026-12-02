@@ -91,7 +91,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 
 | Feature | Status | What we're doing next |
 |---|---|---|
-| Family controls phase 1: Activity (screen time per app, last 7 days; blocks nothing) | On phone (written 2 Dec, owner's yes; not yet seen after a restart) | See `docs/FAMILY-PLAN.md`. Next: the owner restarts the phone and checks the numbers against real use. The phone's clock holds no date after a start (checked 2 Dec): phase 2 needs a plan for that. |
+| Family controls phase 1: Activity (screen time per app, last 7 days; blocks nothing) | Done (owner, 2 Dec: it all works after a restart) | See `docs/FAMILY-PLAN.md`. Next: phase 2, once the owner answers the open decisions. The phone's clock holds no date after a start: phase 2 needs a plan for that. |
 | Family controls phases 2 to 4 (limits, bedtime, parent PIN, remote, website rules) | Planned, with open decisions | The owner needs to answer the open decisions in `docs/FAMILY-PLAN.md` first. |
 
 ## Stock restore
