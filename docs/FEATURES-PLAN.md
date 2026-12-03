@@ -92,7 +92,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Feature | Status | What we're doing next |
 |---|---|---|
 | Family controls phase 1: Activity (screen time per app, last 7 days; blocks nothing) | Done (owner, 2 Dec: it all works after a restart) | See `docs/FAMILY-PLAN.md`. |
-| Family controls phase 2: parent PIN, daily limit, bedtime, app and games limits, block, lock now, bonus time, "2 more minutes" once a day for each limit | Built (3 Dec, PC only) | Write to the phone with the owner's yes, then check it there. See `docs/FAMILY-PLAN.md`. |
+| Family controls phase 2: parent PIN, daily limit, bedtime, app and games limits, block, lock now, bonus time, "2 more minutes" once a day for each limit | On phone (written 3 Dec; not yet seen after a restart) | Restart, a parent sets the PIN, then try the limits there. See `docs/FAMILY-PLAN.md`. |
 | Family controls phase 3: the parents' Android app, working from anywhere | Planned (asked 3 Dec: both parents on Android) | After phase 2. Needs a new Supabase project (the owner's or parents' to create); check the free plan's limits first. |
 | Family controls phase 4: website rules | Planned | Not started. |
 
