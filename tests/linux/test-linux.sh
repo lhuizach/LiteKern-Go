@@ -1052,7 +1052,8 @@ path; add sleep:1; tap_app Calculator; add sleep:12
 famrun daily 100 "$FAMNOON" "$P"
 check "family rules: the daily limit warns, then closes the app and locks" \
     '^family: warning: 15 minutes of screen time left$' '^family: warning: 1 minute of screen time left$' \
-    '^notify: Family: Screen time$' '^family: locked \(daily limit\)$' '^family: closing Calculator$' \
+    '^notify: Family: Screen time$' '^family: locked \(daily limit\)$' '^family: holding Calculator$' \
+    '^family: closing Calculator$' '!^family: 2 more' \
     "^family: screen: Time's up\$" '^desktop: close Calculator$' '!crashed|PANIC'
 
 famrules bed bed=21:00-7:00
@@ -1081,7 +1082,7 @@ check "family rules: one app's own limit warns, closes it and keeps it closed, t
     '!^family: locked' '!crashed|PANIC'
 
 famrules games games=1
-path; add sleep:1; tap_app Snake; add sleep:5
+path; add sleep:1; tap_app Snake; add sleep:9
 famrun games 20 "$FAMNOON" "$P"
 check "family rules: the games' limit together closes a game" \
     '^family: warning: 1 minute left for games$' '^family: closing Snake$' "^family: screen: Time's up for games\$" \
@@ -1099,6 +1100,33 @@ famrun bonus 10 "$FAMNOON" "sleep:7"
 check "family rules: bonus time opens a used-up day, runs out, and it locks again" \
     '^family: warning: 1 minute of screen time left$' '^family: locked \(daily limit\)$' "^family: screen: Time's up\$" \
     '!crashed|PANIC'
+
+# 2 more minutes: no PIN, once a day for each limit; the app waits and comes back as it was. The button:
+# (360,776) on one app's screen, (360,912) on the whole phone's. At speed 10 a minute is 6 s.
+famrules more app=Calculator,0,1
+path; add sleep:1; tap_app Calculator; add sleep:8; famtap 360 776 3; add sleep:13; famtap 360 776 1; famtap 360 912 1.5; tap_app Calculator
+famrun more 10 "$FAMNOON" "$P"
+out+=$'\n'"taken: $(grep -ac '^family: 2 more minutes' <<<"$out")"
+check "family rules: 2 more minutes brings an app's waiting window back, once; then it closes" \
+    '^family: holding Calculator$' '^family: 2 more minutes \(Calculator\)$' '^desktop: restore Calculator$' \
+    '^family: closing Calculator$' '^family: Calculator refused$' '^taken: 1$' '!crashed|PANIC'
+
+famrules moreday day=1
+path; add sleep:1; tap_app Calculator; add sleep:8; famtap 360 912 3; add sleep:13; famtap 360 912 1
+famrun moreday 10 "$FAMNOON" "$P"
+out+=$'\n'"taken: $(grep -ac '^family: 2 more minutes' <<<"$out")"
+check "family rules: 2 more minutes of screen time, once; then the phone locks for good" \
+    '^family: locked \(daily limit\)$' '^family: holding Calculator$' '^family: 2 more minutes \(screen time\)$' \
+    '^family: unlocked$' '^desktop: restore Calculator$' '^desktop: close Calculator$' '^taken: 1$' '!crashed|PANIC'
+path; add sleep:2; famtap 360 912 1.5
+famrun moreday 1 "$FAMNOON" "$P"
+check "family rules: ... and a restart doesn't give it again" \
+    '^family: screen: Time' '!^family: 2 more' '!crashed|PANIC'
+
+famrules nomore bed=21:00-7:00 app=Calculator,1,-1
+path; add sleep:2; famtap 360 912 1; famtap 360 776 1
+famrun nomore 1 "2026-12-02 22:00:00" "$P"
+check "family rules: no 2 more minutes at bedtime" '^family: screen: Bedtime$' '!^family: 2 more' '!crashed|PANIC'
 
 famrules offrules on=0 locknow=1 app=Calculator,1,-1
 path; add sleep:1.5; tap_app Calculator

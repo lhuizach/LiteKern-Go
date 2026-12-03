@@ -54,7 +54,7 @@ Accepted trade-offs: some parts will be buggy, and Android apps (APKs) will not 
 
 ## Development workflow
 
-1. PC desktop first: the shell runs on the PC (`make -f platform/Makefile run`, or headless for checks) at 720x1280 with the mouse as the touchscreen. `bash tools/check-app.sh NAME` (about a minute) and `bash tests/linux/test-linux.sh` (113 checks on 3 Dec 2026, about 25 minutes).
+1. PC desktop first: the shell runs on the PC (`make -f platform/Makefile run`, or headless for checks) at 720x1280 with the mouse as the touchscreen. `bash tools/check-app.sh NAME` (about a minute) and `bash tests/linux/test-linux.sh` (117 checks on 3 Dec 2026, about 25 minutes).
 2. The phone: `bash tools/push-app.sh NAME` puts one app on the running phone over ssh (lost at a restart); `bash tools/build-system.sh` then `phone/update-system.sh --write system` (owner's yes) makes a change permanent.
 3. QEMU (`qemu-system-aarch64`) was planned to catch ARM-only bugs and has not been needed.
 
@@ -193,9 +193,10 @@ Plan and status: `docs/FAMILY-PLAN.md`. Built and tested on the PC (all 90 tests
 
 ## Work of 3 Dec 2026 (family controls, phase 2: limits)
 
-How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Built and tested on the PC only (all 113 checks pass, 3 Dec 2026): **not on the phone yet.**
+How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Built and tested on the PC only (all 117 checks pass, 3 Dec 2026): **not on the phone yet.**
 
 - `kernel/famrules.c` (the shell) holds the rules and the parents' PIN (salted SHA-256) in `/LiteKern/family/rules.a`/`rules.b`: lock now, bedtime and daily limit per weekday, per-app block / always open / daily limit, a limit for the games together, bonus time, warnings at 15, 5 and 1 minutes. `kernel/desktop.c` ("the family controls" section) closes apps the usual way and draws the "time's up" screen. `SYS_FAMILY_CTL` 55 (`k86_family_ctl`) takes the PIN with every change. While on, the time zone and Run Setup Again are locked.
+- "2 more minutes" (asked 3 Dec 2026): on the time's-up screen, no PIN, once a day for each limit (screen time, games, each app's own); not bedtime, lock now or block. The front app is put aside for a minute instead of closing, and comes back if it's pressed.
 - The date after a restart is worked out from the RTC's counter plus a saved offset (`family_now`, a `clock` line in `usage.a`/`.b`); a counter that went back isn't trusted.
 - Forgotten PIN or a locked-up phone: `touch /run/lkx-family-reset` over ssh wipes the rules and PIN.
 - Test hooks: `LKX_FAMILY_COUNTER=N`, `LKX_FAMILY_RESET=PATH`, `tests/linux/family-rules.py` (puts rules on a disk image); tests: the "family rules:" and "family date:" checks.
@@ -204,7 +205,7 @@ How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Buil
 ## Next steps (updated 2 Dec 2026; the full list is `docs/FEATURES-PLAN.md`)
 
 - **GPU:** the Traffic Racer's 3D view now uses it through the `lkx-gld` helper (23 Nov 2026), and the browser draws on it. The owner wants the Adreno 306 working for real 3D (the Traffic Racer wants it). Earlier notes (23 Nov 2026): the Adreno 306 working for real 3D (the Traffic Racer wants it). Findings (23 Nov 2026): **the kernel side already works**: `adreno 1c00000.gpu` binds, `a300_pm4.fw`/`a300_pfp.fw` load, `/dev/dri/renderD128` exists. **Mesa works in the Alpine sandbox**: with `mesa-demos` installed, `EGL_PLATFORM=gbm eglinfo -B` shows freedreno, renderer FD307, OpenGL 3.1 (Mesa 24.2.8). **WebKit now draws on the GPU (23 Nov 2026)**: the old software path (`wpe_fdo_initialize_shm`) left WebKit on llvmpipe (compositor thread pinned at 99%). `lkx-webd` now makes an EGL display on renderD128 through GBM, gives it to `wpe_fdo_initialize_for_egl_display`, takes each frame as an EGLImage, draws it into a framebuffer (red/blue swapped) and reads it back into the frame file; it falls back to software by itself (`--shm` forces that). Needs `mesa-dev` (already in the sandbox) and the app no longer sets `LIBGL_ALWAYS_SOFTWARE`. `--bench` numbers: 49 fps GPU vs 34 software at 85%, 37 vs 25 at 100%: about +45%, not more, because page painting (Cairo) and the readback stay on the CPU. The app change is in the source, and the system has been rebuilt and written several times since (checked in the source, not looked at on the phone). Apps themselves still have no GL (CPU pixel buffer); a GL path for apps (Traffic Racer) is separate. Browser speed so far (23 Nov): scroll batching, ad filter, render at 85% (`/extras/web-scale`), `lkx-webd --bench` for fps (25 fps at 100%, 41 at 75%, 80 at 50%). Fallback if the GPU is a dead end: our own small software 3D renderer in the app (fixed point, half resolution, low-poly meshes).
-- **Test suite:** all 113 pass (3 Dec 2026, with family phase 2; 90 on 2 Dec; 62 on 30 Nov, then the family tests and the home-screen tests' paging fixes).
+- **Test suite:** all 117 pass (3 Dec 2026, with family phase 2 and its 2 more minutes button; 90 on 2 Dec; 62 on 30 Nov, then the family tests and the home-screen tests' paging fixes).
 - **Traffic Racer is on the phone** (system written 23 Nov 2026) and the owner confirmed it works (23 Nov 2026).
 
 ## Open decisions

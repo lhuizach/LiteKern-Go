@@ -25,6 +25,10 @@
 #define WAIT_S 30                   /* the first wait; it doubles ... */
 #define WAIT_MAX_S 900              /* ... up to this */
 #define BONUS_MAX_S (12 * 3600)
+#define MORE_S 120                  /* the "2 more minutes" button */
+#define EXTRAS (RULES + 2)          /* one for each app, the screen time and the games */
+#define DAY_KEY ":day"              /* ... the last two under names no app has */
+#define GAMES_KEY ":games"
 
 /* The games the parents can limit together. */
 static const char *const games[] = { "Brickfit", "Snake", "Stackfall", "Melon Knife", "Traffic Racer",
@@ -34,6 +38,12 @@ struct rule {
     char name[NAME_LEN];
     int mode;                       /* K86_FAM_NORMAL, _BLOCKED, _ALWAYS */
     int limit_min;                  /* -1: none */
+};
+
+struct extra {                      /* 2 more minutes, taken */
+    int32_t day;                    /* family_today_key() it was taken on: once a day */
+    uint32_t until;                 /* the limit is lifted until this much has been used that day */
+    char name[NAME_LEN];
 };
 
 static struct rules {
@@ -48,6 +58,8 @@ static struct rules {
     uint32_t bonus_s;
     int nrules;
     struct rule rule[RULES];
+    int nextra;
+    struct extra extra[EXTRAS];
 } r, backup;
 
 static int loaded;
@@ -173,6 +185,15 @@ static int parse(const char *t, struct rules *o, uint32_t *seq_out)
                 memcpy(a->name, q, (size_t)(eol - q));
                 a->name[eol - q] = '\0';
             }
+        } else if (starts(p, "more ")) {
+            q = number(p + 5, &v[0]);
+            if (q && (q = number(q, &v[1])) && q < eol && eol - q < NAME_LEN && o->nextra < EXTRAS) {
+                struct extra *x = &o->extra[o->nextra++];
+                x->day = v[0];
+                x->until = v[1] > 0 ? (uint32_t)v[1] : 0;
+                memcpy(x->name, q, (size_t)(eol - q));
+                x->name[eol - q] = '\0';
+            }
         } else if (starts(p, "end")) {
             whole = 1;
         }
@@ -235,6 +256,8 @@ static int save(void)
         ADD("day %d %d %d %d %d\n", i, r.day_limit[i], r.bed_on[i], r.bed_start[i], r.bed_end[i]);
     for (int i = 0; i < r.nrules; i++)
         ADD("app %d %d %s\n", r.rule[i].mode, r.rule[i].limit_min, r.rule[i].name);
+    for (int i = 0; i < r.nextra; i++)
+        ADD("more %d %u %s\n", (int)r.extra[i].day, (unsigned)r.extra[i].until, r.extra[i].name);
     ADD("end\n");
     int err = settings_family_write((seq + 1) % 2 ? FILE_A : FILE_B, text, (uint32_t)n);
     if (err)
@@ -278,6 +301,23 @@ static uint32_t games_used(void)
     return s;
 }
 
+/* Today's 2 more minutes of one limit, 0 if not taken. */
+static const struct extra *taken(const char *key)
+{
+    for (int i = 0; i < r.nextra; i++)
+        if (r.extra[i].day == family_today_key() && !strcmp(r.extra[i].name, key))
+            return &r.extra[i];
+    return 0;
+}
+
+/* The seconds a limit of limit_min allows today, the 2 more minutes counted in. */
+static int64_t allowed(int limit_min, const char *key)
+{
+    int64_t s = (int64_t)limit_min * 60;
+    const struct extra *x = taken(key);
+    return x && x->until > s ? x->until : s;
+}
+
 /* The weekday (0 Sunday) and minute of the day. 0 if the date isn't known: the weekday is then of
  * the day the count stays on, if there is one, and the minute is -1. */
 static int when(int *weekday, int *minute, int *second)
@@ -318,7 +358,7 @@ static int due(void)
     int known = when(&d, &m, 0);
     if (known && bed_at(d, m, &ends))
         return K86_FAM_BEDTIME;
-    if (d >= 0 && r.day_limit[d] >= 0 && family_today_total() >= (uint32_t)r.day_limit[d] * 60)
+    if (d >= 0 && r.day_limit[d] >= 0 && family_today_total() >= allowed(r.day_limit[d], DAY_KEY))
         return K86_FAM_DAILY;
     return K86_FAM_FREE;
 }
@@ -348,9 +388,9 @@ int famrules_app(const char *name)
     int why = famrules_phone();
     if (why)
         return why;
-    if (a && a->limit_min >= 0 && family_today_app(name) >= (uint32_t)a->limit_min * 60)
+    if (a && a->limit_min >= 0 && family_today_app(name) >= allowed(a->limit_min, name))
         return K86_FAM_APPTIME;
-    if (r.games_limit >= 0 && is_game(name) && games_used() >= (uint32_t)r.games_limit * 60)
+    if (r.games_limit >= 0 && is_game(name) && games_used() >= allowed(r.games_limit, GAMES_KEY))
         return K86_FAM_GAMES;
     return K86_FAM_FREE;
 }
@@ -423,7 +463,7 @@ static int32_t phone_left(void)
     int known = when(&d, &m, &s);
     int64_t left = -1;
     if (d >= 0 && r.day_limit[d] >= 0) {
-        int64_t v = (int64_t)r.day_limit[d] * 60 - family_today_total();
+        int64_t v = allowed(r.day_limit[d], DAY_KEY) - family_today_total();
         left = (v > 0 ? v : 0) + r.bonus_s;
     }
     if (known) {
@@ -454,13 +494,57 @@ static int32_t app_left(const char *name, int *games_one)
         return -1;
     int64_t left = -1;
     if (a && a->limit_min >= 0)
-        left = (int64_t)a->limit_min * 60 - family_today_app(name);
+        left = allowed(a->limit_min, name) - family_today_app(name);
     if (r.games_limit >= 0 && is_game(name)) {
-        int64_t v = (int64_t)r.games_limit * 60 - games_used();
+        int64_t v = allowed(r.games_limit, GAMES_KEY) - games_used();
         if (left < 0 || v < left)
             left = v, *games_one = 1;
     }
     return a || r.games_limit >= 0 ? (int32_t)(left < -1 ? 0 : left) : -1;
+}
+
+/* --- 2 more minutes --------------------------------------------------------------------------- */
+
+static const char *more_key(int reason, const char *app)
+{
+    return reason == K86_FAM_DAILY ? DAY_KEY : reason == K86_FAM_GAMES ? GAMES_KEY
+           : reason == K86_FAM_APPTIME ? app : 0;
+}
+
+int famrules_more(int reason, const char *app)
+{
+    const char *key = more_key(reason, app);
+    return famrules_on() && key && !taken(key);
+}
+
+int famrules_take_more(int reason, const char *app)
+{
+    if (!famrules_more(reason, app))
+        return -EPERM;
+    const char *key = more_key(reason, app);
+    uint32_t used = reason == K86_FAM_DAILY ? family_today_total()
+                    : reason == K86_FAM_GAMES ? games_used() : family_today_app(app);
+    int32_t today = family_today_key();
+    backup = r;
+    int n = 0;
+    for (int i = 0; i < r.nextra; i++)      /* the days before are done with */
+        if (r.extra[i].day == today)
+            r.extra[n++] = r.extra[i];
+    r.nextra = n;
+    if (n == EXTRAS)
+        return -EINVAL;
+    struct extra *x = &r.extra[r.nextra++];
+    x->day = today;
+    x->until = used + MORE_S;
+    copy_name(x->name, key);
+    int err = save();
+    if (err) {
+        r = backup;                         /* what isn't saved isn't so */
+        return err;
+    }
+    kprintf("family: 2 more minutes (%s)\n",
+            reason == K86_FAM_DAILY ? "screen time" : reason == K86_FAM_GAMES ? "games" : app);
+    return 0;
 }
 
 /* --- the warnings ----------------------------------------------------------------------------- */

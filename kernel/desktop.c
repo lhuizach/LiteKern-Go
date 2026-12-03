@@ -1,5 +1,6 @@
 /* LiteKern X — the shell: top bar, dock, app menu, windows' animations, and
  * the compositor that puts it all on screen (see kernel/desktop.h). */
+#include "kernel/family.h"
 #include "kernel/famrules.h"
 #include "kernel/setup.h"
 #include "kernel/desktop.h"
@@ -6706,18 +6707,25 @@ static void fx_tick(void)
  * usual way, so it can save. While the whole phone is locked (bedtime, the daily limit, lock now)
  * and no app that may run is in front, the "time's up" screen stands where the home screen would:
  * why, when it ends, the apps still open to him, and a Parent button into the Family app. One
- * app's own limit, or a blocked app, shows it once, with OK. Power and volume keep working. */
+ * app's own limit, or a blocked app, shows it once, with OK. Power and volume keep working.
+ *
+ * Where "2 more minutes" can still be had (famrules_more), the app that was in front isn't closed at
+ * once: it's put aside as it was for FS_HOLD_MS, and comes back if the button is pressed. */
 #define FS_PARENT 100
 #define FS_OK     101
+#define FS_MORE   102
+#define FS_HOLD_MS 60000                /* of the counting clock (family_host_ms) */
 #define FS_ICON   112
 #define FS_CELL_W 168
 #define FS_CELL_H 184
-#define FS_GRID_Y 560
+#define FS_GRID_Y 480
 static int fs_app = -1;                 /* the app it's about; -1: the whole phone */
 static int fs_reason;
 static int fs_press = -1;               /* the target under the finger */
 static char fs_title[64], fs_why[64];
 static uint8_t fs_closing[APPS_MAX];
+static int fs_held = -1;                /* the app put aside, waiting for "2 more minutes" */
+static uint32_t fs_held_ms;
 
 int desktop_family_screen(void)
 {
@@ -6795,8 +6803,21 @@ static struct gfx_rect fs_rect(int id)
         return (struct gfx_rect){ 48, h - 288, w - 96, 112 };
     if (id == FS_OK)
         return (struct gfx_rect){ 48, h - 424, w - 96, 112 };
+    if (id == FS_MORE)                  /* above OK, where there is one */
+        return (struct gfx_rect){ 48, fs_app >= 0 ? h - 560 : h - 424, w - 96, 112 };
     return (struct gfx_rect){ (w - 4 * FS_CELL_W) / 2 + id % 4 * FS_CELL_W, FS_GRID_Y + id / 4 * FS_CELL_H,
                               FS_CELL_W, FS_CELL_H };
+}
+
+/* The app the screen's "2 more minutes" would be for, 0 for the whole phone's or the games'. */
+static const char *fs_name(void)
+{
+    return fs_app >= 0 ? builtin_apps[fs_app].name : 0;
+}
+
+static int fs_has_more(void)
+{
+    return famrules_more(fs_reason, fs_name());
 }
 
 static void fs_line(int y, const char *s, enum text_style st, uint32_t colour)
@@ -6821,8 +6842,17 @@ static void fs_button(int id, const char *label, int strong)
 static void fs_draw(void)
 {
     gfx_fill_rect(VS, VX(0), VY(0), S()->w, S()->h, 0x141418);
-    fs_line(220, fs_title, text_width(fs_title, TEXT_LARGE) <= S()->w - 64 ? TEXT_LARGE : TEXT_HEADING, SHELL_FG);
-    fs_line(330, fs_why, TEXT_BODY, 0xc8c8d0);
+    fs_line(160, fs_title, text_width(fs_title, TEXT_LARGE) <= S()->w - 64 ? TEXT_LARGE : TEXT_HEADING, SHELL_FG);
+    fs_line(270, fs_why, TEXT_BODY, 0xc8c8d0);
+    if (fs_has_more()) {
+        char line[64];
+        if (fs_held >= 0)
+            ksnprintf(line, sizeof(line), "%s waits a minute for you.", builtin_apps[fs_held].name);
+        else
+            ksnprintf(line, sizeof(line), "Once a day, if you need it.");
+        fs_line(326, line, TEXT_SMALL, 0x9a9aa4);
+        fs_button(FS_MORE, "2 more minutes", 0);
+    }
     if (fs_app < 0) {
         fs_line(FS_GRID_Y - 64, "Still open to you", TEXT_SMALL, 0x9a9aa4);
         for (int k = 0; k < 8; k++) {
@@ -6848,8 +6878,10 @@ static void fs_draw(void)
 
 static int fs_at(int x, int y)
 {
-    int ids[10], n = 0;
+    int ids[11], n = 0;
     ids[n++] = FS_PARENT;
+    if (fs_has_more())
+        ids[n++] = FS_MORE;
     if (fs_app >= 0)
         ids[n++] = FS_OK;
     else
@@ -6863,6 +6895,62 @@ static int fs_at(int x, int y)
     return -1;
 }
 
+/* Closes an app that may not run, the usual way, so it can save. */
+static void fs_close(int i)
+{
+    struct wm_window *w = app_win[i];
+    if (fs_held == i)
+        fs_held = -1;
+    if (!w || fs_closing[i])
+        return;
+    kprintf("family: closing %s\n", builtin_apps[i].name);
+    fs_closing[i] = 1;
+    wm_set_hidden(w, 1);                /* out of sight at once; it still gets to save */
+    quiet_add(w);
+    sw_forget(w);
+    wm_request_close(w);
+    damage_all();
+}
+
+/* Puts the app aside as it is, for "2 more minutes" to bring back. */
+static void fs_aside(int i)
+{
+    wm_set_minimised(app_win[i], 1);
+    dock_layout(0);
+    damage_all();
+}
+
+/* The user is done with the screen about one app: if that app was waiting, it goes. */
+static void fs_dismiss(void)
+{
+    int app = fs_app;
+    fs_hide();
+    if (app >= 0 && app == fs_held)
+        fs_close(app);
+}
+
+static void fs_take_more(void)
+{
+    int app = fs_app, held = fs_held;
+    if (famrules_take_more(fs_reason, fs_name())) {
+        show_toast("Couldn\x88t save that. Try again.");
+        return;
+    }
+    fs_hide();
+    if (held >= 0 && app_win[held]) {
+        int why = famrules_app(builtin_apps[held].name);
+        if (!why) {
+            fs_held = -1;
+            restore_window(app_win[held]);
+        } else {                        /* another limit of its own is used up too */
+            fs_held_ms = family_host_ms();
+            fs_show(famrules_phone() ? -1 : held, why);
+        }
+    } else if (app >= 0) {
+        launch(app, fs_rect(FS_MORE));
+    }
+}
+
 static void fs_pointer(int x, int y, int down, int up)
 {
     int at = fs_at(x, y);
@@ -6872,7 +6960,9 @@ static void fs_pointer(int x, int y, int down, int up)
         int hit = fs_press >= 0 && fs_press == at ? at : -1;
         fs_press = -1;
         if (hit == FS_OK) {
-            fs_hide();
+            fs_dismiss();
+        } else if (hit == FS_MORE) {
+            fs_take_more();
         } else if (hit == FS_PARENT) {
             struct k86_open_request r;
             memset(&r, 0, sizeof(r));
@@ -6905,7 +6995,7 @@ static int fs_key(const struct key_event *k)
     if (menu_open)
         menu_set(0);
     else if (fs_app >= 0 && k->key != KEY_PHONE_RECENTS)
-        fs_hide();
+        fs_dismiss();
     shell_flush();
     return 1;
 }
@@ -6937,29 +7027,58 @@ static struct wm_window *fs_front(void)
     return w;
 }
 
+/* The app put aside: closed when its minute is over, or when there's nothing left to wait for. */
+static void family_waiting(void)
+{
+    int i = fs_held;
+    if (i < 0)
+        return;
+    struct wm_window *w = app_win[i];
+    if (!w) {
+        fs_held = -1;
+        return;
+    }
+    int why = famrules_app(builtin_apps[i].name);
+    if (!why) {                         /* a parent gave it time */
+        fs_held = -1;
+        if (fs_on)
+            restore_window(w);
+    } else if (!famrules_more(why, builtin_apps[i].name) || family_host_ms() - fs_held_ms >= FS_HOLD_MS) {
+        fs_close(i);                    /* bedtime or lock now came, or the minute is over */
+        shell_flush();
+    } else if (!wm_is_minimised(w)) {   /* brought up some other way: back aside */
+        fs_aside(i);
+        fs_show(famrules_phone() ? -1 : i, why);
+    }
+}
+
 static void family_enforce(void)
 {
     if (setup_active()) {               /* the setup has the screen; nothing to open from it */
         fs_hide();
         return;
     }
+    family_waiting();
+    struct wm_window *top = wm_top_visible();
     for (int i = 0; i < builtin_app_count; i++) {
         struct wm_window *w = app_win[i];
         if (!w) {
             fs_closing[i] = 0;
             continue;
         }
-        int why = fs_closing[i] ? 0 : famrules_app(builtin_apps[i].name);
+        int why = fs_closing[i] || i == fs_held ? 0 : famrules_app(builtin_apps[i].name);
         if (!why)
             continue;
-        int front = w == wm_top_visible();
-        kprintf("family: closing %s\n", builtin_apps[i].name);
-        fs_closing[i] = 1;
-        wm_set_hidden(w, 1);            /* out of sight at once; it still gets to save */
-        quiet_add(w);
-        sw_forget(w);
-        wm_request_close(w);
-        damage_all();
+        int front = w == top;
+        if (front && fs_held < 0 && famrules_more(why, builtin_apps[i].name)) {
+            kprintf("family: holding %s\n", builtin_apps[i].name);
+            fs_held = i;
+            fs_held_ms = family_host_ms();
+            fs_aside(i);
+            fs_show(famrules_phone() ? -1 : i, why);
+            continue;
+        }
+        fs_close(i);
         if (front && !famrules_phone())
             fs_show(i, why);
         shell_flush();
@@ -6968,7 +7087,7 @@ static void family_enforce(void)
     if (phone && !fs_front()) {
         if (!fs_on || fs_app >= 0 || fs_reason != phone)
             fs_show(-1, phone);
-    } else if (fs_on && (fs_app < 0 || !famrules_app(builtin_apps[fs_app].name))) {
+    } else if (fs_on && (fs_app < 0 ? !(phone && fs_held >= 0) : !famrules_app(builtin_apps[fs_app].name))) {
         fs_hide();                      /* unlocked, or an app that may run came up */
     }
 }

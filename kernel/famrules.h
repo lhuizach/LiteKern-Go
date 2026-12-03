@@ -27,6 +27,13 @@ void famrules_words(int reason, const char *app, char *title, char *why);
 /* The apps the "time's up" screen offers: Clock, Family and the ones always allowed. */
 int famrules_offered(const char *name);
 
+/* "2 more minutes", on the "time's up" screen and without the PIN: once a day for the screen time,
+ * once for the games together and once for each app with a limit of its own. Not for bedtime, lock
+ * now or a blocked app. _more: 1 if it can still be had for this reason (app: the app's name, for
+ * K86_FAM_APPTIME). _take_more: takes it; 0, or an error with nothing given. */
+int famrules_more(int reason, const char *app);
+int famrules_take_more(int reason, const char *app);
+
 /* SYS_FAMILY_CTL. 0, or -EPERM (the PIN, or none set), -EBUSY (too many wrong PINs: c->wait_s),
  * -EINVAL, or the disk's error. c comes back filled in either way. */
 int famrules_ctl(struct k86_family_ctl *c);
