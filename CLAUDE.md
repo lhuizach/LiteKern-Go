@@ -193,7 +193,7 @@ Plan and status: `docs/FAMILY-PLAN.md`. Built and tested on the PC (all 90 tests
 
 ## Work of 3 Dec 2026 (family controls, phase 2: limits)
 
-How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Built and tested on the PC only (all 117 checks pass, 3 Dec 2026), then written to the phone's system on 3 Dec 2026 (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-03-before-family-phase2`), not yet seen working after a restart.
+How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Built and tested on the PC only (all 117 checks pass, 3 Dec 2026), then written to the phone's system on 3 Dec 2026 (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-03-before-family-phase2`), and the owner says it all works (3 Dec 2026).
 
 - `kernel/famrules.c` (the shell) holds the rules and the parents' PIN (salted SHA-256) in `/LiteKern/family/rules.a`/`rules.b`: lock now, bedtime and daily limit per weekday, per-app block / always open / daily limit, a limit for the games together, bonus time, warnings at 15, 5 and 1 minutes. `kernel/desktop.c` ("the family controls" section) closes apps the usual way and draws the "time's up" screen. `SYS_FAMILY_CTL` 55 (`k86_family_ctl`) takes the PIN with every change. While on, the time zone and Run Setup Again are locked.
 - "2 more minutes" (asked 3 Dec 2026): on the time's-up screen, no PIN, once a day for each limit (screen time, games, each app's own); not bedtime, lock now or block. The front app is put aside for a minute instead of closing, and comes back if it's pressed.
