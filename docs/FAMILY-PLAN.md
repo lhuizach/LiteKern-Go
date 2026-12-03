@@ -64,6 +64,7 @@ The plan asked whether the phone keeps the time while off. Short answer: **it ke
 - So after **every** start, until the phone has been online long enough for ntpd (busybox, once, retried each minute: `platform/net.c`), the date is January 1970. In airplane mode or off Wi-Fi after a restart it stays that way.
 - Phase 1 copes (it never counts under a pre-2026 date). **Phase 2 needs a plan for bedtime and the daily reset without a date.** Options: (a) save the last known date and the RTC's seconds with each usage save, and after a start take the date as saved date plus RTC seconds since (works if the counter really runs while the phone is off: the 31 days suggest it does, but it isn't proven: read `/sys/class/rtc/rtc0/since_epoch`, power off for a known time, read it again); (b) add `allow-set-time` to the device tree in `phone/kernel/` so the NTP time sticks (a kernel patch, needs a flash); (c) accept "bedtime only works after the first online time since a restart" and say so. Also an RTC that restarts from zero when the battery is pulled would make (a) wrong until the next NTP; the shell should only trust a saved offset that still adds up.
 - Not checked: how it behaves with the battery out or flat (the zero point near 1 Nov hints that it resets then).
+- Reading on 3 Dec: `since_epoch` 2759684 at 19:39:34 UTC (up 42725 s). Against 2666334 at 17:43:43 UTC on 2 Dec: the counter moved 93350 s in 93351 s of real time, with at least one restart in between. So it runs through restarts. **Still to prove: a power-off of known length** (not known whether the phone was off between those readings).
 
 ## Remote control (phase 3)
 
@@ -92,12 +93,16 @@ Each ends with PC tests passing, then a push to the phone with the owner's yes. 
 3. **From the parents' phones.** The server, the web page, sync, requests.
 4. **Website rules.** `lkx-webd` already blocks ad hosts, so it's the place for this. Covers the Browser only; R3lay and other online apps are controlled by blocking or limiting them.
 
+## Decided (owner, 3 Dec 2026)
+
+1. **Bedtime and the used-up daily limit:** only Clock, the torch and power off stay usable by default. Parents can mark more apps "always allowed".
+2. **The brother knows:** he can open Family and see his time left, the rules and what his parents can see.
+3. **Parents' own phones:** not from the start. Phase 2 (parent PIN on his phone) comes first; remote control is phase 3, later.
+4. **The date after a restart:** save the last known date with the clock's counter and work the date out from the two (option (a) in "The phone's clock"). No flashing. First prove the counter runs while the phone is off.
+
 ## To decide
 
-1. **Do the parents need control from their own phones from the start?** Family Link users usually expect it. The order above builds the on-phone part first because remote control sits on top of it.
-2. **Is it fine to use Supabase (a new project)?**
-3. **What stays usable during bedtime** besides Clock and the torch? Music? R3lay?
-4. **Does the brother know?** The plan assumes yes: he can see the rules and what's shared.
+1. **Is it fine to use Supabase (a new project)?** Only needed for phase 3.
 
 ## If something goes wrong
 
