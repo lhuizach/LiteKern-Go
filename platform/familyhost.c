@@ -8,7 +8,14 @@
  *                        from the date given, until the next entry. A later entry may be earlier than
  *                        what the clock showed: the clock going backwards. Without it, rtc0's.
  *
- * Neither is set on the phone. */
+ *   LKX_FAMILY_COUNTER=N the clock's counter (the phone's RTC, counting seconds): N when the count
+ *                        starts, running on with the counting clock. With LKX_FAMILY_WALL and without
+ *                        this, there is no counter.
+ *
+ *   LKX_FAMILY_RESET=PATH  the file that asks for the controls to be wiped, in place of the phone's
+ *                        /run/lkx-family-reset.
+ *
+ * None is set on the phone. */
 #include "kernel/driver.h"
 #include "kernel/family.h"
 #include "kernel/timing.h"
@@ -16,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static uint32_t speed(void)
 {
@@ -33,7 +41,7 @@ uint32_t family_host_ms(void)
     static uint32_t base;
     uint32_t now = uptime_ms();
     if (!base)
-        base = now | 1;
+        base = now ? now : 1;       /* not now | 1: a start after "now" would wrap round */
     return base + (now - base) * speed();
 }
 
@@ -62,6 +70,37 @@ static void parse_script(const char *e)
     }
 }
 
+/* /run is the system's own, in RAM: outside the extras area and the data disk, so nothing the phone's
+ * user can reach puts a file there. The owner: ssh ... touch /run/lkx-family-reset */
+int family_host_reset(void)
+{
+    const char *path = getenv("LKX_FAMILY_RESET");
+    return !unlink(path ? path : "/run/lkx-family-reset");
+}
+
+int family_host_counter(uint64_t *seconds)
+{
+    static uint32_t start;
+    const char *e = getenv("LKX_FAMILY_COUNTER");
+    if (e) {
+        uint32_t now = family_host_ms();
+        if (!start)
+            start = now ? now : 1;
+        *seconds = strtoull(e, 0, 10) + (now - start) / 1000;
+        return 0;
+    }
+    if (getenv("LKX_FAMILY_WALL"))
+        return -1;
+    FILE *f = fopen("/sys/class/rtc/rtc0/since_epoch", "r");
+    if (!f)
+        return -1;
+    unsigned long long v = 0;
+    int ok = fscanf(f, "%llu", &v) == 1;
+    fclose(f);
+    *seconds = v;
+    return ok ? 0 : -1;
+}
+
 int family_host_wall(struct rtc_time *out)
 {
     static uint32_t start;
@@ -71,7 +110,7 @@ int family_host_wall(struct rtc_time *out)
             parse_script(e);
         uint32_t now = family_host_ms();
         if (!start)
-            start = now | 1;
+            start = now ? now : 1;
         uint32_t s = (now - start) / 1000;
         int pick = -1;
         for (int i = 0; i < nsteps; i++)

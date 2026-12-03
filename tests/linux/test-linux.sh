@@ -998,7 +998,7 @@ cp build/test-apps/litekernx.img $FAM/fam-spy.img
 LKX_FAMILY_SPEED=200 LKX_FAMILY_WALL="0=2026-12-02 12:00:00" run $SHELL_BIN $FAM/fam-spy.img "sleep:2.5"
 before=$(famfile $FAM/fam-spy.img usage.a | md5sum; famfile $FAM/fam-spy.img usage.b | md5sum)
 path; APPSET=tests tap_app FamilySpy; add sleep:1.5
-run $SHELL_BIN $FAM/fam-spy.img "$P"
+LKX_FAMILY_WALL="0=2026-12-02 12:00:00" run $SHELL_BIN $FAM/fam-spy.img "$P"
 after=$(famfile $FAM/fam-spy.img usage.a | md5sum; famfile $FAM/fam-spy.img usage.b | md5sum)
 check "family: no app can list, read, write, delete or rename the family files, nor the folders above" \
     '^user: familyspy: /LiteKern lists [0-9]+ entries' \
@@ -1009,6 +1009,167 @@ if [ "$before" = "$after" ] && [ -n "$(famfile $FAM/fam-spy.img usage.a)" ]; the
 else
     echo "FAIL  family: the files changed or are missing"; failures=$((failures + 1))
 fi
+
+# Family controls, phase 2 (kernel/famrules.c): the limits. tests/linux/family-rules.py puts rules on a disk
+# copy (parent PIN 123456). The "time's up" screen's targets: its Parent button (360,1048), OK (360,912), the
+# apps it offers (108 + 168 k, 652). Family's PIN pad: rows at y 463, 591, 719, 847; columns 151, 359, 567.
+famdigit() {
+    case $1 in
+        1) go 151 463 ;; 2) go 359 463 ;; 3) go 567 463 ;; 4) go 151 591 ;; 5) go 359 591 ;; 6) go 567 591 ;;
+    esac
+    click; add sleep:0.2
+}
+fampin() { local s=$1 i; for ((i = 0; i < ${#s}; i++)); do famdigit "${s:i:1}"; done; go 567 847; click; add sleep:1.2; }
+famtap() { go "$1" "$2"; click; add "sleep:${3:-1}"; }
+famrules() {    # famrules NAME RULES...: a fresh disk with those rules
+    local img=$FAM/fam-$1.img
+    shift
+    cp build/litekernx.img $img && python3 tests/linux/family-rules.py $img "$@"
+}
+famrun() {      # famrun NAME SPEED "YYYY-MM-DD HH:MM:SS" STEPS
+    LKX_FAMILY_SPEED=$2 LKX_FAMILY_WALL="0=$3" run $SHELL_BIN $FAM/fam-$1.img "$4"
+}
+FAMNOON="2026-12-02 12:00:00"
+
+famrules locknow locknow=1
+path; add sleep:1.5; tap_app Calculator; add phone_recents sleep:0.6 phone_home sleep:0.6 phone_back sleep:0.6
+go 360 20; add sleep:0.2 press:1; go 360 320; add sleep:0.2; go 360 620; add sleep:0.2 release sleep:1; famtap 360 1188
+add keydown:phone_power sleep:0.8 keyup:phone_power sleep:0.8
+famrun locknow 1 "$FAMNOON" "$P"
+check "family rules: lock now puts up the screen, and neither icons, keys, a swipe down nor the dock get past it" \
+    '^family: rules on$' '^family: locked \(lock now\)$' '^family: screen: Locked$' '^shell: power menu \(Power held\)$' \
+    '!^desktop: open' '!^family: screen gone' '!^shell: (Home|Recent apps)$' '!crashed|PANIC'
+
+famrules unlock locknow=1
+path; add sleep:1.5; famtap 360 1048 2.5; fampin 123456; famtap 600 316; add phone_home sleep:1; tap_app Calculator
+famrun unlock 1 "$FAMNOON" "$P"
+check "family rules: the Parent button, the PIN and the Lock now switch unlock the phone; the PIN is then forgotten" \
+    '^family: screen: Parent$' '^user: family: page Parent controls$' '^family: unlocked$' \
+    '^user: family: parent pages closed$' '^desktop: open Calculator$' '!crashed|PANIC'
+
+famrules daily day=17
+path; add sleep:1; tap_app Calculator; add sleep:12
+famrun daily 100 "$FAMNOON" "$P"
+check "family rules: the daily limit warns, then closes the app and locks" \
+    '^family: warning: 15 minutes of screen time left$' '^family: warning: 1 minute of screen time left$' \
+    '^notify: Family: Screen time$' '^family: locked \(daily limit\)$' '^family: closing Calculator$' \
+    "^family: screen: Time's up\$" '^desktop: close Calculator$' '!crashed|PANIC'
+
+famrules bed bed=21:00-7:00
+path; add sleep:1; tap_app Calculator; add sleep:6
+famrun bed 10 "2026-12-02 20:59:20" "$P"
+check "family rules: bedtime warns, closes the app and locks" \
+    '^family: warning: 1 minute of screen time left$' '^desktop: open Calculator$' '^family: locked \(bedtime\)$' \
+    '^family: closing Calculator$' '^family: screen: Bedtime$' '!crashed|PANIC'
+famrun bed 10 "2026-12-03 06:59:30" "sleep:6"
+check "family rules: ... and in the morning it ends by itself" \
+    '^family: locked \(bedtime\)$' '^family: unlocked$' '^family: screen gone$'
+
+famrules block app=Calculator,1,-1
+path; add sleep:1.5; tap_app Calculator; famtap 360 912 1.5; tap_app Clock
+famrun block 1 "$FAMNOON" "$P"
+check "family rules: a blocked app doesn't open; OK goes home, and other apps open" \
+    '^family: Calculator refused$' '^family: screen: Calculator is blocked$' '^family: screen gone$' \
+    '^desktop: open Clock$' '!^desktop: open Calculator$' '!crashed|PANIC'
+
+famrules applimit app=Calculator,0,1
+path; add sleep:1; tap_app Calculator; add sleep:5 phone_home sleep:1; tap_app Calculator
+famrun applimit 20 "$FAMNOON" "$P"
+check "family rules: one app's own limit warns, closes it and keeps it closed, the phone open" \
+    '^family: warning: 1 minute left for Calculator$' '^family: closing Calculator$' \
+    "^family: screen: Time's up for Calculator\$" '^desktop: close Calculator$' '^family: Calculator refused$' \
+    '!^family: locked' '!crashed|PANIC'
+
+famrules games games=1
+path; add sleep:1; tap_app Snake; add sleep:5
+famrun games 20 "$FAMNOON" "$P"
+check "family rules: the games' limit together closes a game" \
+    '^family: warning: 1 minute left for games$' '^family: closing Snake$' "^family: screen: Time's up for games\$" \
+    '!crashed|PANIC'
+
+famrules always locknow=1 app=Calculator,2,-1
+path; add sleep:2; famtap 108 652 2; add phone_home sleep:1.5
+famrun always 1 "$FAMNOON" "$P"
+check "family rules: an app marked always open runs while the phone is locked, and Home leads back to the screen" \
+    '^family: screen: Locked$' '^desktop: open Calculator$' '!^family: closing Calculator$' \
+    '^shell: Home$' '!crashed|PANIC'
+
+famrules bonus day=0 bonus=30
+famrun bonus 10 "$FAMNOON" "sleep:7"
+check "family rules: bonus time opens a used-up day, runs out, and it locks again" \
+    '^family: warning: 1 minute of screen time left$' '^family: locked \(daily limit\)$' "^family: screen: Time's up\$" \
+    '!crashed|PANIC'
+
+famrules offrules on=0 locknow=1 app=Calculator,1,-1
+path; add sleep:1.5; tap_app Calculator
+famrun offrules 1 "$FAMNOON" "$P"
+check "family rules: switched off, nothing is blocked" \
+    '^family: rules off$' '^desktop: open Calculator$' '!^family: screen' '!^family: .* refused' '!crashed|PANIC'
+
+famrules wrong locknow=1
+path; add sleep:1.5; famtap 360 1048 2.5; fampin 111111; fampin 111111; fampin 111111; fampin 123456
+famrun wrong 1 "$FAMNOON" "$P"
+check "family rules: three wrong PINs make it wait, the right one too" \
+    '^family: wrong parent PIN \(3 in a row\)$' '^user: family: change 1: -16$' '!^family: unlocked' \
+    '!^user: family: page Parent controls' '!crashed|PANIC'
+path; add sleep:1.5; famtap 360 1048 2.5; fampin 123456
+famrun wrong 1 "$FAMNOON" "$P"
+check "family rules: ... and a restart doesn't cut the wait short" \
+    '^user: family: change 1: -16$' '!^user: family: page Parent controls'
+
+# The first PIN, set in the app, and an app blocked from its pages: both still there after a restart.
+cp build/litekernx.img $FAM/fam-first.img
+path; add sleep:1; tap_app Family; add sleep:1; famtap 360 468; fampin 123456; fampin 123456
+famtap 360 1224; famtap 360 316; famtap 360 594 1.5; add phone_home sleep:1; tap_app Calculator
+famrun first 1 "$FAMNOON" "$P"
+check "family rules: the first PIN is set in the app, and an app blocked there doesn't open" \
+    '^family: parent PIN set, controls on$' '^family: rules changed \(7: 1 -1 0 0 Calculator\)$' \
+    '^family: Calculator refused$' '!crashed|PANIC'
+famrun first 1 "$FAMNOON" "sleep:2"
+check "family rules: ... and they are kept" '^family: rules on$'
+out="$(famfile $FAM/fam-first.img rules.a)$(famfile $FAM/fam-first.img rules.b)"
+check "family rules: the file holds the app's rule and a hash, not the PIN" \
+    '^app 1 -1 Calculator$' '^pin [0-9a-f]{32} [0-9a-f]{64}$' '!123456'
+
+# No date after a start (the phone's clock): worked out from the saved date and the clock's counter.
+famrules date bed=21:00-7:00
+LKX_FAMILY_COUNTER=1000000 famrun date 40 "$FAMNOON" "sleep:3"
+out="$(famfile $FAM/fam-date.img usage.a)$(famfile $FAM/fam-date.img usage.b)"
+check "family date: the date is saved with the clock's counter" '^clock [0-9]{9,} 10000[0-9]{2}$'
+cp $FAM/fam-date.img $FAM/fam-datelost.img
+cp $FAM/fam-date.img $FAM/fam-datenext.img
+LKX_FAMILY_COUNTER=1036000 famrun date 1 "1970-01-31 20:34:00" "sleep:3"
+check "family date: with no date, the counter gives it: bedtime applies ten hours on" \
+    '^family: locked \(bedtime\)$' "!^family: .*isn't trusted" '!^family: new day' '!crashed|PANIC'
+LKX_FAMILY_COUNTER=1086400 famrun datenext 1 "1970-01-31 20:34:00" "sleep:3"
+check "family date: ... and a day later it is the next day" "^family: new day $((FAMDAY + 1))\$" '!^family: locked'
+LKX_FAMILY_COUNTER=500 famrun datelost 1 "1970-01-31 20:34:00" "sleep:3"
+check "family date: a counter that started again (the battery out) isn't trusted" \
+    "^family: the clock's counter started again: the saved date isn't trusted\$" \
+    '!^family: new day' '!^family: locked' '!crashed|PANIC'
+
+# The owner's way out (over ssh on the phone): a file that wipes the controls.
+famrules reset locknow=1
+touch $FAM/fam-reset-asked
+LKX_FAMILY_RESET=$FAM/fam-reset-asked famrun reset 1 "$FAMNOON" "sleep:2.5"
+out+=$'\n'$([ -e $FAM/fam-reset-asked ] && echo "reset file: still there" || echo "reset file: taken")
+check "family rules: the reset file wipes the controls and is taken away" \
+    '^family: the controls were reset from outside$' '^reset file: taken$' '!^family: locked' '!crashed|PANIC'
+famrun reset 1 "$FAMNOON" "sleep:2"
+check "family rules: ... and they stay wiped" '^family: rules off$'
+
+# The calls an app might try: without the PIN nothing changes, and the time zone and setup stay shut.
+cp build/test-apps/litekernx.img $FAM/fam-spy2.img
+python3 tests/linux/family-rules.py $FAM/fam-spy2.img app=Snake,1,-1
+path; add sleep:1; APPSET=tests tap_app FamilySpy; add sleep:3
+famrun spy2 1 "$FAMNOON" "$P"
+check "family rules: without the PIN an app can't change them, the time zone or run the setup" \
+    '^user: familyspy: change 1 without the PIN: -1, controls on$' \
+    '^user: familyspy: change 2 without the PIN: -1, controls on$' \
+    '^user: familyspy: change 3 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: change 9 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: time zone: -1$' '^user: familyspy: setup: -1$' \
+    '^user: familyspy: all refused$' '!^family: rules changed' '!crashed|PANIC'
 
 # The kernel's own UI self-tests, unchanged, on Linux.
 for t in wm gfx widgets; do

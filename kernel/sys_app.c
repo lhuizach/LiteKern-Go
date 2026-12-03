@@ -17,6 +17,7 @@
 #include "kernel/rtc.h"
 #include "kernel/autolock.h"
 #include "kernel/family.h"
+#include "kernel/famrules.h"
 #include "kernel/settings.h"
 #include "kernel/storage.h"
 #include "kernel/string.h"
@@ -670,13 +671,17 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
         if ((int)a1 >= 0 && machine_set_keylight((int)a1))
             return -EINVAL;
         return machine_keylight();
+    case SYS_FAMILY_CTL:
+        if (user_check(a1, sizeof(struct k86_family_ctl), 1))
+            return -EFAULT;
+        return famrules_ctl((struct k86_family_ctl *)a1);
     case SYS_FAMILY:
         if (user_check(a1, sizeof(struct k86_family), 1))
             return -EFAULT;
         return family_report((struct k86_family *)a1);
     case SYS_MACHINE:        return machine_out(a1);
     case SYS_BRIGHTNESS_SET: return machine_set_brightness((int)a1);
-    case SYS_TIMEZONE_SET:   return machine_set_timezone((int)a1);
+    case SYS_TIMEZONE_SET:   return famrules_on() ? -EPERM : machine_set_timezone((int)a1);
     case SYS_TOUCHPAD_SET:   return machine_set_touchpad((int)a1);
     case SYS_WINDOW_BACK:
         if (!lkx_window())
@@ -684,6 +689,8 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
         wm_set_back_wanted(lkx_window(), a1 != 0);
         return 0;
     case SYS_SETUP_RUN:
+        if (famrules_on())
+            return -EPERM;              /* it changes the time zone */
         if (!setup_active())
             setup_start(0);
         return 0;

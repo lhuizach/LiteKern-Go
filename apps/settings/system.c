@@ -8,6 +8,7 @@
  * driver, the computer's own clock) is said instead. The brightness is on the
  * Display page (settings.c). Actions are logged ("user: settings: system
  * ...") for the tests. */
+#include "kernel/errno.h"
 #include "apps/settings/system.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
@@ -225,7 +226,8 @@ static void set_zone(int z)
 {
     int err = k86_timezone_set(z);
     k86_logf("settings: system time zone %s: %s", lkx_zones[z].name, err ? "refused" : "set");
-    copy(status, err ? "That didn't work." : "", sizeof(status));
+    copy(status, err == -EPERM ? "Locked while family controls are on." : err ? "That didn't work." : "",
+         sizeof(status));
     reload();
     system_page_draw();
 }

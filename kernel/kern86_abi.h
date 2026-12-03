@@ -348,6 +348,55 @@ struct k86_family {
     int32_t napps;
     struct k86_family_app app[K86_FAMILY_APPS];     /* today's, the most time first */
 };
+/* LiteKern Go, family controls phase 2: ebx: struct k86_family_ctl * in and out. op says what; every
+ * change takes the parents' PIN, which the shell checks (the first SET_PIN needs none and switches the
+ * controls on). It comes back filled with the rules and how things stand, whatever the answer: 0, or
+ * -EPERM (wrong PIN, or none set), -EBUSY (too many wrong ones: wait_s), -EINVAL, -ENODEV (no data
+ * disk). Times of day are minutes from midnight; limits are minutes, -1: none. */
+#define SYS_FAMILY_CTL      55
+#define K86_FAMCTL_GET       0
+#define K86_FAMCTL_CHECK     1  /* only checks pin */
+#define K86_FAMCTL_SET_PIN   2  /* new_pin: 6 to 12 digits */
+#define K86_FAMCTL_SET_ON    3  /* a: 1 or 0; the rules are kept */
+#define K86_FAMCTL_DAY_LIMIT 4  /* a: weekday (0 Sunday), -1 every day; b: minutes */
+#define K86_FAMCTL_BEDTIME   5  /* a: weekday or -1; b: on; c: from; d: until (a morning, if before c) */
+#define K86_FAMCTL_GAMES     6  /* a: minutes a day for the games together */
+#define K86_FAMCTL_APP       7  /* app; a: K86_FAM_NORMAL, _BLOCKED or _ALWAYS; b: its minutes a day */
+#define K86_FAMCTL_LOCK_NOW  8  /* a: 1 or 0 */
+#define K86_FAMCTL_BONUS     9  /* a: minutes more (0: take it back); ends lock now */
+#define K86_FAM_NORMAL       0  /* mode */
+#define K86_FAM_BLOCKED      1
+#define K86_FAM_ALWAYS       2
+#define K86_FAM_FREE         0  /* locked, reason: why something may not be used */
+#define K86_FAM_LOCKNOW      1
+#define K86_FAM_BEDTIME      2
+#define K86_FAM_DAILY        3
+#define K86_FAM_BLOCK        4
+#define K86_FAM_APPTIME      5
+#define K86_FAM_GAMES        6
+struct k86_family_rule {
+    char name[32];
+    int32_t mode, limit_min;
+    int32_t game;                       /* 1: one of the games */
+    int32_t used_s;                     /* today */
+    int32_t reason;                     /* K86_FAM_*: why it may not run now */
+};
+struct k86_family_ctl {
+    int32_t op;
+    char pin[16], new_pin[16];
+    int32_t a, b, c, d;
+    char app[32];
+    /* filled in */
+    int32_t has_pin, on, wait_s;
+    int32_t locked;                     /* K86_FAM_*: why the whole phone is */
+    int32_t left_s;                     /* until it is, -1: nothing set to lock it */
+    int32_t date_known, weekday, minute;    /* weekday -1, minute -1: not known */
+    int32_t day_limit[7], bed_on[7], bed_start[7], bed_end[7];
+    int32_t games_limit, games_used_s, lock_now, bonus_s;
+    uint32_t session;                   /* moves on when the phone is locked or goes dark */
+    int32_t napps;
+    struct k86_family_rule rules[K86_FAMILY_APPS];
+};
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
 #define K86_TASK_SELF       2   /* ... it's the one asking */

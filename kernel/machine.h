@@ -42,6 +42,7 @@ int machine_plugged(void);
 /* LiteKern Go: a short buzz on the phone's vibrator, only in the Vibrate mode; nothing on a machine without one. */
 void machine_haptic(int ms);
 int machine_set_timezone(int zone);
+int machine_timezone(void);
 int machine_set_touchpad(int speed);
 
 /* The lights behind Back and Recents (LiteKern Go): 0 off, 1 always on, 2 on with a touch for 2 s.

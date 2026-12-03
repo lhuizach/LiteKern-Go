@@ -626,6 +626,11 @@ int machine_set_brightness(int percent)
     return err;
 }
 
+int machine_timezone(void)
+{
+    return zone;
+}
+
 int machine_set_timezone(int z)
 {
     if (z < 0 || z >= LKX_ZONES)

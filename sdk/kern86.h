@@ -252,6 +252,12 @@ static inline int k86_keylight(int mode)
     return k86_call(SYS_KEYLIGHT, (uintptr_t)mode, 0, 0, 0);
 }
 
+/* LiteKern Go: the family controls' rules (kernel/kern86_abi.h, SYS_FAMILY_CTL). */
+static inline int k86_family_ctl(struct k86_family_ctl *c)
+{
+    return k86_call(SYS_FAMILY_CTL, (uintptr_t)c, 0, 0, 0);
+}
+
 /* LiteKern Go: screen time, today and the last 7 days (kernel/kern86_abi.h, SYS_FAMILY). */
 static inline int k86_family(struct k86_family *out)
 {

@@ -38,6 +38,7 @@ static struct ui_list list;
 static char name[48] = "Galaxy A5";
 static struct wg_entry entry;
 static int editing, egg_taps, egg;
+static int setup_refused;               /* by the family controls */
 static int fresh;                       /* renaming, nothing typed yet: the first key replaces it */
 static uint32_t thumb[THUMB_W * THUMB_H];
 static int have_thumb;
@@ -180,6 +181,7 @@ void about_open(struct gfx_surface *canvas, const char *wallpaper)
     editing = 0;
     egg_taps = 0;
     egg = 0;
+    setup_refused = 0;
     about_phone_name();
     gather();
     have_thumb = wallpaper && wallpaper[0] && k86_wallpaper_thumb(wallpaper, thumb, THUMB_W, THUMB_H) == 0;
@@ -308,7 +310,8 @@ static void build(void)
     info("Right now", status, 3, -1, 0);
     ui_gap(&list);                      /* the first-run setup, to see it again */
     ui_add(&list, (struct ui_row){ .kind = UI_ACTION, .id = ID_SETUP, .label = "Run Setup Again",
-                                   .sub = "Nothing is reset" });
+                                   .sub = setup_refused ? "Locked while family controls are on" : "Nothing is reset",
+                                   .bad = setup_refused });
     ui_caption(&list, "Credits");
     struct gfx_rect box = ui_block(&list, 2 * UI_PAD + NCREDITS * credit_pitch() - 8);
     ui_target(&list, box, UI_NONE, draw_credits, 0);
@@ -350,8 +353,10 @@ static void chose(int id)
         }
     } else if (id == ID_SETUP) {
         k86_log("settings: run the setup again");
-        k86_setup_run();
-        return;
+        if (!k86_setup_run())
+            return;
+        k86_log("settings: setup refused: family controls are on");
+        setup_refused = 1;
     }
     about_draw();
 }

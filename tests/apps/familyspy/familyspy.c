@@ -85,6 +85,23 @@ int main(void)
         leak("renamed the LiteKern folder");
     if (!leaks)
         k86_log("familyspy: all refused");
+    static struct k86_family_ctl c;             /* the rules, without the parents' PIN */
+    static const int ops[] = { K86_FAMCTL_CHECK, K86_FAMCTL_SET_PIN, K86_FAMCTL_SET_ON, K86_FAMCTL_BONUS };
+    c.op = K86_FAMCTL_GET;
+    k86_family_ctl(&c);
+    if (c.on) {
+        for (int i = 0; i < 4; i++) {
+            c.op = ops[i];
+            c.pin[0] = '\0';
+            c.new_pin[0] = '1', c.new_pin[1] = '1', c.new_pin[2] = '1', c.new_pin[3] = '1', c.new_pin[4] = '1',
+            c.new_pin[5] = '1', c.new_pin[6] = '\0';
+            c.a = ops[i] == K86_FAMCTL_BONUS ? 60 : 0;
+            int err = k86_family_ctl(&c);
+            k86_logf("familyspy: change %d without the PIN: %d, controls %s", ops[i], err, c.on ? "on" : "OFF");
+        }
+        k86_logf("familyspy: time zone: %d", k86_timezone_set(0));
+        k86_logf("familyspy: setup: %d", k86_setup_run());
+    }
 wait:
     for (;;) {
         struct k86_event ev;

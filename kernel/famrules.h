@@ -1,0 +1,34 @@
+/* LiteKern Go: the family controls' rules (docs/FAMILY-PLAN.md, phase 2).
+ *
+ * The parents' limits: a daily screen time per weekday, a bedtime per weekday, a limit for one app
+ * or for the games together, apps blocked or always allowed, "lock now" and bonus time. They're
+ * kept in /LiteKern/family/ (rules.a and rules.b, in turn), with the parents' PIN as a salted
+ * hash, and they belong to the phone, not to a user. This only decides; the shell (kernel/
+ * desktop.c) closes apps and shows the "time's up" screen (kernel/famscreen.h), and the Family app
+ * shows and edits through SYS_FAMILY_CTL, which asks for the PIN for every change. */
+#ifndef LKX_FAMRULES_H
+#define LKX_FAMRULES_H
+
+#include <stdint.h>
+#include "kernel/kern86_abi.h"
+
+/* From family_poll(), once a counted second or more. secs: how many; in_use: the screen on,
+ * unlocked, no setup; front: the app in front, or 0. */
+void famrules_second(uint32_t secs, int in_use, const char *front);
+
+int famrules_on(void);                      /* a PIN is set and the controls are switched on */
+/* Why the whole phone is locked (K86_FAM_*), K86_FAM_FREE if it isn't. */
+int famrules_phone(void);
+/* Why this app may not run now, K86_FAM_FREE if it may. */
+int famrules_app(const char *name);
+/* The "time's up" screen's words for a reason; app may be 0 for the whole phone's. title and why:
+ * 64 bytes each. */
+void famrules_words(int reason, const char *app, char *title, char *why);
+/* The apps the "time's up" screen offers: Clock, Family and the ones always allowed. */
+int famrules_offered(const char *name);
+
+/* SYS_FAMILY_CTL. 0, or -EPERM (the PIN, or none set), -EBUSY (too many wrong PINs: c->wait_s),
+ * -EINVAL, or the disk's error. c comes back filled in either way. */
+int famrules_ctl(struct k86_family_ctl *c);
+
+#endif

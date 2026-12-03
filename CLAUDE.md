@@ -54,7 +54,7 @@ Accepted trade-offs: some parts will be buggy, and Android apps (APKs) will not 
 
 ## Development workflow
 
-1. PC desktop first: the shell runs on the PC (`make -f platform/Makefile run`, or headless for checks) at 720x1280 with the mouse as the touchscreen. `bash tools/check-app.sh NAME` (about a minute) and `bash tests/linux/test-linux.sh` (90 tests on 2 Dec 2026, about 20 minutes).
+1. PC desktop first: the shell runs on the PC (`make -f platform/Makefile run`, or headless for checks) at 720x1280 with the mouse as the touchscreen. `bash tools/check-app.sh NAME` (about a minute) and `bash tests/linux/test-linux.sh` (113 checks on 3 Dec 2026, about 25 minutes).
 2. The phone: `bash tools/push-app.sh NAME` puts one app on the running phone over ssh (lost at a restart); `bash tools/build-system.sh` then `phone/update-system.sh --write system` (owner's yes) makes a change permanent.
 3. QEMU (`qemu-system-aarch64`) was planned to catch ARM-only bugs and has not been needed.
 
@@ -154,7 +154,7 @@ His list, from the owner, 7 Nov 2026. Games are our own originals with our own n
 - **The drive over USB** (27 Nov 2026; works on the phone, owner confirmed; with a PIN set it is refused until the phone is unlocked): a third USB folder, "Phone", is the data disk. PC, `umtprd`, FUSE folder `/run/phone-drive` (`phone/tools/lkx-drivefs.c`), socket `/run/lkx-drive.sock`, the shell (`platform/drive.c`), so the shell stays the only writer of the disk. `/LiteKern` and the user's private paths are hidden; with a PIN set and the phone locked, everything is refused. Limits: plain ASCII names up to 63 characters, 64 MB a file; `umtprd` ignores write errors, so Windows may report success for a file that isn't there. Unverified on the phone: speed, how long the screen pauses during big copies. Test: `bash tests/drive/test.sh` (after `make -s -f platform/Makefile`).
 - **French characters**: the GUI font also has œ Œ Ÿ € ’ ‘ “ ” – — • and a "missing character" box as bytes 0x84 to 0x8F (`kernel/text.h`, with `text_byte`, `text_codepoint`, `text_utf8_next`). Only the GUI faces have them, not the clock faces. The keyboard has œ on a long press of o and € on e. R3lay shows and sends them.
 
-- **Family controls** (parental controls the parents asked for): planned only, `docs/FAMILY-PLAN.md`, with open decisions for the owner.
+- **Family controls** (parental controls the parents asked for): `docs/FAMILY-PLAN.md`; phases 1 and 2 are written up below.
 
 ## Work of 30 Nov 2026 (home spacing, lock screen battery, auto-lock, waking)
 
@@ -191,10 +191,20 @@ Plan and status: `docs/FAMILY-PLAN.md`. Built and tested on the PC (all 90 tests
 - Test hooks: `LKX_FAMILY_SPEED=N`, `LKX_FAMILY_WALL="T=YYYY-MM-DD HH:MM:SS;..."` (`platform/familyhost.c`). Tests: the "family:" block in `tests/linux/test-linux.sh`, `tests/linux/family-check.py`, `tests/apps/familyspy`.
 - Family took the 17th grid cell, so the home screen has a second page by default: `tests/linux/appslot.py` now says which page an app is on and `tap_app` swipes to it.
 
+## Work of 3 Dec 2026 (family controls, phase 2: limits)
+
+How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Built and tested on the PC only (all 113 checks pass, 3 Dec 2026): **not on the phone yet.**
+
+- `kernel/famrules.c` (the shell) holds the rules and the parents' PIN (salted SHA-256) in `/LiteKern/family/rules.a`/`rules.b`: lock now, bedtime and daily limit per weekday, per-app block / always open / daily limit, a limit for the games together, bonus time, warnings at 15, 5 and 1 minutes. `kernel/desktop.c` ("the family controls" section) closes apps the usual way and draws the "time's up" screen. `SYS_FAMILY_CTL` 55 (`k86_family_ctl`) takes the PIN with every change. While on, the time zone and Run Setup Again are locked.
+- The date after a restart is worked out from the RTC's counter plus a saved offset (`family_now`, a `clock` line in `usage.a`/`.b`); a counter that went back isn't trusted.
+- Forgotten PIN or a locked-up phone: `touch /run/lkx-family-reset` over ssh wipes the rules and PIN.
+- Test hooks: `LKX_FAMILY_COUNTER=N`, `LKX_FAMILY_RESET=PATH`, `tests/linux/family-rules.py` (puts rules on a disk image); tests: the "family rules:" and "family date:" checks.
+- Phase 3, asked for on 3 Dec 2026: an Android app for the parents (both on Android) that works from anywhere, so through a server (Supabase, its own project; nothing created yet).
+
 ## Next steps (updated 2 Dec 2026; the full list is `docs/FEATURES-PLAN.md`)
 
 - **GPU:** the Traffic Racer's 3D view now uses it through the `lkx-gld` helper (23 Nov 2026), and the browser draws on it. The owner wants the Adreno 306 working for real 3D (the Traffic Racer wants it). Earlier notes (23 Nov 2026): the Adreno 306 working for real 3D (the Traffic Racer wants it). Findings (23 Nov 2026): **the kernel side already works**: `adreno 1c00000.gpu` binds, `a300_pm4.fw`/`a300_pfp.fw` load, `/dev/dri/renderD128` exists. **Mesa works in the Alpine sandbox**: with `mesa-demos` installed, `EGL_PLATFORM=gbm eglinfo -B` shows freedreno, renderer FD307, OpenGL 3.1 (Mesa 24.2.8). **WebKit now draws on the GPU (23 Nov 2026)**: the old software path (`wpe_fdo_initialize_shm`) left WebKit on llvmpipe (compositor thread pinned at 99%). `lkx-webd` now makes an EGL display on renderD128 through GBM, gives it to `wpe_fdo_initialize_for_egl_display`, takes each frame as an EGLImage, draws it into a framebuffer (red/blue swapped) and reads it back into the frame file; it falls back to software by itself (`--shm` forces that). Needs `mesa-dev` (already in the sandbox) and the app no longer sets `LIBGL_ALWAYS_SOFTWARE`. `--bench` numbers: 49 fps GPU vs 34 software at 85%, 37 vs 25 at 100%: about +45%, not more, because page painting (Cairo) and the readback stay on the CPU. The app change is in the source, and the system has been rebuilt and written several times since (checked in the source, not looked at on the phone). Apps themselves still have no GL (CPU pixel buffer); a GL path for apps (Traffic Racer) is separate. Browser speed so far (23 Nov): scroll batching, ad filter, render at 85% (`/extras/web-scale`), `lkx-webd --bench` for fps (25 fps at 100%, 41 at 75%, 80 at 50%). Fallback if the GPU is a dead end: our own small software 3D renderer in the app (fixed point, half resolution, low-poly meshes).
-- **Test suite:** all 90 pass (2 Dec 2026; 62 on 30 Nov, then the family tests and the home-screen tests' paging fixes).
+- **Test suite:** all 113 pass (3 Dec 2026, with family phase 2; 90 on 2 Dec; 62 on 30 Nov, then the family tests and the home-screen tests' paging fixes).
 - **Traffic Racer is on the phone** (system written 23 Nov 2026) and the owner confirmed it works (23 Nov 2026).
 
 ## Open decisions
@@ -206,7 +216,7 @@ Plan and status: `docs/FAMILY-PLAN.md`. Built and tested on the PC (all 90 tests
 
 - **Before starting any new feature, read `docs/FEATURES-PLAN.md`.** It lists every upcoming feature with its status and what we're doing next. Update it when a feature changes state.
 - Email: `docs/EMAIL-PLAN.md`. Accounts (LiteAccount and Google sign-in): `docs/ACCOUNT-PLAN.md`. Both are planning only as of 28 Nov 2026.
-- Also: `docs/LITESUITE-PLAN.md`, `docs/SETTINGS-PLAN.md` (done), `docs/FAMILY-PLAN.md` (planned), `docs/LITECONNEKT.md`.
+- Also: `docs/LITESUITE-PLAN.md`, `docs/SETTINGS-PLAN.md` (done), `docs/FAMILY-PLAN.md` (phase 2 built on the PC), `docs/LITECONNEKT.md`.
 - `AGENTS.md` is only a short pointer to this file plus the safety rules: keep this file as the single source.
 
 ## Working style

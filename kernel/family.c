@@ -3,6 +3,7 @@
 #include "kernel/apps.h"
 #include "kernel/desktop.h"
 #include "kernel/errno.h"
+#include "kernel/famrules.h"
 #include "kernel/lockscreen.h"
 #include "kernel/machine.h"
 #include "kernel/printk.h"
@@ -48,6 +49,18 @@ static uint32_t seq;            /* of the last save: the newer of the two files 
 static int counting_now;
 static int warned_back;
 static char text[FILE_MAX];
+/* The date after a restart (docs/FAMILY-PLAN.md, "The phone's clock"): the phone's clock counts on
+ * while it is off but holds no date. While the date is known, the difference between it and the
+ * counter is saved with the counts; later the date is the counter plus that. A counter lower than
+ * the one saved has started again (the battery was out): then nothing is made of it. */
+#define PLAUSIBLE_S ((int64_t)PLAUSIBLE_KEY * 86400)
+#define SLACK_S 5
+struct anchor {
+    int set;
+    uint64_t offset, counter;   /* local seconds since 1970 = counter + offset; the counter when saved */
+};
+static struct anchor anchor;
+static int anchor_new;          /* worth saving at once */
 
 /* --- dates --- */
 
@@ -67,13 +80,43 @@ static int weekday_of(int32_t key)
     return w < 0 ? w + 7 : w;
 }
 
-static int32_t wall_key(void)
+static int64_t wall_seconds(void)
 {
     struct rtc_time t;
     if (family_host_wall(&t))
         return 0;
-    int32_t k = family_days(t.year, t.month, t.day);
-    return k > 0 ? k : 0;       /* a clock still at 1970 isn't a date */
+    int64_t s = (int64_t)family_days(t.year, t.month, t.day) * 86400 + t.hour * 3600 + t.minute * 60 + t.second;
+    return s > 0 ? s : 0;
+}
+
+int64_t family_now(void)
+{
+    int64_t wall = wall_seconds();
+    uint64_t counter = 0;
+    int counted = !family_host_counter(&counter);
+    if (wall >= PLAUSIBLE_S) {
+        if (counted && (uint64_t)wall > counter) {
+            uint64_t off = (uint64_t)wall - counter;
+            if (!anchor.set || off > anchor.offset + SLACK_S || off + SLACK_S < anchor.offset) {
+                anchor.offset = off;
+                anchor.set = 1;
+                anchor_new = 1;
+            }
+            anchor.counter = counter;
+        }
+        return wall;
+    }
+    if (!anchor.set || !counted)
+        return 0;
+    if (counter + SLACK_S < anchor.counter) {
+        kprintf("family: the clock's counter started again: the saved date isn't trusted\n");
+        anchor.set = 0;
+        anchor_new = 1;
+        return 0;
+    }
+    anchor.counter = counter;
+    int64_t s = (int64_t)(counter + anchor.offset);
+    return s >= PLAUSIBLE_S ? s : 0;
 }
 
 /* --- the days --- */
@@ -120,6 +163,32 @@ static const char *number(const char *p, uint32_t *v)
     return p;
 }
 
+static const char *number64(const char *p, uint64_t *v)
+{
+    uint64_t n = 0;
+    int any = 0;
+    while (*p >= '0' && *p <= '9' && n < 100000000000ull) {
+        n = n * 10 + (uint64_t)(*p++ - '0');
+        any = 1;
+    }
+    if (!any)
+        return 0;
+    *v = n;
+    return p;
+}
+
+static void put64(char *out, uint64_t v)
+{
+    char t[24];
+    int n = 0;
+    do
+        t[n++] = (char)('0' + (int)(v % 10));
+    while (v /= 10);
+    while (n)
+        *out++ = t[--n];
+    *out = '\0';
+}
+
 static int starts(const char *p, const char *w)
 {
     for (; *w; p++, w++)
@@ -129,8 +198,9 @@ static int starts(const char *p, const char *w)
 }
 
 /* One file's text into out[] (the days, the window set from the newest day in it). 1 if it is whole. */
-static int parse(const char *t, struct fday out[DAYS], uint32_t *seq_out)
+static int parse(const char *t, struct fday out[DAYS], uint32_t *seq_out, struct anchor *an)
 {
+    memset(an, 0, sizeof(*an));
     uint32_t latest = 0, sq = 0;
     int whole = 0;
     if (!starts(t, "family-usage 1\n"))
@@ -141,7 +211,10 @@ static int parse(const char *t, struct fday out[DAYS], uint32_t *seq_out)
             while (*eol && *eol != '\n')
                 eol++;
             uint32_t a = 0, b = 0;
-            if (starts(p, "seq ")) {
+            if (starts(p, "clock ")) {
+                const char *q = number64(p + 6, &an->offset);
+                an->set = q && *q == ' ' && number64(q + 1, &an->counter);
+            } else if (starts(p, "seq ")) {
                 if (number(p + 4, &a))
                     sq = a;
             } else if (starts(p, "day ")) {
@@ -197,7 +270,8 @@ static void load(void)
             continue;
         text[n] = '\0';
         uint32_t sq = 0;
-        if (!parse(text, tmp, &sq)) {
+        struct anchor an;
+        if (!parse(text, tmp, &sq, &an)) {
             kprintf("family: %s isn't whole, skipped\n", names[i]);
             continue;
         }
@@ -205,6 +279,7 @@ static void load(void)
             memcpy(cand, tmp, sizeof(cand));
             best = sq;
             found = 1;
+            anchor = an;
         }
     }
     if (found) {
@@ -221,6 +296,13 @@ static void save(void)
 {
     ksnprintf(text, FILE_MAX, "family-usage 1\nseq %u\n", (unsigned)(seq + 1));
     int n = (int)strlen(text);
+    if (anchor.set) {
+        char off[24], cnt[24];
+        put64(off, anchor.offset);
+        put64(cnt, anchor.counter);
+        ksnprintf(text + n, (uint32_t)(FILE_MAX - n), "clock %s %s\n", off, cnt);
+        n = (int)strlen(text);
+    }
     for (int i = 0; i < DAYS; i++) {
         if (!day[i].key)
             continue;
@@ -242,6 +324,7 @@ static void save(void)
     }
     seq++;
     dirty = 0;
+    anchor_new = 0;
     kprintf("family: saved day %d: %u s", (int)day[DAYS - 1].key, day[DAYS - 1].total);
     for (int a = 0; a < day[DAYS - 1].n; a++)
         kprintf(" [%s %u]", day[DAYS - 1].app[a].name, day[DAYS - 1].app[a].s);
@@ -284,12 +367,11 @@ static void add(uint32_t secs, const char *app)
 /* The date, if it has moved on. A date earlier than today's keeps today. */
 static void roll(void)
 {
-    int32_t k = wall_key();
+    int64_t now = family_now();
+    int32_t k = (int32_t)(now / 86400);
     int32_t cur = day[DAYS - 1].key;
-    if (!k)
-        return;
     if (k < PLAUSIBLE_KEY) {                /* no date to go by */
-        if (!cur) {
+        if (!cur && wall_seconds()) {
             set_window(PROVISIONAL_KEY);
             kprintf("family: no date yet: counting under a provisional day\n");
         }
@@ -346,15 +428,40 @@ void family_poll(void)
     uint32_t secs = dt / 1000;
     last_ms += secs * 1000;
     roll();
-    int on = day[DAYS - 1].key && desktop_started() && machine_screen_on() && !lockscreen_active() &&
-             !setup_active();
+    int in_use = desktop_started() && machine_screen_on() && !lockscreen_active() && !setup_active() &&
+                 !desktop_family_screen();           /* looking at "time's up" isn't use */
+    int on = day[DAYS - 1].key && in_use;
     if (on && secs)
         add(secs, front_app());
+    famrules_second(secs, in_use, front_app());
     if (counting_now && !on && dirty)
         save();
     counting_now = on;
-    if (dirty && now - saved_ms >= SAVE_MS)
+    if (anchor_new && seq && day[DAYS - 1].key)
         save();
+    else if ((dirty || anchor_new) && day[DAYS - 1].key && now - saved_ms >= SAVE_MS)
+        save();
+}
+
+/* --- for the rules --- */
+
+int32_t family_today_key(void)
+{
+    return day[DAYS - 1].key;
+}
+
+uint32_t family_today_total(void)
+{
+    return day[DAYS - 1].total;
+}
+
+uint32_t family_today_app(const char *name)
+{
+    const struct fday *t = &day[DAYS - 1];
+    for (int i = 0; i < t->n; i++)
+        if (!strcmp(t->app[i].name, name))
+            return t->app[i].s;
+    return 0;
 }
 
 /* --- the report --- */

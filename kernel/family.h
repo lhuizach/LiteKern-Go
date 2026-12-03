@@ -1,4 +1,4 @@
-/* LiteKern Go: family controls, phase 1 (docs/FAMILY-PLAN.md): the screen time count.
+/* LiteKern Go: family controls (docs/FAMILY-PLAN.md): the screen time count and the date.
  *
  * The shell counts, the Family app only shows. Once a second, while the screen is on and the phone
  * is unlocked (and the first-run setup isn't showing), one second is added to today's total and to
@@ -13,8 +13,8 @@
  * new, and when the phone stops being in use. No app can read or write those files (kernel/
  * settings.h: settings_private); the report goes through SYS_FAMILY.
  *
- * Nothing here blocks anything. Test hooks: platform/familyhost.c (LKX_FAMILY_SPEED,
- * LKX_FAMILY_WALL). */
+ * The limits are kernel/famrules.h's. Test hooks: platform/familyhost.c (LKX_FAMILY_SPEED,
+ * LKX_FAMILY_WALL, LKX_FAMILY_COUNTER). */
 #ifndef LKX_FAMILY_H
 #define LKX_FAMILY_H
 
@@ -27,6 +27,20 @@ void family_poll(void);
 
 /* SYS_FAMILY. 0. */
 int family_report(struct k86_family *out);
+
+/* For the rules (kernel/famrules.h). The date and time here, in local seconds since 1970: the
+ * wall clock's, or, while that has no date, worked out from the clock's counter; 0 if neither. */
+int64_t family_now(void);
+int32_t family_today_key(void);             /* the day the count is on, 0: none yet */
+uint32_t family_today_total(void);          /* seconds */
+uint32_t family_today_app(const char *name);
+
+/* The clock's counter in seconds (the phone's RTC, which runs on while it is off): 0, or -1. */
+int family_host_counter(uint64_t *seconds);
+
+/* 1 once, when the owner has asked from outside (over ssh) for the parents' controls to be wiped:
+ * a forgotten PIN, or a fault that locks the phone. */
+int family_host_reset(void);
 
 /* The shell's own time, in ms, for counting: the uptime clock (platform/familyhost.c may scale it
  * for tests), and the local wall clock (0, or -1 with no clock). */

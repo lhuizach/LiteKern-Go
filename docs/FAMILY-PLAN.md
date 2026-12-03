@@ -69,6 +69,8 @@ The plan asked whether the phone keeps the time while off. Short answer: **it ke
 
 ## Remote control (phase 3)
 
+**Asked for (3 Dec 2026):** the parents want an Android app (an APK) on their own phone that connects to his phone, to see the screen time and change the rules. The plan below said a web page; an APK can be that same page in an app shell (as R3lay is, with Capacitor). **Decided (owner, 3 Dec 2026): it works from anywhere**, so it goes through a server (Supabase in its own project, as offered with that choice; nothing is created yet). **Both parents are on Android (owner, 3 Dec 2026)**, so an APK covers both. The owner says their Supabase has 500 MB of storage (3 Dec), and asks to be told when to create the project: **at the start of phase 3, not before.**
+
 - **Parents:** a web page they open on their own phones and add to the home screen. No app store needed, Android or iPhone.
 - **Server:** Supabase, which R3lay already uses. Its own project, separate from R3lay's.
 - **Phone:** checks every minute or so on Wi-Fi: takes new rules, sends usage totals and "ask for more time" requests.
@@ -91,8 +93,30 @@ Each ends with PC tests passing, then a push to the phone with the owner's yes. 
    - Test hooks (PC only): `LKX_FAMILY_SPEED=N` (counting clock N times faster), `LKX_FAMILY_WALL="T=YYYY-MM-DD HH:MM:SS;T=..."` (a scripted date, which may go backwards; `platform/familyhost.c`). Tests: the "family:" block in `tests/linux/test-linux.sh` with `tests/linux/family-check.py`, and `tests/apps/familyspy`.
    - **Unverified on the phone:** everything: that the count follows real use, the save cost on the FAT data disk each minute, the app's look on the real screen, the first start with no earlier count. Limits: the day is the phone's local date; per-app time is by app name; 32 apps and 7 days are kept; screen-on time under a game steered by tilt counts like any other.
 2. **Limits on the phone.** Parent PIN, daily limit, bedtime, app limits, block, lock now, bonus time, the time's-up screen, and the table of tricks above. Parents use it by typing their PIN on his phone.
+   **Phase 2 status (3 Dec 2026): built and tested on the PC. Not on the phone.** How it works and what it doesn't do: "Phase 2 as built" below.
 3. **From the parents' phones.** The server, the web page, sync, requests.
 4. **Website rules.** `lkx-webd` already blocks ad hosts, so it's the place for this. Covers the Browser only; R3lay and other online apps are controlled by blocking or limiting them.
+
+## Phase 2 as built (3 Dec 2026)
+
+- **Where:** `kernel/famrules.c` decides (rules, PIN, warnings), `kernel/desktop.c` carries it out (closes apps, the "time's up" screen), `kernel/family.c` counts and works out the date. `apps/family` shows and edits through `SYS_FAMILY_CTL` (55), which takes the PIN with every change.
+- **Setting up:** Family > Parent controls > a PIN of 6 to 12 digits, twice. That switches the controls on. **Until a PIN is set, whoever holds the phone can set one**, so a parent should do it first.
+- **PIN:** kept as a salted SHA-256 (20000 rounds) in `/LiteKern/family/rules.a`/`rules.b`. After 3 wrong ones there is a wait of 30 s, doubling to 15 minutes, kept through restarts. The Family app forgets the PIN on leaving the parents' pages, when it isn't in front, when the phone locks and after 2 minutes alone.
+- **Whole-phone locks:** lock now, bedtime, daily limit. Usable then: Clock, Family, apps marked "Always open". Everything else is closed (music too) and the "time's up" screen stands where the home screen was, with those apps and a Parent button. Power and volume work.
+- **One app:** Blocked, or its own daily limit, or the games together (Brickfit, Snake, Stackfall, Melon Knife, Traffic Racer, Blocksmith: a list in `famrules.c`). It is closed or refused, with the reason and OK.
+- **Warnings:** a pop-up and a notification at 15, 5 and 1 minutes.
+- **Daily limit** is the whole day's screen time (any app, the home screen too). Time spent looking at the "time's up" screen isn't counted.
+- **Bonus time** (15, 30, 60 minutes) lifts the daily limit and bedtime and ends "lock now". It is used up only while it is what keeps the phone open, and ends with the day or with the bedtime it was given in. It doesn't lift one app's limit or a block.
+- **Locked while the controls are on:** the time zone (Settings is refused, and a change made some other way is put back) and Run Setup Again. Turning the controls off (rules and PIN are kept) opens both.
+- **The date after a restart:** saved with the counts as "date minus the clock's counter". With no date, it is worked out from the counter. A counter lower than the saved one isn't trusted.
+
+Limits, known:
+
+- **No torch:** the flashlight tile does nothing on our system yet, so "Clock, the torch and power off" is Clock and power off (and Family).
+- **Battery out or flat:** if the counter starts again, there is no date until the phone has been online. Bedtime can't apply until then; the count stays on the newest saved day, so a used-up daily limit stays used up (a parent can give bonus time).
+- A clock change for summer time while offline puts the worked-out time an hour off until the phone is online.
+- New apps from a system update start out allowed.
+- Not covered, as before: a PC with this project, lk2nd, or the owner's ssh key.
 
 ## Decided (owner, 3 Dec 2026)
 
@@ -103,9 +127,9 @@ Each ends with PC tests passing, then a push to the phone with the owner's yes. 
 
 ## To decide
 
-1. **Is it fine to use Supabase (a new project)?** Only needed for phase 3.
+Nothing open. (Phase 3's server and the parents' APK: settled 3 Dec, see "Remote control".)
 
 ## If something goes wrong
 
-- Forgotten parent PIN: a reset from the parents' page (phase 3), or the owner over ssh.
+- Forgotten parent PIN: a reset from the parents' app (phase 3), or the owner over ssh: `touch /run/lkx-family-reset` on the phone wipes the PIN and every rule within a second (the screen time counts stay).
 - A bug that locks the phone for good: the lock screen always allows power off, and the owner can turn controls off over ssh. Because the system is in RAM, ssh must keep working while locked.

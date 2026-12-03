@@ -1,5 +1,7 @@
 /* LiteKern X — the shell: top bar, dock, app menu, windows' animations, and
  * the compositor that puts it all on screen (see kernel/desktop.h). */
+#include "kernel/famrules.h"
+#include "kernel/setup.h"
 #include "kernel/desktop.h"
 #include "kernel/loader.h"
 #include "kernel/text.h"
@@ -167,6 +169,12 @@ static void draw_volume(void);
 static int volume;
 static void draw_toast(void);
 static int edit_zoomed(void);           /* home edit mode: the page is a card (see "home edit mode") */
+static int fs_on;                       /* the family controls' "time's up" screen (see its section) */
+static void fs_draw(void);
+static void fs_pointer(int x, int y, int down, int up);
+static int fs_key(const struct key_event *k);
+static int fs_refuse(int i);
+static void family_enforce(void);
 static void draw_edit(void);
 static void edit_note_flush(uint32_t ms);
 /* The cover screen (a fake failing boot, from the control centre): over everything, and every key and touch is ignored. */
@@ -203,11 +211,15 @@ static void backdrop_take(int with_bar)
     struct gfx_view v = { backdrop(), 0, 0 };
     struct gfx_view *outer = V;
     V = &v;
-    wallpaper_draw(VS, 0, 0, 0);
-    if (home_shown())
-        draw_home();
-    else
-        wm_draw(VS, 0, 0);
+    if (fs_on) {
+        fs_draw();                      /* what's behind the power menu is what's showing */
+    } else {
+        wallpaper_draw(VS, 0, 0, 0);
+        if (home_shown())
+            draw_home();
+        else
+            wm_draw(VS, 0, 0);
+    }
     if (with_bar)
         draw_topbar();
     V = outer;
@@ -277,6 +289,16 @@ static void compose(struct gfx_rect r)
             panicscreen_draw_restart(VS, v.ox, v.oy);
         else
             panicscreen_draw(VS, v.ox, v.oy, uptime_ms());
+        V = outer;
+        return;
+    }
+    if (started && fs_on && !(bd_ok && (menu_open || menu_alpha > 0))) {
+        fs_draw();                      /* it stands in for the home screen and all that's on it */
+        draw_topbar();
+        draw_volume();
+        if (menu_open || menu_alpha > 0)
+            draw_menu();
+        draw_toast();
         V = outer;
         return;
     }
@@ -4701,6 +4723,8 @@ static int file_app = -1;                       /* ... and the app it's for */
 
 static void launch(int i, struct gfx_rect from)
 {
+    if (fs_refuse(i))                   /* the family controls say not now */
+        return;
     machine_ui_sound(UI_TAP);
     const struct app *a = &builtin_apps[i];
     struct wm_window *w = app_win[i];
@@ -6244,7 +6268,7 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
 
 void desktop_input_scroll(int x, int y, int notches)
 {
-    if (panic_on)
+    if (panic_on || fs_on)
         return;
     if (started && (menu_open || grid_open || hit_at(x, y).kind != H_NONE))
         return;                 /* the shell's own parts don't scroll */
@@ -6351,6 +6375,10 @@ void desktop_input_mouse(int x, int y, uint8_t buttons)
     int down = (buttons & MOUSE_LEFT) && !(last_buttons & MOUSE_LEFT);
     int up = !(buttons & MOUSE_LEFT) && (last_buttons & MOUSE_LEFT);
     last_buttons = buttons;
+    if (fs_on && !menu_open) {          /* the "time's up" screen: its buttons, and nothing under it */
+        fs_pointer(x, y, down, up);
+        return;
+    }
     track_peek(x, y);
     if (!wm_grabbed() && osk_pointer(x, y, buttons))
         return;                 /* the on-screen keyboard's */
@@ -6672,6 +6700,279 @@ static void fx_tick(void)
     }
 }
 
+/* --- the family controls: closing apps, and the "time's up" screen ------------------------------
+ *
+ * kernel/famrules.h decides; here it's carried out. An app that may not run is asked to close, the
+ * usual way, so it can save. While the whole phone is locked (bedtime, the daily limit, lock now)
+ * and no app that may run is in front, the "time's up" screen stands where the home screen would:
+ * why, when it ends, the apps still open to him, and a Parent button into the Family app. One
+ * app's own limit, or a blocked app, shows it once, with OK. Power and volume keep working. */
+#define FS_PARENT 100
+#define FS_OK     101
+#define FS_ICON   112
+#define FS_CELL_W 168
+#define FS_CELL_H 184
+#define FS_GRID_Y 560
+static int fs_app = -1;                 /* the app it's about; -1: the whole phone */
+static int fs_reason;
+static int fs_press = -1;               /* the target under the finger */
+static char fs_title[64], fs_why[64];
+static uint8_t fs_closing[APPS_MAX];
+
+int desktop_family_screen(void)
+{
+    return fs_on;
+}
+
+void desktop_family_warn(const char *line)
+{
+    static char kept[64];
+    const struct app *a = 0;
+    for (int i = 0; i < builtin_app_count; i++)
+        if (!strcmp(builtin_apps[i].name, "Family"))
+            a = &builtin_apps[i];
+    int n = 0;
+    for (; line[n] && n < (int)sizeof(kept) - 1; n++)
+        kept[n] = line[n];
+    kept[n] = '\0';
+    desktop_notify(a, "Screen time", kept);
+    show_toast(kept);
+    shell_flush();
+}
+
+static void fs_show(int app, int reason)
+{
+    menu_set(0);
+    set_grid(0);
+    sw_set(0);
+    qs_set(0, 1);
+    if (drw_shown())
+        drw_set(0);
+    edit_exit();
+    fold_open_id = -1;
+    qs_finger = QF_NONE;
+    qs_held = -1;
+    hold_since = 0;
+    home_down_ms = 0;
+    home_held = 0;
+    fs_app = app;
+    fs_reason = reason;
+    fs_press = -1;
+    fs_on = 1;
+    famrules_words(reason, app >= 0 ? builtin_apps[app].name : 0, fs_title, fs_why);
+    char plain[64];                     /* the log is plain ASCII */
+    for (int i = 0; i < 64; i++)
+        plain[i] = fs_title[i] == TEXT_RSQUO[0] ? '\'' : fs_title[i];
+    kprintf("family: screen: %s\n", plain);
+    damage_all();
+    shell_flush();
+}
+
+static void fs_hide(void)
+{
+    if (!fs_on)
+        return;
+    fs_on = 0;
+    fs_press = -1;
+    kprintf("family: screen gone\n");
+    damage_all();
+    shell_flush();
+}
+
+/* The k'th app offered on the screen, or -1. */
+static int fs_offered(int k)
+{
+    for (int i = 0; i < builtin_app_count; i++)
+        if (famrules_offered(builtin_apps[i].name) && !k--)
+            return i;
+    return -1;
+}
+
+static struct gfx_rect fs_rect(int id)
+{
+    int w = S()->w, h = S()->h;
+    if (id == FS_PARENT)
+        return (struct gfx_rect){ 48, h - 288, w - 96, 112 };
+    if (id == FS_OK)
+        return (struct gfx_rect){ 48, h - 424, w - 96, 112 };
+    return (struct gfx_rect){ (w - 4 * FS_CELL_W) / 2 + id % 4 * FS_CELL_W, FS_GRID_Y + id / 4 * FS_CELL_H,
+                              FS_CELL_W, FS_CELL_H };
+}
+
+static void fs_line(int y, const char *s, enum text_style st, uint32_t colour)
+{
+    int room = S()->w - 64, w = text_width(s, st);
+    if (w > room)
+        w = room;
+    text_draw_fit(VS, VX((S()->w - w) / 2), VY(y), s, room, st, colour);
+}
+
+static void fs_button(int id, const char *label, int strong)
+{
+    struct gfx_rect r = fs_rect(id);
+    uint32_t back = strong ? theme_get()->accent_bg : 0x303038;
+    if (fs_press == id)
+        back = 0x55555f;
+    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, back);
+    text_draw(VS, VX(r.x + (r.w - text_width(label, TEXT_BOLD)) / 2), VY(r.y + (r.h - text_height(TEXT_BOLD)) / 2),
+              label, TEXT_BOLD, SHELL_FG);
+}
+
+static void fs_draw(void)
+{
+    gfx_fill_rect(VS, VX(0), VY(0), S()->w, S()->h, 0x141418);
+    fs_line(220, fs_title, text_width(fs_title, TEXT_LARGE) <= S()->w - 64 ? TEXT_LARGE : TEXT_HEADING, SHELL_FG);
+    fs_line(330, fs_why, TEXT_BODY, 0xc8c8d0);
+    if (fs_app < 0) {
+        fs_line(FS_GRID_Y - 64, "Still open to you", TEXT_SMALL, 0x9a9aa4);
+        for (int k = 0; k < 8; k++) {
+            int i = fs_offered(k);
+            if (i < 0)
+                break;
+            struct gfx_rect r = fs_rect(k);
+            if (fs_press == k)
+                gfx_fill_round_rect(VS, VX(r.x + 8), VY(r.y), r.w - 16, r.h - 8, 24, 0x303038);
+            draw_icon(&builtin_apps[i], (struct gfx_rect){ r.x + (r.w - FS_ICON) / 2, r.y + 12, FS_ICON, FS_ICON }, 255);
+            int w = text_width(builtin_apps[i].name, TEXT_SMALL);
+            if (w > r.w - 16)
+                w = r.w - 16;
+            text_draw_fit(VS, VX(r.x + (r.w - w) / 2), VY(r.y + FS_ICON + 28), builtin_apps[i].name, r.w - 16,
+                          TEXT_SMALL, SHELL_FG);
+        }
+    } else {
+        fs_button(FS_OK, "OK", 1);
+    }
+    fs_button(FS_PARENT, "Parent", fs_app < 0);
+    fs_line(S()->h - 112, "Hold Power to switch the phone off.", TEXT_SMALL, 0x76767f);
+}
+
+static int fs_at(int x, int y)
+{
+    int ids[10], n = 0;
+    ids[n++] = FS_PARENT;
+    if (fs_app >= 0)
+        ids[n++] = FS_OK;
+    else
+        for (int k = 0; k < 8 && fs_offered(k) >= 0; k++)
+            ids[n++] = k;
+    for (int i = 0; i < n; i++) {
+        struct gfx_rect r = fs_rect(ids[i]);
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            return ids[i];
+    }
+    return -1;
+}
+
+static void fs_pointer(int x, int y, int down, int up)
+{
+    int at = fs_at(x, y);
+    if (down) {
+        fs_press = at;
+    } else if (up) {
+        int hit = fs_press >= 0 && fs_press == at ? at : -1;
+        fs_press = -1;
+        if (hit == FS_OK) {
+            fs_hide();
+        } else if (hit == FS_PARENT) {
+            struct k86_open_request r;
+            memset(&r, 0, sizeof(r));
+            memcpy(r.name, "parent", 7);
+            kprintf("family: screen: Parent\n");
+            if (fs_app >= 0)
+                fs_hide();
+            desktop_open_with("Family", &r);
+        } else if (hit >= 0) {
+            int i = fs_offered(hit);
+            if (i >= 0)
+                launch(i, fs_rect(hit));
+        }
+    } else if (fs_press >= 0 && fs_press != at) {
+        fs_press = -1;
+    } else {
+        return;
+    }
+    damage_all();
+    shell_flush();
+}
+
+/* Home, Back and Recent apps while it shows: nothing to go to, but OK's. 1 if taken. */
+static int fs_key(const struct key_event *k)
+{
+    if (k->key != KEY_PHONE_HOME && k->key != KEY_PHONE_BACK && k->key != KEY_PHONE_RECENTS)
+        return 0;
+    if (!k->pressed)
+        return 1;
+    if (menu_open)
+        menu_set(0);
+    else if (fs_app >= 0 && k->key != KEY_PHONE_RECENTS)
+        fs_hide();
+    shell_flush();
+    return 1;
+}
+
+/* An app is about to open (or come back): 1 if it may not, with the screen up to say why. */
+static int fs_refuse(int i)
+{
+    int why = famrules_app(builtin_apps[i].name);
+    if (!why) {
+        if (fs_on) {                    /* it's allowed: out of the way of its opening */
+            fs_on = 0;
+            damage_all();
+        }
+        return 0;
+    }
+    kprintf("family: %s refused\n", builtin_apps[i].name);
+    int phone = famrules_phone();
+    fs_show(phone ? -1 : i, phone ? phone : why);
+    return 1;
+}
+
+/* The window in front, unless it's one being closed. */
+static struct wm_window *fs_front(void)
+{
+    struct wm_window *w = wm_top_visible();
+    for (int i = 0; w && i < builtin_app_count; i++)
+        if (app_win[i] == w && fs_closing[i])
+            return 0;
+    return w;
+}
+
+static void family_enforce(void)
+{
+    if (setup_active()) {               /* the setup has the screen; nothing to open from it */
+        fs_hide();
+        return;
+    }
+    for (int i = 0; i < builtin_app_count; i++) {
+        struct wm_window *w = app_win[i];
+        if (!w) {
+            fs_closing[i] = 0;
+            continue;
+        }
+        int why = fs_closing[i] ? 0 : famrules_app(builtin_apps[i].name);
+        if (!why)
+            continue;
+        int front = w == wm_top_visible();
+        kprintf("family: closing %s\n", builtin_apps[i].name);
+        fs_closing[i] = 1;
+        wm_set_hidden(w, 1);            /* out of sight at once; it still gets to save */
+        quiet_add(w);
+        sw_forget(w);
+        wm_request_close(w);
+        damage_all();
+        if (front && !famrules_phone())
+            fs_show(i, why);
+        shell_flush();
+    }
+    int phone = famrules_phone();
+    if (phone && !fs_front()) {
+        if (!fs_on || fs_app >= 0 || fs_reason != phone)
+            fs_show(-1, phone);
+    } else if (fs_on && (fs_app < 0 || !famrules_app(builtin_apps[fs_app].name))) {
+        fs_hide();                      /* unlocked, or an app that may run came up */
+    }
+}
+
 /* --- the cover screen -------------------------------------------------------------------------- */
 
 #define PANIC_HOLD_MS 1200              /* Power held this long ends it, like a restart */
@@ -6780,6 +7081,8 @@ static int phone_key(const struct key_event *k)
         }
         return 1;
     }
+    if (fs_on && fs_key(k))
+        return 1;
     if (k->key == KEY_PHONE_HOME) {
         if (k->pressed && !home_down_ms) {
             home_down_ms = uptime_ms() | 1;
@@ -6916,6 +7219,8 @@ int desktop_input_key(const struct key_event *k)
         return 1;
     if (k->key & KEY_PHONE)
         return phone_key(k);
+    if (fs_on && !menu_open)
+        return 1;
     /* Super+L locks, as in GNOME and Windows. */
     static int super;
     if (k->key == KEY_LSUPER || k->key == KEY_RSUPER) {
@@ -6978,6 +7283,7 @@ void desktop_tick(void)
     if (!started)
         return;
     panic_tick();
+    family_enforce();
     loader_tick(uptime_ms());
     if (open_later >= 0) {
         int i = open_later;
