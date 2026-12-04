@@ -79,6 +79,27 @@ The plan asked whether the phone keeps the time while off. Short answer: **it ke
 - **To check before building:** the free plan's limits (for example pausing an unused project), and where the page is hosted. Creating the project and accounts is the owner's or parents' job.
 - A server outage never unlocks or bricks the phone: it carries on with the last rules.
 
+### Phase 3, started 4 Dec 2026
+
+Decided (owner, 4 Dec 2026):
+
+- **Linking:** each parent makes their own email and password sign-in in the app, then types a one-time code that his phone shows behind the parent PIN.
+- **"Ask for more time":** a pop-up on the parents' phones. This needs a Google Firebase project for the push messages, as well as Supabase (the owner's or parents' to create, at step 5).
+
+Checked 4 Dec 2026:
+
+- The owner's Supabase organisation is on the Free plan with one project (R3lay's), so there is room for one more: the Free plan allows 2 active projects, 500 MB of database, and pauses a project after a week with too little activity (Supabase's pricing page and FAQ, found by search). The phone checking in should keep it awake; if it is off or away from Wi-Fi for a week, the project pauses and is restored by hand from the dashboard. Unverified: that the check-ins count as enough activity.
+- The PC has no Android build tools (no Java, Android SDK or Gradle, on Windows or in WSL). Building the APK needs them downloaded, and Google's SDK terms accepted by the owner.
+- The phone can talk https from C the way R3lay does (libcurl, in every image).
+
+Steps:
+
+1. **Server:** tables and row rules in the new project; tests that try to cheat with the phone's key.
+2. **Phone:** linking screen behind the parent PIN, and a sync helper (rules down; usage, requests and last check-in up). The shell still decides and enforces.
+3. **Parents' page:** sign in, link, see, change, lock now, bonus time. Tried on the PC in a browser first.
+4. **APK:** that page wrapped for Android.
+5. **Pop-ups:** Firebase, and a server function that sends the message when a request arrives.
+
 ## Phases
 
 Each ends with PC tests passing, then a push to the phone with the owner's yes. PC tests need a way to speed up or set the clock.
