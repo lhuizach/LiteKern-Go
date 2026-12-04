@@ -51,7 +51,7 @@ port = int(opt[opt.index("--port") + 1]) if "--port" in opt else 0
 # the parents' side
 state, seen_at, history, requests, users = None, None, [], [], {}
 made = len(commands)
-TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
+TYPES = {".html": "text/html", ".ttf": "font/ttf", ".js": "text/javascript", ".css": "text/css"}
 
 
 def now():
@@ -83,7 +83,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/") or "index.html"
-        if not page or "/" in name or name.startswith("."):
+        if not page or ".." in name or name.startswith(".") or name.count("/") > name.startswith("fonts/"):
             return self.reply(404, {})
         if name == "config.js":
             data = ('window.FAMILY_CONFIG = { url: "http://127.0.0.1:%d", key: "test-public-key" };\n'

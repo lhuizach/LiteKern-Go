@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src https: http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
@@ -13,9 +13,11 @@
 <body>
 <header id="top"></header>
 <main id="page"></main>
-<div id="toast" role="status" hidden></div>
-<nav id="tabs" hidden></nav>
+<nav id="tabs" aria-label="Pages" hidden></nav>
+<dialog id="sheet"></dialog>
+<div id="toast" class="glass" role="status" hidden></div>
 <script src="config.js"></script>
+<script src="icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
