@@ -163,7 +163,7 @@ Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec
 **Steps** (each one thing, tried before the next):
 
 1. Install the build tools.
-   **Partly done 4 Dec (owner's yes):** in `C:\Users\User\android-tools\` (no installer, no admin; `dl\` keeps the zips): Microsoft OpenJDK 17.0.21.1 (`jdk\jdk-17.0.21.1+2`, 179 MB, checksum matched, `java.exe` signed by Microsoft) and Gradle 9.6.0 (`gradle\gradle-9.6.0`, 134 MB, checksum matched, no detections on VirusTotal). Both run. Left: `commandlinetools-win_latest.zip` (141.5 MB), which Google's page gives only after agreeing to the Android SDK licence, then the SDK packages (their licences too).
+   **Partly done 4 Dec (owner's yes):** in `C:\Users\User\android-tools\` (no installer, no admin; `dl\` keeps the zips): Microsoft OpenJDK 17.0.21.1 (`jdk\jdk-17.0.21.1+2`, 179 MB, checksum matched, `java.exe` signed by Microsoft) and Gradle 9.6.0 (`gradle\gradle-9.6.0`, 134 MB, checksum matched, no detections on VirusTotal). Both run; Windows Defender found no threats in `dl\`. Left: `commandlinetools-win_latest.zip` (141.5 MB), which Google's page gives only after agreeing to the Android SDK licence, then the SDK packages (their licences too).
 2. The app shows the page, tried against the made-up server. Needs somewhere to run it: one of the parents' phones (or another Android phone) on USB, or Google's emulator (another large download).
 3. Back button, edges, icon; then against the real server.
 4. Signing key, a release build, installed on both parents' phones. Then turn "Allow new users to sign up" off.
