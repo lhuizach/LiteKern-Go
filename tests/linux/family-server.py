@@ -78,8 +78,22 @@ class H(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        self.cors()
         self.end_headers()
         self.wfile.write(data)
+
+    # The Android app's page has an address of its own, so its calls come from elsewhere (as to the real server).
+    def cors(self):
+        if self.headers.get("Origin"):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "apikey, authorization, content-type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.cors()
+        self.end_headers()
 
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/") or "index.html"

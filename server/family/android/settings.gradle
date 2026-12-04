@@ -1,0 +1,16 @@
+// Go Family: the parents' Android app. Build it with tools/build-family-app.sh.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "GoFamily"
+include ":app"

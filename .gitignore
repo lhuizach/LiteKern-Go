@@ -29,3 +29,11 @@ build-target-phone/
 # Family controls server: its address and public key (server/family/family.conf.example)
 /server/family/family.conf
 /server/family/app/config.js
+
+# The parents' Android app: build output and the page copied in by tools/build-family-app.sh
+/server/family/android/.gradle/
+/server/family/android/build/
+/server/family/android/app/build/
+/server/family/android/app/src/main/assets/
+/server/family/android/app/src/debug/assets/
+/server/family/android/local.properties

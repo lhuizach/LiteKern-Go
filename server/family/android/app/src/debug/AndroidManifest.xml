@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test build only: may talk plain http to 127.0.0.1, for the made-up server on the PC (adb reverse). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:label="Go Family test"
+        android:networkSecurityConfig="@xml/test_network"
+        tools:replace="android:label" />
+</manifest>

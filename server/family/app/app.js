@@ -681,6 +681,24 @@ function draw() {
     }, icon(v === "home" ? "today" : v), t)));
 }
 
+// The Android app's Back button: closes or goes back a step; false when there's nowhere left to go.
+function goBack() {
+    if (sheet().open)
+        closeSheet();
+    else if (session && adding)
+        adding = false;
+    else if (!session && creating)
+        creating = false;
+    else if (session && view !== "home") {
+        view = "home";
+        shownDay = -1;
+        window.scrollTo(0, 0);
+    } else
+        return false;
+    draw();
+    return true;
+}
+
 sheet().addEventListener("click", (e) => {           // a tap beside the sheet closes it
     const r = sheet().getBoundingClientRect();
     if (e.target === sheet() && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right || e.clientY > r.bottom))
