@@ -93,7 +93,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 |---|---|---|
 | Family controls phase 1: Activity (screen time per app, last 7 days; blocks nothing) | Done (owner, 2 Dec: it all works after a restart) | See `docs/FAMILY-PLAN.md`. |
 | Family controls phase 2: parent PIN, daily limit, bedtime, app and games limits, block, lock now, bonus time, "2 more minutes" once a day for each limit | Done (owner, 3 Dec: all works) | None. See `docs/FAMILY-PLAN.md`. |
-| Family controls phase 3: the parents' Android app, working from anywhere | Planned, decisions made 4 Dec (sign-in plus a code; pop-up for requests) | Owner to create the new Supabase project, then the server tables. Needs a new Supabase project (the owner's or parents' to create); check the free plan's limits first. |
+| Family controls phase 3: the parents' Android app, working from anywhere | In progress (decisions 4 Dec: sign-in plus a code; pop-up for requests) | Step 1, the server, is done and tested (4 Dec). Next: the phone's linking screen and sync. See `docs/FAMILY-PLAN.md`. |
 | Family controls phase 4: website rules | Planned | Not started. |
 
 ## Stock restore

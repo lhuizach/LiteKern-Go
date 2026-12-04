@@ -95,6 +95,10 @@ Checked 4 Dec 2026:
 Steps:
 
 1. **Server:** tables and row rules in the new project; tests that try to cheat with the phone's key.
+   **Done 4 Dec 2026** in the owner's new project (its own organisation, region eu-west-1). `server/family/schema.sql` is applied; `server/family/test.sql` reported 0 failed (it undoes itself; the project had no users or devices after). Over the web with only the public key: the parents' overview, a wrong phone secret and a direct table read were refused. The security advisor warns only that the ten functions can be called with the public key or by any signed-in user: that is how they are meant to be used, each checks who is asking.
+   - How it works: tables in a schema the API doesn't serve; the phone proves itself with a secret only it holds; parents sign in and see only a phone they linked with its 8-digit code (10 minutes, once; wrong guesses make a wait). The phone fetches parents' commands and reports back; the PIN never goes to the server.
+   - The address and public key are in `server/family/family.conf` (not in git). The connector in Claude covers the R3lay organisation only, so this project is reached with the Supabase CLI (`npx.cmd supabase db query --remote=<ref> --file ...`, the owner logged in).
+   - Not checked yet: whether new parents get the confirmation email on the free plan (before step 3).
 2. **Phone:** linking screen behind the parent PIN, and a sync helper (rules down; usage, requests and last check-in up). The shell still decides and enforces.
 3. **Parents' page:** sign in, link, see, change, lock now, bonus time. Tried on the PC in a browser first.
 4. **APK:** that page wrapped for Android.

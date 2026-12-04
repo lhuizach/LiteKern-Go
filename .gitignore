@@ -25,3 +25,6 @@ admin/
 
 phone-tools/
 build-target-phone/
+
+# Family controls server: its address and public key (server/family/family.conf.example)
+/server/family/family.conf
