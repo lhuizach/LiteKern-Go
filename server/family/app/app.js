@@ -640,6 +640,8 @@ function draw() {
     const tabs = document.getElementById("tabs");
     const put = (key, heading, under, ...children) => {
         page.className = key === shown ? "" : "enter";
+        if (key !== shown)
+            window.scrollTo(0, 0);      // a new page starts at its top, wherever the keyboard left the last one
         shown = key;
         top.replaceChildren(h("h1", null, heading), under || h("p", null));
         page.replaceChildren(...children.flat().filter(Boolean));
