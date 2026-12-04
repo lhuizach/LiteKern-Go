@@ -100,7 +100,7 @@ Steps:
    - The address and public key are in `server/family/family.conf` (not in git). The connector in Claude covers the R3lay organisation only, so this project is reached with the Supabase CLI (`npx.cmd supabase db query --remote=<ref> --file ...`, the owner logged in).
    - Not checked yet: whether new parents get the confirmation email on the free plan (before step 3).
 2. **Phone:** linking screen behind the parent PIN, and a sync helper (rules down; usage, requests and last check-in up). The shell still decides and enforces.
-   **Built and tested on the PC 4 Dec 2026, against a made-up server only; written to the phone's system the same day (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-04-before-family-phase3`). Not yet seen after a restart.** See "Phase 3 on the phone's side" below.
+   **Built and tested on the PC 4 Dec 2026, against a made-up server only; written to the phone's system the same day (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-04-before-family-phase3`). After a restart the owner got a linking code (4 Dec), so the phone reaches the real server.** See "Phase 3 on the phone's side" below.
 3. **Parents' page:** sign in, link, see, change, lock now, bonus time. Tried on the PC in a browser first.
 4. **APK:** that page wrapped for Android.
 5. **Pop-ups:** Firebase, and a server function that sends the message when a request arrives.
@@ -118,7 +118,7 @@ Limits and unverified:
 
 - Parents can only reach the phone while it is on and has Wi-Fi. With Wi-Fi off or airplane mode on (the brother can do both) changes and requests wait; the phone carries on with the rules it has.
 - Anyone who knows the parent PIN can link a phone of their own.
-- Never tried: the shell against the real server, anything on the phone (https from `lkx-famnet`, check-ins with the screen off, the cost in battery).
+- Seen on the phone against the real server: getting a linking code (4 Dec). Never tried: a parent linking, changes coming down, "Ask for time", check-ins with the screen off, the cost in battery.
 
 ## Phases
 
