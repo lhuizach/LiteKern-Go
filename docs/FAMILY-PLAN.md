@@ -102,7 +102,7 @@ Steps:
 2. **Phone:** linking screen behind the parent PIN, and a sync helper (rules down; usage, requests and last check-in up). The shell still decides and enforces.
    **Built and tested on the PC 4 Dec 2026, against a made-up server only; written to the phone's system the same day (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-04-before-family-phase3`). After a restart the owner got a linking code (4 Dec), so the phone reaches the real server.** See "Phase 3 on the phone's side" below.
 3. **Parents' page:** sign in, link, see, change, lock now, bonus time. Tried on the PC in a browser first.
-   **Built and tried 4 Dec 2026** in a browser on the PC, against the made-up server with the PC shell as the phone. **The owner then used it against the real server and their phone (4 Dec): it all worked, lock now included. The owner says it looks horrible and counts it as a beta: it needs a proper redesign before it goes into the app.** **Redesigned the same day** (tried on the PC only; the owner hasn't judged the new look yet). See "The parents' page" below.
+   **Built and tried 4 Dec 2026** in a browser on the PC, against the made-up server with the PC shell as the phone. **The owner then used it against the real server and their phone (4 Dec): it all worked, lock now included. The owner says it looks horrible and counts it as a beta: it needs a proper redesign before it goes into the app.** **Redesigned the same day** (tried on the PC only; the owner accepted the new look). See "The parents' page" below.
 4. **APK:** that page wrapped for Android.
 5. **Pop-ups:** Firebase, and a server function that sends the message when a request arrives.
 
@@ -132,6 +132,41 @@ Limits and unverified:
 - **Test server:** `tests/linux/family-server.py --linked --page server/family/app --port N` plays the parents' side too.
 
 **New parents' sign-ins on the real server** (settled 4 Dec: the owner turned "Confirm email" off; still to do: turn "Allow new users to sign up" off once both parents have sign-ins). Why: the project asked for the email address to be confirmed, and Supabase's built-in mailer only sends to the addresses of the project's own team (Supabase docs, "Custom SMTP"; read 4 Dec 2026). So a parent creating a sign-in would get no email. Choices: turn "Confirm email" off in the project (a linking code is still needed to see anything; but anyone with the public key could then make accounts, and password reset emails still wouldn't arrive), or set up an own mail sender (custom SMTP, needs an account with a mail service), or the owner makes the two sign-ins in the dashboard, marked confirmed.
+
+### The Android app: plan (4 Dec 2026)
+
+Nothing here is built. The owner accepted the new look and asked for the plan (4 Dec).
+
+**What it is:** a small app of our own ("Go Family"), Java, one screen holding a WebView that shows the page's files from inside the APK. Nothing is hosted. No Capacitor or other framework: the page needs nothing from one, and pop-ups need only Firebase's own library.
+
+- The files are served to the WebView from a made-up https address inside the app, so the page's `default-src 'self'` rule and its saved sign-in work as in a browser. Only that address can be opened; everything else is refused. The only traffic out is to the family server.
+- The build copies `server/family/app/` and makes `config.js` from `server/family/family.conf`, as `tools/family-page.sh` does.
+- Android things to add: the Back button closes a sheet, then goes to Today, then leaves; the page kept clear of the status and navigation bars; an icon; the phone's light or dark setting followed.
+- Permissions: internet only (notifications at step 5). App backup off, so the saved sign-in isn't copied to a Google backup. Plain http refused (a test build may allow the PC's test server).
+- Oldest Android: 8 (proposed). The parents' phones and their Android versions aren't known yet.
+
+**Build tools** (none on this PC: no Java, Android SDK, Gradle or adb; 275 GB free). Native Windows, outside the repo:
+
+| What | From | Size |
+|---|---|---|
+| JDK 17 | Microsoft or Eclipse Temurin, through `winget` | not checked (about 200 MB, a guess) |
+| `commandlinetools-win_latest.zip` | developer.android.com/studio | not stated on the page |
+| SDK platform, build tools 36, platform tools | Google, through those tools | not checked |
+| Gradle 9.6.0 and the Android Gradle plugin 9.5.3 | gradle.org, Google's Maven | not checked |
+
+Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec). Google's pages call the old `sdkmanager` deprecated in favour of the "Android CLI": use whichever the download gives. The Android SDK licence is the owner's to accept. Android Studio (1.5 GB) isn't needed.
+
+**Signing key:** made once on this PC, kept out of git (the repo is public) and backed up with the other things under "Not in git". Without it an update can't be installed over the app: it would have to be removed and signed in again.
+
+**Google's developer verification** (developer.android.com/developer-verification and its FAQ, read 4 Dec): it started 30 Sept 2026 for four other countries and goes "globally" in 2027; the pages give no UK date (news sites say from January 2027, not confirmed on Google's pages). An app from an unregistered developer then installs only through adb, or through the "advanced flow": developer mode, a restart, a one-day wait, once. The other way is a free "limited distribution account": no government ID, needs a Google account with 2-step verification and a payments profile, up to 50 devices that each accept by QR code or link. Minimum age not stated. Not needed to build or try the app; decide before it matters.
+
+**Steps** (each one thing, tried before the next):
+
+1. Install the build tools.
+2. The app shows the page, tried against the made-up server. Needs somewhere to run it: one of the parents' phones (or another Android phone) on USB, or Google's emulator (another large download).
+3. Back button, edges, icon; then against the real server.
+4. Signing key, a release build, installed on both parents' phones. Then turn "Allow new users to sign up" off.
+5. Pop-ups: the owner creates a Firebase project; its `google-services.json` and the server's sending key stay out of git; the app gives the server each parent's push address; a server function sends a message when the phone asks for time. Price of Firebase messaging: believed free, not confirmed on Firebase's pricing page.
 
 ## Phases
 
