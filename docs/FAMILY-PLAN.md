@@ -102,6 +102,7 @@ Steps:
 2. **Phone:** linking screen behind the parent PIN, and a sync helper (rules down; usage, requests and last check-in up). The shell still decides and enforces.
    **Built and tested on the PC 4 Dec 2026, against a made-up server only; written to the phone's system the same day (owner's yes; the one before is `~/lkx-phone/backup/initramfs-2026-12-04-before-family-phase3`). After a restart the owner got a linking code (4 Dec), so the phone reaches the real server.** See "Phase 3 on the phone's side" below.
 3. **Parents' page:** sign in, link, see, change, lock now, bonus time. Tried on the PC in a browser first.
+   **Built and tried 4 Dec 2026** in a browser on the PC, against the made-up server with the PC shell as the phone. Never used with the real server. See "The parents' page" below.
 4. **APK:** that page wrapped for Android.
 5. **Pop-ups:** Firebase, and a server function that sends the message when a request arrives.
 
@@ -119,6 +120,15 @@ Limits and unverified:
 - Parents can only reach the phone while it is on and has Wi-Fi. With Wi-Fi off or airplane mode on (the brother can do both) changes and requests wait; the phone carries on with the rules it has.
 - Anyone who knows the parent PIN can link a phone of their own.
 - Seen on the phone against the real server: getting a linking code (4 Dec). Never tried: a parent linking, changes coming down, "Ask for time", check-ins with the screen off, the cost in battery.
+
+### The parents' page (4 Dec 2026)
+
+- **Files:** `server/family/app/` (plain HTML, CSS and JavaScript, no libraries). `config.js` holds the server's address and public key and is not in git; `bash tools/family-page.sh` (WSL) makes it from `server/family/family.conf` and serves the page at http://127.0.0.1:8088/. For the Android app the same files are to be bundled into it, so nothing needs hosting.
+- **What it does:** sign in or create a sign-in; link with the phone's code; Today (screen time, whether it's locked and why, last check-in, requests with +15/+30/+60/No, lock and unlock, extra time, changes still waiting or refused, 7 days, time per app); Rules (screen time and bedtime for every day or one day, games); Apps (allowed, always open, blocked, minutes a day); More (controls off and on, reset the controls, linked parents, link another phone, stop following, sign out). It looks again every 8 s while open.
+- **Tried on the PC:** sign in, link, lock now, blocking an app, bedtime, a request from the phone answered with 30 minutes and the phone opening. The new-account "check your email" message too. Not tried: stop following, reset, controls off/on, a single day's rules, two phones.
+- **Test server:** `tests/linux/family-server.py --linked --page server/family/app --port N` plays the parents' side too.
+
+**Open: new parents' sign-ins on the real server.** The project asks for the email address to be confirmed, and Supabase's built-in mailer only sends to the addresses of the project's own team (Supabase docs, "Custom SMTP"; read 4 Dec 2026). So a parent creating a sign-in would get no email. Choices: turn "Confirm email" off in the project (a linking code is still needed to see anything; but anyone with the public key could then make accounts, and password reset emails still wouldn't arrive), or set up an own mail sender (custom SMTP, needs an account with a mail service), or the owner makes the two sign-ins in the dashboard, marked confirmed.
 
 ## Phases
 

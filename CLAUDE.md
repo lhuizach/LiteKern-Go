@@ -208,7 +208,8 @@ Steps and details: "Phase 3" in `docs/FAMILY-PLAN.md`. Decided: each parent has 
 
 - **Server** (done): the owner's Supabase project "Go Family", `server/family/schema.sql` and `test.sql`. Its address and public key are in `server/family/family.conf` (not in git; copy it to a new PC; without it a system build has linking off). Claude's Supabase connector doesn't reach it: use the CLI (`npx.cmd supabase ...`, owner logged in) and touch no other project.
 - **Phone side** (built and tested on the PC; written to the phone's system 4 Dec 2026 with the owner's yes, the one before is `~/lkx-phone/backup/initramfs-2026-12-04-before-family-phase3`; after a restart the owner got a linking code from it): `platform/famlink.c` (check-ins, the link file), `platform/tools/famnet.c` (`lkx-famnet`, one https call as nobody), Family > Parent controls > Parents' phones, "Ask for time" on the time's-up screen. Test hooks `LKX_FAMILY_CONF`, `LKX_FAMNET`; fake server `tests/linux/family-server.py`; checks "family link:". Against the real server only the linking code has been tried (no parent can link yet).
-- Still to do: the parents' page, the Android APK (no Android build tools on this PC yet), the pop-ups.
+- **Parents' page** (built and tried on the PC against the fake server only): `server/family/app/`, run it with `bash tools/family-page.sh` (WSL, makes the untracked `config.js`). New sign-ins on the real project can't get their confirmation email yet (built-in mailer sends to team members only): the owner's choice, see the plan.
+- Still to do: the Android APK (no Android build tools on this PC yet), the pop-ups.
 
 ## Next steps (updated 2 Dec 2026; the full list is `docs/FEATURES-PLAN.md`)
 
