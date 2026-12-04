@@ -54,7 +54,7 @@ Accepted trade-offs: some parts will be buggy, and Android apps (APKs) will not 
 
 ## Development workflow
 
-1. PC desktop first: the shell runs on the PC (`make -f platform/Makefile run`, or headless for checks) at 720x1280 with the mouse as the touchscreen. `bash tools/check-app.sh NAME` (about a minute) and `bash tests/linux/test-linux.sh` (117 checks on 3 Dec 2026, about 25 minutes).
+1. PC desktop first: the shell runs on the PC (`make -f platform/Makefile run`, or headless for checks) at 720x1280 with the mouse as the touchscreen. `bash tools/check-app.sh NAME` (about a minute) and `bash tests/linux/test-linux.sh` (123 checks on 4 Dec 2026, about 25 minutes).
 2. The phone: `bash tools/push-app.sh NAME` puts one app on the running phone over ssh (lost at a restart); `bash tools/build-system.sh` then `phone/update-system.sh --write system` (owner's yes) makes a change permanent.
 3. QEMU (`qemu-system-aarch64`) was planned to catch ARM-only bugs and has not been needed.
 
@@ -200,12 +200,20 @@ How it behaves and its limits: "Phase 2 as built" in `docs/FAMILY-PLAN.md`. Buil
 - The date after a restart is worked out from the RTC's counter plus a saved offset (`family_now`, a `clock` line in `usage.a`/`.b`); a counter that went back isn't trusted.
 - Forgotten PIN or a locked-up phone: `touch /run/lkx-family-reset` over ssh wipes the rules and PIN.
 - Test hooks: `LKX_FAMILY_COUNTER=N`, `LKX_FAMILY_RESET=PATH`, `tests/linux/family-rules.py` (puts rules on a disk image); tests: the "family rules:" and "family date:" checks.
-- Phase 3, asked for on 3 Dec 2026: an Android app for the parents (both on Android) that works from anywhere, so through a server (Supabase, its own project; nothing created yet).
+- Phase 3, asked for on 3 Dec 2026: an Android app for the parents (both on Android) that works from anywhere, so through a server (Supabase, its own project). Its progress is below.
+
+## Work of 4 Dec 2026 (family controls, phase 3: the server and the phone's side)
+
+Steps and details: "Phase 3" in `docs/FAMILY-PLAN.md`. Decided: each parent has an email and password sign-in and links with a code the phone shows behind the parent PIN; "ask for more time" will be a pop-up on their phones (needs a Google Firebase project, theirs to create, at step 5).
+
+- **Server** (done): the owner's Supabase project "Go Family", `server/family/schema.sql` and `test.sql`. Its address and public key are in `server/family/family.conf` (not in git; copy it to a new PC; without it a system build has linking off). Claude's Supabase connector doesn't reach it: use the CLI (`npx.cmd supabase ...`, owner logged in) and touch no other project.
+- **Phone side** (built and tested on the PC only, not on the phone): `platform/famlink.c` (check-ins, the link file), `platform/tools/famnet.c` (`lkx-famnet`, one https call as nobody), Family > Parent controls > Parents' phones, "Ask for time" on the time's-up screen. Test hooks `LKX_FAMILY_CONF`, `LKX_FAMNET`; fake server `tests/linux/family-server.py`; checks "family link:". Never tried against the real server.
+- Still to do: the parents' page, the Android APK (no Android build tools on this PC yet), the pop-ups.
 
 ## Next steps (updated 2 Dec 2026; the full list is `docs/FEATURES-PLAN.md`)
 
 - **GPU:** the Traffic Racer's 3D view now uses it through the `lkx-gld` helper (23 Nov 2026), and the browser draws on it. The owner wants the Adreno 306 working for real 3D (the Traffic Racer wants it). Earlier notes (23 Nov 2026): the Adreno 306 working for real 3D (the Traffic Racer wants it). Findings (23 Nov 2026): **the kernel side already works**: `adreno 1c00000.gpu` binds, `a300_pm4.fw`/`a300_pfp.fw` load, `/dev/dri/renderD128` exists. **Mesa works in the Alpine sandbox**: with `mesa-demos` installed, `EGL_PLATFORM=gbm eglinfo -B` shows freedreno, renderer FD307, OpenGL 3.1 (Mesa 24.2.8). **WebKit now draws on the GPU (23 Nov 2026)**: the old software path (`wpe_fdo_initialize_shm`) left WebKit on llvmpipe (compositor thread pinned at 99%). `lkx-webd` now makes an EGL display on renderD128 through GBM, gives it to `wpe_fdo_initialize_for_egl_display`, takes each frame as an EGLImage, draws it into a framebuffer (red/blue swapped) and reads it back into the frame file; it falls back to software by itself (`--shm` forces that). Needs `mesa-dev` (already in the sandbox) and the app no longer sets `LIBGL_ALWAYS_SOFTWARE`. `--bench` numbers: 49 fps GPU vs 34 software at 85%, 37 vs 25 at 100%: about +45%, not more, because page painting (Cairo) and the readback stay on the CPU. The app change is in the source, and the system has been rebuilt and written several times since (checked in the source, not looked at on the phone). Apps themselves still have no GL (CPU pixel buffer); a GL path for apps (Traffic Racer) is separate. Browser speed so far (23 Nov): scroll batching, ad filter, render at 85% (`/extras/web-scale`), `lkx-webd --bench` for fps (25 fps at 100%, 41 at 75%, 80 at 50%). Fallback if the GPU is a dead end: our own small software 3D renderer in the app (fixed point, half resolution, low-poly meshes).
-- **Test suite:** all 117 pass (3 Dec 2026, with family phase 2 and its 2 more minutes button; 90 on 2 Dec; 62 on 30 Nov, then the family tests and the home-screen tests' paging fixes).
+- **Test suite:** 122 passed on 4 Dec 2026 (family phase 3, phone side), then one more link check was added and passed with the other family link checks (123 in all; the whole suite wasn't run again after that last small fix). 117 on 3 Dec, with family phase 2 and its 2 more minutes button; 90 on 2 Dec; 62 on 30 Nov, then the family tests and the home-screen tests' paging fixes).
 - **Traffic Racer is on the phone** (system written 23 Nov 2026) and the owner confirmed it works (23 Nov 2026).
 
 ## Open decisions

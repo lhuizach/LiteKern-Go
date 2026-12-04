@@ -27,12 +27,12 @@
 #define PIN_MIN 6
 #define PIN_MAX 12
 
-enum view { V_MAIN, V_RULES, V_PIN, V_PARENT, V_DAYS, V_LIMIT, V_BEDS, V_BED, V_APPS, V_APP };
+enum view { V_MAIN, V_RULES, V_PIN, V_PARENT, V_DAYS, V_LIMIT, V_BEDS, V_BED, V_APPS, V_APP, V_LINK };
 enum purpose { P_LOGIN, P_NEW, P_AGAIN };
 
 enum id {
     ID_RULES = 1, ID_PARENT, ID_ON, ID_LOCK, ID_MORE15, ID_MORE30, ID_MORE60, ID_NOMORE, ID_DAYS, ID_BEDS,
-    ID_GAMES, ID_APPS, ID_PIN,
+    ID_GAMES, ID_APPS, ID_PIN, ID_PHONES, ID_CODE, ID_UNLINK,
     ID_NONE_LIMIT, ID_UP, ID_DOWN, ID_UPH, ID_DOWNH,
     ID_BED_ON, ID_START_UP, ID_START_DOWN, ID_END_UP, ID_END_DOWN,
     ID_ALLOWED, ID_ALWAYS, ID_BLOCKED,
@@ -341,6 +341,12 @@ static void build_rules(void)
             shown++;
         }
     ui_note(&list, "Clock and Family are always open.", 0);
+    if (ctl.nparents) {
+        char t[8];
+        putn(t, (uint32_t)ctl.nparents);
+        add(UI_VALUE, 0, "Parents" TEXT_RSQUO " phones linked", keep(t), 0, 0);
+        ui_note(&list, "They see this and can change it from anywhere.", 0);
+    }
     ui_caption(&list, "What your parents see");
     ui_note(&list, "How long the phone and each app were used.", 0);
     ui_note(&list, "Not your messages, typing, pictures or pages.", 0);
@@ -414,6 +420,7 @@ static void build_parent(void)
     add(UI_NAV, ID_GAMES, "Games, together", limit_words(ctl.games_limit), 0, 0);
     add(UI_NAV, ID_APPS, "Apps", 0, 0, 0);
     ui_gap(&list);
+    add(UI_NAV, ID_PHONES, "Parents" TEXT_RSQUO " phones", ctl.link == K86_LINK_LINKED ? "Linked" : "None", 0, 0);
     add(UI_ACTION, ID_PIN, "Change PIN", 0, 0, 0);
     if (message[0])
         ui_note(&list, message, message_bad);
@@ -509,10 +516,49 @@ static void build_app(void)
         ui_note(&list, message, message_bad);
 }
 
+/* Linking the parents' own phones (the shell talks to the server; this shows what it says). */
+static void build_link(void)
+{
+    if (ctl.link == K86_LINK_NONE) {
+        ui_caption(&list, "No family server is set up in this system.");
+        return;
+    }
+    ui_caption(&list, ctl.nparents ? "Linked now" : "No parent" TEXT_RSQUO "s phone is linked yet.");
+    for (int i = 0; i < ctl.nparents && i < K86_FAM_PARENTS; i++)
+        add(UI_VALUE, 0, ctl.parent[i][0] ? ctl.parent[i] : "A parent", 0, 0, 0);
+    ui_gap(&list);
+    if (ctl.code[0]) {
+        char t[16], *p = t;
+        for (int i = 0; ctl.code[i] && i < 11; i++) {       /* "1234 5678" */
+            if (i == 4)
+                *p++ = ' ';
+            *p++ = ctl.code[i];
+        }
+        *p = '\0';
+        add(UI_VALUE, 0, "Code", keep(t), 0, 0);
+        ui_note(&list, "Type it in the parents" TEXT_RSQUO " app. It works once,", 0);
+        char left[48], *q = put(left, "for another ");
+        long_time(q, (uint32_t)ctl.code_s);
+        ui_note(&list, keep(left), 0);
+    } else if (ctl.link_busy) {
+        ui_note(&list, "Asking the server...", 0);
+    } else {
+        add(UI_ACTION, ID_CODE, "Show a linking code", 0, 0, 0);
+    }
+    if (ctl.nparents) {
+        ui_gap(&list);
+        add(UI_DANGER, ID_UNLINK, "Unlink all parents" TEXT_RSQUO " phones", 0, 0, 0);
+    }
+    if (ctl.link_error)
+        ui_note(&list, "Couldn" TEXT_RSQUO "t reach the server. Check Wi-Fi.", 1);
+    if (message[0])
+        ui_note(&list, message, message_bad);
+}
+
 static const char *title_of(enum view v)
 {
     static const char *const titles[] = { "Family", "Rules", "Parents", "Parent controls", "Daily limit", "Limit",
-                                          "Bedtime", "Bedtime", "Apps", "App" };
+                                          "Bedtime", "Bedtime", "Apps", "App", "Phones" };
     return titles[v];
 }
 
@@ -531,6 +577,7 @@ static void draw(void)
     case V_BED:    build_bed(); break;
     case V_APPS:   build_apps(); break;
     case V_APP:    build_app(); break;
+    case V_LINK:   build_link(); break;
     }
     ui_draw(&list, &canvas);
     ui_present_page(0);
@@ -569,6 +616,10 @@ static int get(void)
     struct k86_family_ctl c;
     memset(&c, 0, sizeof(c));
     c.op = K86_FAMCTL_GET;
+    if (view == V_LINK && pin[0]) {             /* the code and who is linked need the PIN */
+        c.op = K86_FAMCTL_CHECK;
+        put(c.pin, pin);
+    }
     int err = k86_family_ctl(&c);
     int changed = !have_ctl || memcmp(&c, &ctl, sizeof(c)) != 0;
     have_ctl = !err;
@@ -746,7 +797,11 @@ static void chose(int id)
             go(V_BEDS);
         else if (id == ID_APPS)
             go(V_APPS);
-        else if (id == ID_GAMES) {
+        else if (id == ID_PHONES) {
+            go(V_LINK);
+            get();
+            draw();
+        } else if (id == ID_GAMES) {
             which = GAMES;
             go(V_LIMIT);
         } else if (id == ID_PIN) {
@@ -790,6 +845,12 @@ static void chose(int id)
             change(K86_FAMCTL_APP, K86_FAM_NORMAL, stepped(a->limit_min, id), 0, 0);
         break;
     }
+    case V_LINK:
+        if (id == ID_CODE)
+            change(K86_FAMCTL_LINK, 0, 0, 0, 0);
+        else if (id == ID_UNLINK)
+            change(K86_FAMCTL_UNLINK, 0, 0, 0, 0);
+        break;
     default:
         break;
     }

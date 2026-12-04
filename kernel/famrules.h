@@ -34,6 +34,16 @@ int famrules_offered(const char *name);
 int famrules_more(int reason, const char *app);
 int famrules_take_more(int reason, const char *app);
 
+/* For the parents' phones (kernel/famlink.h). _ready: the rules are loaded. _remote: a change a
+ * linked parent made, which needs no PIN here (the server only takes it from them): c->op is
+ * K86_FAMCTL_SET_ON to _BONUS, or FAM_OP_RESET (the PIN and every rule go). _grant: more minutes in
+ * answer to "ask for more time". _snapshot: the rules and how things stand. All: 0 or an error. */
+#define FAM_OP_RESET 100
+int famrules_ready(void);
+int famrules_remote(const struct k86_family_ctl *c);
+int famrules_grant(int reason, const char *app, int minutes);
+void famrules_snapshot(struct k86_family_ctl *c);
+
 /* SYS_FAMILY_CTL. 0, or -EPERM (the PIN, or none set), -EBUSY (too many wrong PINs: c->wait_s),
  * -EINVAL, or the disk's error. c comes back filled in either way. */
 int famrules_ctl(struct k86_family_ctl *c);

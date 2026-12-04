@@ -100,9 +100,25 @@ Steps:
    - The address and public key are in `server/family/family.conf` (not in git). The connector in Claude covers the R3lay organisation only, so this project is reached with the Supabase CLI (`npx.cmd supabase db query --remote=<ref> --file ...`, the owner logged in).
    - Not checked yet: whether new parents get the confirmation email on the free plan (before step 3).
 2. **Phone:** linking screen behind the parent PIN, and a sync helper (rules down; usage, requests and last check-in up). The shell still decides and enforces.
+   **Built and tested on the PC 4 Dec 2026, against a made-up server only. Not on the phone yet.** See "Phase 3 on the phone's side" below.
 3. **Parents' page:** sign in, link, see, change, lock now, bonus time. Tried on the PC in a browser first.
 4. **APK:** that page wrapped for Android.
 5. **Pop-ups:** Firebase, and a server function that sends the message when a request arrives.
+
+### Phase 3 on the phone's side (4 Dec 2026)
+
+- **Linking:** Family > Parent controls (PIN) > Parents' phones > Show a linking code: 8 digits, 10 minutes, once. The same page lists the linked parents' sign-in emails and has "Unlink all parents' phones". The code and the emails are only handed to the app with the PIN.
+- **Check-ins:** only once a code has been asked for or a parent is linked. Every 5 s while a code shows; 10 s while a request waits with the screen on; otherwise 60 s with the screen on and 300 s with it off; at once when the screen comes on. Up go the rules' state, today's and the week's screen time and each app's time; down come the parents' changes and answers. A change is carried out once, even if it is sent again.
+- **Who does what:** `platform/famlink.c` (the shell) keeps the link and applies changes through `kernel/famrules.c`; each call to the server is made by a short-lived helper, `lkx-famnet` (`platform/tools/famnet.c`), which gives up root first. The link (the phone's own secret) is in `/LiteKern/family/link.a`/`link.b`, closed to apps. The parent PIN never leaves the phone.
+- **Ask for time:** on a linked phone the "time's up" screen has "Ask for time" beside Parent (screen time, bedtime, an app's or the games' limit; not lock now or a blocked app). The phone waits 2 hours for an answer. Until steps 3 to 5 exist, nobody can answer.
+- **Server settings:** `linux/build.sh` copies `server/family/family.conf` (not in git) into the system. A system built without it says no family server is set up.
+- **Tests:** the "family link:" checks in `tests/linux/test-linux.sh`, with `tests/linux/family-server.py` standing in for the server. The full suite passed (122) before a last small fix (one check-in after a code runs out or a restart, so a late use of the code is seen); the family link checks, with one more for that, passed after it.
+
+Limits and unverified:
+
+- Parents can only reach the phone while it is on and has Wi-Fi. With Wi-Fi off or airplane mode on (the brother can do both) changes and requests wait; the phone carries on with the rules it has.
+- Anyone who knows the parent PIN can link a phone of their own.
+- Never tried: the shell against the real server, anything on the phone (https from `lkx-famnet`, check-ins with the screen off, the cost in battery).
 
 ## Phases
 

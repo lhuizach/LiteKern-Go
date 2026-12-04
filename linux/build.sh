@@ -118,7 +118,11 @@ CROSS=$OUT/host/bin/$ARCH-buildroot-linux-gnu-gcc
 make -s -f platform/Makefile CC="$CROSS" ARCH_FLAGS= OPT=$([ "$PHONE" = 1 ] && echo -O3 || echo -O2) LBUILD=$LBUILD KERNEL_BUILD=0
 rm -rf "$OUT/lkx-overlay"
 mkdir -p "$OUT/lkx-overlay/usr/bin" "$OUT/lkx-overlay/usr/lib/litekern/apps"
-cp $LBUILD/lkx-shell "$OUT/lkx-overlay/usr/bin/"
+cp $LBUILD/lkx-shell $LBUILD/lkx-famnet "$OUT/lkx-overlay/usr/bin/"
+# The family controls' server: its address and public key (never in git). Without it, no linking.
+if [ -f server/family/family.conf ]; then
+    cp server/family/family.conf "$OUT/lkx-overlay/usr/lib/litekern/family.conf"
+fi
 # LiteConnekt's network program (docs/LITECONNEKT-PLAN.md) needs OpenSSL's headers in Buildroot's
 # staging; if they aren't there, the system is built without it and LiteConnekt says it isn't running.
 if make -s -f platform/Makefile CC="$CROSS" ARCH_FLAGS= OPT=$([ "$PHONE" = 1 ] && echo -O3 || echo -O2) LBUILD=$LBUILD KERNEL_BUILD=0 connektd; then

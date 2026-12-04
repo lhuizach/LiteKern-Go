@@ -364,6 +364,12 @@ struct k86_family {
 #define K86_FAMCTL_APP       7  /* app; a: K86_FAM_NORMAL, _BLOCKED or _ALWAYS; b: its minutes a day */
 #define K86_FAMCTL_LOCK_NOW  8  /* a: 1 or 0 */
 #define K86_FAMCTL_BONUS     9  /* a: minutes more (0: take it back); ends lock now */
+#define K86_FAMCTL_LINK      10 /* a new code to link a parent's phone with (it comes later: code) */
+#define K86_FAMCTL_UNLINK    11 /* takes every parent's phone off */
+#define K86_FAM_PARENTS      4
+#define K86_LINK_NONE        0  /* link: no family server in this system */
+#define K86_LINK_OFF         1  /* no parent's phone linked */
+#define K86_LINK_LINKED      2
 #define K86_FAM_NORMAL       0  /* mode */
 #define K86_FAM_BLOCKED      1
 #define K86_FAM_ALWAYS       2
@@ -396,6 +402,13 @@ struct k86_family_ctl {
     uint32_t session;                   /* moves on when the phone is locked or goes dark */
     int32_t napps;
     struct k86_family_rule rules[K86_FAMILY_APPS];
+    /* the parents' phones (kernel/famlink.h). code, code_s and parent: only with the right PIN */
+    int32_t link, nparents;
+    int32_t synced_s;                   /* since the server was last reached, -1: not since the start */
+    int32_t link_error, link_busy;      /* the last call failed; one for a code or unlinking is going */
+    int32_t code_s;                     /* how long the code is good for */
+    char code[12];                      /* "" none */
+    char parent[K86_FAM_PARENTS][48];   /* their sign-in addresses */
 };
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */

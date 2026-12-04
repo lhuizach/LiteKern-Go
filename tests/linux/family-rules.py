@@ -10,6 +10,8 @@
   games=MIN         the games together
   app=NAME,MODE,MIN an app: mode 0 allowed, 1 blocked, 2 always open; MIN -1 none (may repeat)
   locknow=1, bonus=SECONDS, fails=N, zone=N
+  link=1            the phone is registered with the server, one parent linked (tests/linux/family-server.py)
+  link=2            registered, no parent linked
 """
 import hashlib
 import subprocess
@@ -60,6 +62,15 @@ def main():
         f.write("\n".join(lines) + "\n")
     subprocess.run(["mcopy", "-o", "-i", disk, f.name, "::/LiteKern/family/rules.a"], check=True,
                    stdin=subprocess.DEVNULL)
+    if opt.get("link") in ("1", "2"):
+        link = ["family-link 1", "seq 1", "device 11111111-2222-3333-4444-555555555555", "secret " + "ab" * 32,
+                "last 0", "parent mum@test.invalid", "end"]
+        if opt["link"] == "2":
+            link.remove("parent mum@test.invalid")
+        with tempfile.NamedTemporaryFile("w", newline="\n", delete=False) as f:
+            f.write("\n".join(link) + "\n")
+        subprocess.run(["mcopy", "-o", "-i", disk, f.name, "::/LiteKern/family/link.a"], check=True,
+                       stdin=subprocess.DEVNULL)
 
 
 main()

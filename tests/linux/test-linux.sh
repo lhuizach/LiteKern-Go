@@ -1196,8 +1196,75 @@ check "family rules: without the PIN an app can't change them, the time zone or 
     '^user: familyspy: change 2 without the PIN: -1, controls on$' \
     '^user: familyspy: change 3 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: change 9 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: change 10 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: change 11 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: time zone: -1$' '^user: familyspy: setup: -1$' \
     '^user: familyspy: all refused$' '!^family: rules changed' '!crashed|PANIC'
+
+# Family controls, phase 3 (platform/famlink.c): the link to the parents' phones, against a made-up
+# server (tests/linux/family-server.py).
+famserver() {
+    rm -f $FAM/srv.port $FAM/srv.log
+    python3 tests/linux/family-server.py $FAM/srv.port $FAM/srv.log "$@" &
+    FAMSRV=$!
+    for _ in $(seq 50); do [ -s $FAM/srv.port ] && break; sleep 0.1; done
+    printf 'url=http://127.0.0.1:%s\nkey=test-public-key\n' "$(cat $FAM/srv.port)" > $FAM/family.conf
+}
+famstop() { kill $FAMSRV; wait $FAMSRV 2>/dev/null || true; out+=$'\n'$(cat $FAM/srv.log 2>/dev/null); }
+
+famrules linkapp
+famserver --link
+path; add sleep:1; famtap 612 608 1.5; famtap 360 660 1.5; fampin 123456
+add press:1 sleep:0.1; go 567 547; add sleep:0.2; go 567 247; add sleep:0.3 release sleep:1.5
+famtap 360 1068 2; famtap 360 306 7
+LKX_FAMILY_CONF=$FAM/family.conf famrun linkapp 10 "$FAMNOON" "$P"
+famstop
+check "family link: a code from the phone links a parent's phone" \
+    '^family: link: not registered$' '^user: family: page Phones$' '^family: link: registered$' \
+    '^family: link: a code is showing$' '^family: link: 1 parent linked$' '^server: register secret=64$' \
+    '!crashed|PANIC'
+
+famrules unlink link=1
+famserver --linked
+path; add sleep:1; famtap 612 608 1.5; famtap 360 660 1.5; fampin 123456
+add press:1 sleep:0.1; go 567 547; add sleep:0.2; go 567 247; add sleep:0.3 release sleep:1.5
+famtap 360 1068 2; famtap 360 510 4
+LKX_FAMILY_CONF=$FAM/family.conf famrun unlink 10 "$FAMNOON" "$P"
+famstop
+check "family link: Unlink all in the app, behind the PIN, unlinks the phone and tells the server"     '^user: family: page Phones$' '^user: family: change 11: 0$' '^family: link: every parent unlinked$'     '^server: unlink$' '!crashed|PANIC'
+
+famrules llate link=2
+famserver --linked
+LKX_FAMILY_CONF=$FAM/family.conf famrun llate 10 "$FAMNOON" "sleep:3"
+famstop
+check "family link: a parent who used the code just before a restart is still found" \
+    '^family: link: no parent linked$' '^family: link: 1 parent linked$' '!crashed|PANIC'
+
+famrules lremote link=1
+famserver --command 8,1,0,0,0, --lose-first-done
+LKX_FAMILY_CONF=$FAM/family.conf famrun lremote 10 "$FAMNOON" "sleep:5"
+famstop
+out+=$'\n'"applied: $(grep -ac '^family: link: command 8 from a parent' <<<"$out")"
+check "family link: a parent's lock now arrives, is carried out once and is reported, even sent twice" \
+    '^family: link: linked$' '^family: link: command 8 from a parent: 0$' '^family: screen: Locked$' \
+    '^server: lost a done$' '^server: done id=1 result=0$' '^server: sync on=1 locked=1 ' '^applied: 1$' \
+    '!abababab' '!crashed|PANIC'
+
+famrules lask day=0 link=1
+famserver --answer 15
+path; add sleep:2; famtap 200 1048 3
+LKX_FAMILY_CONF=$FAM/family.conf famrun lask 10 "$FAMNOON" "$P"
+famstop
+check "family link: ask for more time on the screen, and a parent's yes opens the phone" \
+    '^family: link: asked for more time$' '^family: link: answer: 15 minutes$' '^family: unlocked$' \
+    '^server: ask reason=3 app=$' '^server: seen 7$' '!crashed|PANIC'
+
+famrules lgone link=1
+famserver --unknown-phone
+LKX_FAMILY_CONF=$FAM/family.conf famrun lgone 10 "$FAMNOON" "sleep:3"
+famstop
+check "family link: a server that doesn't know the phone any more makes it forget the link" \
+    "^family: link: the server doesn't know this phone" '!crashed|PANIC'
 
 # The kernel's own UI self-tests, unchanged, on Linux.
 for t in wm gfx widgets; do

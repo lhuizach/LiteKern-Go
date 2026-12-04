@@ -69,7 +69,12 @@ OBJS := $(patsubst %.c,$(LBUILD)/%.o,$(TEST_C)) \
 CONNEKTD_C := connekt/connektd.c connekt/tls.c connekt/pair.c
 
 .PHONY: all run kernel-build clean connektd
-all: $(LBUILD)/lkx-shell $(APP_BINS)
+all: $(LBUILD)/lkx-shell $(LBUILD)/lkx-famnet $(APP_BINS)
+
+# The family controls' calls to their server, one program a call (platform/famlink.c).
+$(LBUILD)/lkx-famnet: platform/tools/famnet.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< -ldl
 
 define APP_RULE
 $(LBUILD)/apps/$(notdir $(1))/%.o: $(1)/%.c | kernel-build

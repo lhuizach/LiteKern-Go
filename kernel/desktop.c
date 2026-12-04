@@ -1,6 +1,7 @@
 /* LiteKern X — the shell: top bar, dock, app menu, windows' animations, and
  * the compositor that puts it all on screen (see kernel/desktop.h). */
 #include "kernel/family.h"
+#include "kernel/famlink.h"
 #include "kernel/famrules.h"
 #include "kernel/setup.h"
 #include "kernel/desktop.h"
@@ -175,6 +176,7 @@ static void fs_draw(void);
 static void fs_pointer(int x, int y, int down, int up);
 static int fs_key(const struct key_event *k);
 static int fs_refuse(int i);
+static int fs_ask_state(void);
 static void family_enforce(void);
 static void draw_edit(void);
 static void edit_note_flush(uint32_t ms);
@@ -6714,6 +6716,7 @@ static void fx_tick(void)
 #define FS_PARENT 100
 #define FS_OK     101
 #define FS_MORE   102
+#define FS_ASK    103
 #define FS_HOLD_MS 60000                /* of the counting clock (family_host_ms) */
 #define FS_ICON   112
 #define FS_CELL_W 168
@@ -6799,8 +6802,12 @@ static int fs_offered(int k)
 static struct gfx_rect fs_rect(int id)
 {
     int w = S()->w, h = S()->h;
+    int half = (w - 96 - 16) / 2;       /* with "Ask for time" beside Parent */
     if (id == FS_PARENT)
-        return (struct gfx_rect){ 48, h - 288, w - 96, 112 };
+        return fs_ask_state() ? (struct gfx_rect){ 64 + half, h - 288, half, 112 }
+                              : (struct gfx_rect){ 48, h - 288, w - 96, 112 };
+    if (id == FS_ASK)
+        return (struct gfx_rect){ 48, h - 288, half, 112 };
     if (id == FS_OK)
         return (struct gfx_rect){ 48, h - 424, w - 96, 112 };
     if (id == FS_MORE)                  /* above OK, where there is one */
@@ -6818,6 +6825,21 @@ static const char *fs_name(void)
 static int fs_has_more(void)
 {
     return famrules_more(fs_reason, fs_name());
+}
+
+/* "Ask for more time", beside Parent, when a parent's phone is linked. */
+static int fs_ask_state(void)
+{
+    const char *app = fs_name();
+    return famlink_ask_state(fs_reason, fs_reason == K86_FAM_APPTIME && app ? app : "");
+}
+
+void desktop_family_redraw(void)
+{
+    if (!fs_on)
+        return;
+    damage_all();
+    shell_flush();
 }
 
 static void fs_line(int y, const char *s, enum text_style st, uint32_t colour)
@@ -6873,13 +6895,19 @@ static void fs_draw(void)
         fs_button(FS_OK, "OK", 1);
     }
     fs_button(FS_PARENT, "Parent", fs_app < 0);
+    int ask = fs_ask_state();
+    if (ask)
+        fs_button(FS_ASK, ask == K86_ASK_SENDING ? "Asking..." : ask == K86_ASK_SENT ? "Asked"
+                          : ask == K86_ASK_FAILED ? "Ask again" : "Ask for time", 0);
     fs_line(S()->h - 112, "Hold Power to switch the phone off.", TEXT_SMALL, 0x76767f);
 }
 
 static int fs_at(int x, int y)
 {
-    int ids[11], n = 0;
+    int ids[12], n = 0;
     ids[n++] = FS_PARENT;
+    if (fs_ask_state())
+        ids[n++] = FS_ASK;
     if (fs_has_more())
         ids[n++] = FS_MORE;
     if (fs_app >= 0)
@@ -6961,6 +6989,9 @@ static void fs_pointer(int x, int y, int down, int up)
         fs_press = -1;
         if (hit == FS_OK) {
             fs_dismiss();
+        } else if (hit == FS_ASK) {
+            const char *app = fs_name();
+            famlink_ask(fs_reason, fs_reason == K86_FAM_APPTIME && app ? app : "");
         } else if (hit == FS_MORE) {
             fs_take_more();
         } else if (hit == FS_PARENT) {

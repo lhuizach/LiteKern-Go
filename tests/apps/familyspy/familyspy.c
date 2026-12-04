@@ -86,11 +86,12 @@ int main(void)
     if (!leaks)
         k86_log("familyspy: all refused");
     static struct k86_family_ctl c;             /* the rules, without the parents' PIN */
-    static const int ops[] = { K86_FAMCTL_CHECK, K86_FAMCTL_SET_PIN, K86_FAMCTL_SET_ON, K86_FAMCTL_BONUS };
+    static const int ops[] = { K86_FAMCTL_CHECK, K86_FAMCTL_SET_PIN, K86_FAMCTL_SET_ON, K86_FAMCTL_BONUS,
+                               K86_FAMCTL_LINK, K86_FAMCTL_UNLINK };
     c.op = K86_FAMCTL_GET;
     k86_family_ctl(&c);
     if (c.on) {
-        for (int i = 0; i < 4; i++) {
+        for (unsigned i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
             c.op = ops[i];
             c.pin[0] = '\0';
             c.new_pin[0] = '1', c.new_pin[1] = '1', c.new_pin[2] = '1', c.new_pin[3] = '1', c.new_pin[4] = '1',

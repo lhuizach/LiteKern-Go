@@ -113,6 +113,7 @@ void desktop_handle_events(void);
 /* The family controls (kernel/famrules.h). 1 while the "time's up" screen shows: looking at it
  * isn't counted as use. And a warning that time is running out: a pop-up and a notification. */
 int desktop_family_screen(void);
+void desktop_family_redraw(void);   /* something the "time's up" screen shows has changed */
 void desktop_family_warn(const char *line);
 
 /* A ring 3 app ended (kernel/lkx.c): its window closes. */

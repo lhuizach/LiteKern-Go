@@ -4,6 +4,7 @@
 #include "kernel/desktop.h"
 #include "kernel/errno.h"
 #include "kernel/family.h"
+#include "kernel/famlink.h"
 #include "kernel/io.h"
 #include "kernel/lockscreen.h"
 #include "kernel/machine.h"
@@ -15,7 +16,7 @@
 
 #define FILE_A "rules.a"
 #define FILE_B "rules.b"
-#define FILE_MAX 4096
+#define FILE_MAX 8192
 #define NAME_LEN 32
 #define RULES APPS_MAX
 #define PIN_MIN 6
@@ -26,7 +27,8 @@
 #define WAIT_MAX_S 900              /* ... up to this */
 #define BONUS_MAX_S (12 * 3600)
 #define MORE_S 120                  /* the "2 more minutes" button */
-#define EXTRAS (RULES + 2)          /* one for each app, the screen time and the games */
+#define EXTRAS (2 * (RULES + 2))    /* for each app, the screen time and the games: the button's, and
+                                     * a parent's answer (the name with a '+' before it) */
 #define DAY_KEY ":day"              /* ... the last two under names no app has */
 #define GAMES_KEY ":games"
 
@@ -315,6 +317,11 @@ static int64_t allowed(int limit_min, const char *key)
 {
     int64_t s = (int64_t)limit_min * 60;
     const struct extra *x = taken(key);
+    if (x && x->until > s)
+        s = x->until;
+    char granted[NAME_LEN + 1];
+    ksnprintf(granted, sizeof(granted), "+%s", key);
+    x = taken(granted);
     return x && x->until > s ? x->until : s;
 }
 
@@ -511,6 +518,39 @@ static const char *more_key(int reason, const char *app)
            : reason == K86_FAM_APPTIME ? app : 0;
 }
 
+static uint32_t used_for(int reason, const char *app)
+{
+    return reason == K86_FAM_DAILY ? family_today_total()
+           : reason == K86_FAM_GAMES ? games_used() : family_today_app(app);
+}
+
+/* Today, key's limit is lifted until `until` seconds of it have been used. Saved. */
+static int lift(const char *key, uint32_t until)
+{
+    int32_t today = family_today_key();
+    backup = r;
+    int n = 0, at = -1;
+    for (int i = 0; i < r.nextra; i++)      /* the days before are done with */
+        if (r.extra[i].day == today) {
+            if (!strcmp(r.extra[i].name, key))
+                at = n;
+            r.extra[n++] = r.extra[i];
+        }
+    r.nextra = n;
+    if (at < 0) {
+        if (n == EXTRAS)
+            return -EINVAL;
+        at = r.nextra++;
+    }
+    r.extra[at].day = today;
+    r.extra[at].until = until;
+    copy_name(r.extra[at].name, key);
+    int err = save();
+    if (err)
+        r = backup;                         /* what isn't saved isn't so */
+    return err;
+}
+
 int famrules_more(int reason, const char *app)
 {
     const char *key = more_key(reason, app);
@@ -522,26 +562,9 @@ int famrules_take_more(int reason, const char *app)
     if (!famrules_more(reason, app))
         return -EPERM;
     const char *key = more_key(reason, app);
-    uint32_t used = reason == K86_FAM_DAILY ? family_today_total()
-                    : reason == K86_FAM_GAMES ? games_used() : family_today_app(app);
-    int32_t today = family_today_key();
-    backup = r;
-    int n = 0;
-    for (int i = 0; i < r.nextra; i++)      /* the days before are done with */
-        if (r.extra[i].day == today)
-            r.extra[n++] = r.extra[i];
-    r.nextra = n;
-    if (n == EXTRAS)
-        return -EINVAL;
-    struct extra *x = &r.extra[r.nextra++];
-    x->day = today;
-    x->until = used + MORE_S;
-    copy_name(x->name, key);
-    int err = save();
-    if (err) {
-        r = backup;                         /* what isn't saved isn't so */
+    int err = lift(key, used_for(reason, app) + MORE_S);
+    if (err)
         return err;
-    }
     kprintf("family: 2 more minutes (%s)\n",
             reason == K86_FAM_DAILY ? "screen time" : reason == K86_FAM_GAMES ? "games" : app);
     return 0;
@@ -739,6 +762,58 @@ static int check(const char *pin)
     return 0;
 }
 
+/* --- the parents' phones ---------------------------------------------------------------------- */
+
+static int change(const struct k86_family_ctl *c);
+static void fill(struct k86_family_ctl *c);
+
+int famrules_ready(void)
+{
+    return loaded;
+}
+
+int famrules_remote(const struct k86_family_ctl *c)
+{
+    if (!loaded)
+        return -ENODEV;
+    if (c->op != FAM_OP_RESET && (c->op < K86_FAMCTL_SET_ON || c->op > K86_FAMCTL_BONUS))
+        return -EINVAL;
+    backup = r;
+    int err = 0;
+    if (c->op == FAM_OP_RESET)
+        defaults(&r);
+    else
+        err = change(c);
+    if (!err)
+        err = save();
+    if (err)
+        r = backup;
+    else if (c->op == FAM_OP_RESET)
+        session++;
+    return err;
+}
+
+int famrules_grant(int reason, const char *app, int minutes)
+{
+    if (!famrules_on() || minutes <= 0 || minutes > 120)
+        return -EINVAL;
+    if (reason == K86_FAM_DAILY || reason == K86_FAM_BEDTIME) {
+        struct k86_family_ctl c;
+        memset(&c, 0, sizeof(c));
+        c.op = K86_FAMCTL_BONUS;
+        c.a = minutes;
+        return famrules_remote(&c);
+    }
+    if (reason != K86_FAM_APPTIME && reason != K86_FAM_GAMES)
+        return -EINVAL;
+    if (reason == K86_FAM_APPTIME && (!app || !app[0] || strlen(app) >= NAME_LEN - 1))
+        return -EINVAL;
+    const char *key = reason == K86_FAM_GAMES ? GAMES_KEY : app;
+    char granted[NAME_LEN + 1];
+    ksnprintf(granted, sizeof(granted), "+%s", key);
+    return lift(granted, used_for(reason, app) + (uint32_t)minutes * 60);
+}
+
 /* --- SYS_FAMILY_CTL --------------------------------------------------------------------------- */
 
 static void fill(struct k86_family_ctl *c)
@@ -778,6 +853,12 @@ static void fill(struct k86_family_ctl *c)
         o->used_s = (int32_t)family_today_app(name);
         o->reason = famrules_app(name);
     }
+}
+
+void famrules_snapshot(struct k86_family_ctl *c)
+{
+    memset(c, 0, sizeof(*c));
+    fill(c);
 }
 
 static int minutes_ok(int v)
@@ -884,7 +965,9 @@ int famrules_ctl(struct k86_family_ctl *c)
         }
     } else if (!(err = check(c->pin))) {
         backup = r;
-        if (c->op == K86_FAMCTL_SET_PIN) {
+        if (c->op == K86_FAMCTL_LINK || c->op == K86_FAMCTL_UNLINK) {
+            err = c->op == K86_FAMCTL_LINK ? famlink_code() : famlink_unlink();
+        } else if (c->op == K86_FAMCTL_SET_PIN) {
             if (pin_ok(c->new_pin))
                 set_pin(c->new_pin);
             else
@@ -892,15 +975,20 @@ int famrules_ctl(struct k86_family_ctl *c)
         } else if (c->op != K86_FAMCTL_CHECK) {
             err = change(c);
         }
-        if (!err && c->op != K86_FAMCTL_CHECK) {
+        if (!err && c->op != K86_FAMCTL_CHECK && c->op != K86_FAMCTL_LINK && c->op != K86_FAMCTL_UNLINK) {
             if ((err = save()) != 0)
                 r = backup;                 /* what isn't saved isn't so */
             else
                 kprintf("family: rules changed (%d: %d %d %d %d %s)\n", c->op, c->a, c->b, c->c, c->d, c->app);
         }
     }
+    int authed = !err && c->op != K86_FAMCTL_GET;
     memset(c->pin, 0, sizeof(c->pin));
     memset(c->new_pin, 0, sizeof(c->new_pin));
+    memset(c->code, 0, sizeof(c->code));    /* nothing of the caller's goes back as the shell's */
+    memset(c->parent, 0, sizeof(c->parent));
+    c->code_s = 0;
     fill(c);
+    famlink_fill(c, authed);
     return err;
 }
