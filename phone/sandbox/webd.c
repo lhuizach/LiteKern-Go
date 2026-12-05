@@ -40,6 +40,7 @@
 
 #define FRAME_FILE "/dev/shm/lkxweb.frame"
 #define SOCK_FILE "/dev/shm/lkxweb.sock"
+#define COOKIE_FILE "/root/lkx-cookies.sqlite"  /* in the sandbox, so in the extras area: it survives restarts */
 #define FRAME_MAGIC 0x4657574cu             /* "LWWF" */
 #define HEADER_BYTES 64
 
@@ -582,6 +583,12 @@ int main(int argc, char **argv)
     vb = wpe_view_backend_exportable_fdo_get_view_backend(exportable);
     WebKitWebViewBackend *wb = webkit_web_view_backend_new(vb, NULL, NULL);
     view = WEBKIT_WEB_VIEW(webkit_web_view_new(wb));
+    /* Cookies are kept on the disk, so a site stays signed in when the engine stops (the apps start a new one
+     * each time). A cookie a site gives only "until the browser closes" is still forgotten with the engine.
+     * Set before the first page is loaded. */
+    webkit_cookie_manager_set_persistent_storage(
+        webkit_network_session_get_cookie_manager(webkit_network_session_get_default()),
+        COOKIE_FILE, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
     wpe_view_backend_add_activity_state(vb, wpe_view_activity_state_visible | wpe_view_activity_state_focused | wpe_view_activity_state_in_window);
     /* A phone's way: the sites that have a mobile version get it. The identity string is Safari on an iPhone (the
      * same engine family) and the page is shown at twice the size, so the page is 360 wide, as on a phone, and
