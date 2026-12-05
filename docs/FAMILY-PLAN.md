@@ -197,6 +197,8 @@ Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec
 
 **Real try (owner, 5 Dec):** the 1.2 test build on the Galaxy S10e, signed in and linked; after "Ask for time" on the brother's phone the pop-up appeared. Not reported: answering from it, the permission prompt, a parent's own phone, the app closed for a long while. Note for testing: **Lock now has no "Ask for time" button**; only a used-up time limit or bedtime does. 1.2 for the parents was then built and signed (`GoFamily.apk`).
 
+**App icons (1.3, 5 Dec, owner's wish):** the parents' app shows the phone's own app icons (`assets/icons`, copied into the app by `tools/build-family-app.sh` and beside the page by `tools/family-page.sh`; the untracked `server/family/app/appicons/`) in place of the line drawings. A new phone app needs a line in `APP_ICONS` (`server/family/app/icons.js`), or it gets a plain tile. Tried in a PC browser against the made-up server (all load; an unknown app gets the plain tile). 1.3 built and signed; not yet seen on a phone.
+
 ## Phases
 
 Each ends with PC tests passing, then a push to the phone with the owner's yes. PC tests need a way to speed up or set the clock.

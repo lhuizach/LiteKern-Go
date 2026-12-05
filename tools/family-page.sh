@@ -10,5 +10,7 @@ url=$(sed -n 's/^url=//p' "$conf" | tr -d '\r')
 key=$(sed -n 's/^key=//p' "$conf" | tr -d '\r')
 [ -n "$url" ] && [ -n "$key" ] || { echo "$conf lacks url= or key=" >&2; exit 1; }
 printf 'window.FAMILY_CONFIG = { url: "%s", key: "%s" };\n' "$url" "$key" > server/family/app/config.js
+mkdir -p server/family/app/appicons
+cp assets/icons/*.png server/family/app/appicons/               # the phone's own app icons (not in git there)
 echo "Go Family: http://127.0.0.1:${1:-8088}/"
 exec python3 -m http.server --bind 127.0.0.1 --directory server/family/app "${1:-8088}"

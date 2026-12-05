@@ -142,6 +142,9 @@ p { margin: 10px 6px; }
 .tile.app { color: #fff; background: linear-gradient(145deg, hsl(var(--hue) 70% 58%), hsl(calc(var(--hue) + 22) 66% 42%));
             box-shadow: inset 0 1px 0 rgb(255 255 255 / .35); }
 
+.tile.app.own { background: none; box-shadow: none; }
+.tile.app img { width: 100%; height: 100%; }
+
 .meter { display: block; height: 5px; margin-top: 7px; border-radius: 3px; background: var(--soft); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent-fill); }
 

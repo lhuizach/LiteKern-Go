@@ -51,7 +51,8 @@ port = int(opt[opt.index("--port") + 1]) if "--port" in opt else 0
 # the parents' side
 state, seen_at, history, requests, users = None, None, [], [], {}
 made = len(commands)
-TYPES = {".html": "text/html", ".ttf": "font/ttf", ".js": "text/javascript", ".css": "text/css"}
+ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "icons")
+TYPES = {".html": "text/html", ".png": "image/png", ".ttf": "font/ttf", ".js": "text/javascript", ".css": "text/css"}
 
 
 def now():
@@ -97,16 +98,17 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/") or "index.html"
-        if not page or ".." in name or name.startswith(".") or name.count("/") > name.startswith("fonts/"):
+        if not page or ".." in name or name.startswith(".") or name.count("/") > name.startswith(("fonts/", "appicons/")):
             return self.reply(404, {})
         if name == "config.js":
             data = ('window.FAMILY_CONFIG = { url: "http://127.0.0.1:%d", key: "test-public-key" };\n'
                     % self.server.server_port).encode()
-        elif os.path.isfile(os.path.join(page, name)):
-            with open(os.path.join(page, name), "rb") as f:
-                data = f.read()
         else:
-            return self.reply(404, {})
+            path = os.path.join(ICONS, name[9:]) if name.startswith("appicons/") else os.path.join(page, name)
+            if not os.path.isfile(path):
+                return self.reply(404, {})
+            with open(path, "rb") as f:
+                data = f.read()
         self.send_response(200)
         self.send_header("Content-Type", TYPES.get(os.path.splitext(name)[1], "text/plain") + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))

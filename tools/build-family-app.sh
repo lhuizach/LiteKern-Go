@@ -32,6 +32,8 @@ rm -rf "$app/src/main/assets" "$app/src/debug/assets" "$app/src/release/assets"
 mkdir -p "$app/src/main/assets/web/fonts" "$app/src/$type/assets/web"
 cp "$web"/index.html "$web"/app.css "$web"/app.js "$web"/icons.js "$app/src/main/assets/web/"
 cp "$web"/fonts/* "$app/src/main/assets/web/fonts/"
+mkdir -p "$app/src/main/assets/web/appicons"
+cp assets/icons/*.png "$app/src/main/assets/web/appicons/"      # the phone's own app icons
 printf 'window.FAMILY_CONFIG = { url: "%s", key: "%s" };\n' "$url" "$key" > "$app/src/$type/assets/web/config.js"
 
 export JAVA_HOME="$(cygpath -w "$(echo "$tools"/jdk/jdk-17*)")"

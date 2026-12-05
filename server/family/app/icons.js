@@ -24,32 +24,17 @@ const ICONS = {
     people: "M9 11a3.500 3.500 0 1 0 0-7a3.500 3.500 0 0 0 0 7zM3 20c.8-3.400 3-5 6-5s5.200 1.600 6 5M16 4.500a3.200 3.200 0 0 1 0 6.200M17.500 15.300c1.900.6 3.100 2.200 3.500 4.700",
     shield: "M12 3l7 3v5c0 5-3 8.500-7 10-4-1.500-7-5-7-10V6zM9 12l2.200 2.200L15.500 10",
     wait: "M12 3a9 9 0 1 0 9 9",
-
-    "Files": "M3.500 6.500h6l2 2h9v10h-17z",
-    "Calculator": "M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01",
-    "Settings": "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100",
-    "Blocksmith": "M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9",
-    "Gallery": "M4 5h16v14H4zM4 16l5-5 4 4 2.500-2.500L20 17M15.500 9h.01",
-    "Task Manager": "M3 12h4l2.500-7 5 14 2.500-7h4",
-    "R3lay": "M4 5h16v11H10l-5 4v-4H4z",
-    "Camera": "M4 8h3.500L9 5.500h6L16.500 8H20v11H4zM12 16.500a3.200 3.200 0 1 0 0-6.400a3.200 3.200 0 0 0 0 6.400z",
-    "LiteConnekt": "M5 8h13l-3.500-3.500M19 16H6l3.500 3.500",
-    "Brickfit": "M4 4h7v7H4zM13 13h7v7h-7zM4 13h7v7H4z",
-    "Snake": "M4 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7M19 6h.01",
-    "Stackfall": "M9 3.500h6v6H9zM4 14.500h6v6H4zM10 14.500h6v6h-6zM16 14.500h4v6h-4",
-    "Traffic Racer": "M5 16v-5l2-5h10l2 5v5zM5 11h14M7.500 16v3M16.500 16v3M8 13.500h.01M16 13.500h.01",
-    "Browser": "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
-    "Music": "M9 18V5.500l10-2V16M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0z",
-    "Weather": "M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 11a3.500 3.500 0 0 1-.5 7z",
-    "Melon Knife": "M4 20l5-5M9 15L20 4c.5 7-3 12-8 13z",
-    "LiteSuite": "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
 };
 
-// The colour behind each app's icon (a hue).
-const HUES = {
-    "Files": 212, "Calculator": 160, "Settings": 230, "Blocksmith": 28, "Gallery": 280, "Task Manager": 190,
-    "R3lay": 250, "Camera": 345, "LiteConnekt": 200, "Brickfit": 36, "Snake": 135, "Stackfall": 265,
-    "Traffic Racer": 8, "Browser": 215, "Music": 320, "Weather": 195, "Melon Knife": 105, "LiteSuite": 224,
+// The phone's own app icons, by the name the phone reports: assets/icons of this repository,
+// copied beside the page as appicons/ by whatever serves or builds it. An app that isn't here gets a
+// plain tile.
+const APP_ICONS = {
+    "Blocksmith": "blocksmith", "Brickfit": "brickfit", "Browser": "webkit", "Calculator": "calculator",
+    "Camera": "camera", "Clock": "clock", "Family": "family", "Files": "files", "Gallery": "gallery",
+    "LiteConnekt": "connekt", "LiteSuite": "litesuite", "Log": "log", "Melon Knife": "melonknife",
+    "Music": "music", "R3lay": "r3lay", "Settings": "settings", "Snake": "snake", "Stackfall": "stackfall",
+    "Task Manager": "taskmgr", "Traffic Racer": "trafficracer", "Weather": "weather", "Web": "browser",
 };
 
 function icon(name, cls) {
@@ -66,8 +51,14 @@ function icon(name, cls) {
 
 function appTile(name) {
     const tile = document.createElement("span");
-    tile.className = "tile app";
-    tile.style.setProperty("--hue", HUES[name] === undefined ? 220 : HUES[name]);
-    tile.append(icon(name));
+    const file = Object.hasOwn(APP_ICONS, name) ? APP_ICONS[name] : null;
+    tile.className = "tile app" + (file ? " own" : "");
+    if (file) {
+        const img = document.createElement("img");
+        img.src = "appicons/" + file + ".png";
+        img.alt = "";                               // the name is written beside it
+        tile.append(img);
+    } else
+        tile.append(icon("apps"));
     return tile;
 }
