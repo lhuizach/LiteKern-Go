@@ -1273,13 +1273,13 @@ LKX_FAMILY_CONF=$FAM/family.conf famrun ltime 20 "$FAMNOON" "$P"
 famstop
 check "family link: the parents are told the time in Clock too, though it takes no rules"     '^server: used Clock \(takes no rules\)$' '!crashed|PANIC'
 
-# Class Charts is an icon that opens the school's site in the Browser: from closed, and with it open.
+# Class Charts is the school's site as an app of its own, built from the Browser's code. (The PC has no
+# browser engine, so it says so: this checks the app, not the page.)
 cp build/litekernx.img $FAM/cc.img
-path; add sleep:1; tap_app "Class Charts"; add sleep:3 phone_home sleep:1; tap_app "Class Charts"; add sleep:3
+path; add sleep:1; tap_app "Class Charts"; add sleep:2 phone_home sleep:1
 run $SHELL_BIN $FAM/cc.img "$P"
-out+=$'\n'"handed: $(grep -ac '^user: classcharts: handed to Browser' <<<"$out"), asked: $(grep -ac '^user: browser: asked for https://www.classcharts.com/student/login' <<<"$out")"
-check "Class Charts: its icon opens the site in the Browser, also when the Browser is open already" \
-    '^desktop: open Class Charts$' '^desktop: open Browser$' '^handed: 2, asked: 2$' '!crashed|PANIC'
+check "Class Charts: opens as its own app, not in the Browser" \
+    '^desktop: open Class Charts$' '^user: classcharts: open$' '!^desktop: open Browser$' '!crashed|PANIC'
 
 # The kernel's own UI self-tests, unchanged, on Linux.
 for t in wm gfx widgets; do

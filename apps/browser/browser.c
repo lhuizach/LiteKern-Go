@@ -2,7 +2,13 @@
  * Alpine sandbox in the phone's "extras" area (docs/BROWSER-PLAN.md) as the program lkx-webd
  * (phone/sandbox/webd.c). This app starts it, shows its picture (a shared frame file), and sends it
  * what the user does over a socket: taps, drags, keys, and the address bar and buttons. The engine is
- * not part of the system image: without /extras it says so. */
+ * not part of the system image: without /extras it says so.
+ *
+ * Built with LKX_SITE (apps/classcharts includes this file), it is one website as an app of its own: the
+ * whole window is the page, with no header bar, address, buttons or tabs. The phone's Back key goes back.
+ *
+ * There is one engine at a time. Each app starts its own and stops the other's; the one that lost it starts
+ * it again, on the page it was on, when it is next in front. */
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -28,7 +34,14 @@
 #define WEBD "/extras/alpine/usr/local/bin/lkx-webd"
 #define FRAME_FILE "/dev/shm/lkxweb.frame"
 #define SOCK_FILE "/dev/shm/lkxweb.sock"
+#define PID_FILE "/dev/shm/lkxweb.pid"  /* the engine that's wanted: whoever started the last one */
+#ifdef LKX_SITE
+#define HOME_URL LKX_SITE
+#define WHO LKX_SITE_LOG
+#else
 #define HOME_URL "https://html.duckduckgo.com/html/"   /* DuckDuckGo's page without JavaScript: much quicker here */
+#define WHO "browser"
+#endif
 #define SEARCH_URL "https://html.duckduckgo.com/html/?q="
 #define BAR 0                           /* the page starts at the top: the buttons and the address bar are in the
                                          * window's header bar (publish_header), where the app's name was */
@@ -42,7 +55,7 @@ enum { HB_BACK = 1, HB_FWD, HB_RELOAD, HB_HOME, HB_ADDR, HB_TABS };
 
 struct frame_header { uint32_t magic, seq, w, h, stride, reserved[3]; };
 
-enum { ENGINE_NONE, ENGINE_STARTING, ENGINE_READY, ENGINE_FAILED };
+enum { ENGINE_NONE, ENGINE_STARTING, ENGINE_READY, ENGINE_FAILED, ENGINE_LOST };   /* lost: another app has it */
 
 static struct k86_window win;
 static struct gfx_surface canvas;
@@ -68,23 +81,9 @@ static int url_len;
 static int ptr_down, ptr_in_view, dragged, sx, sy, last_y;
 static uint32_t last_change_ms;
 static uint32_t timer_ms;
+static char first_uri[URL_MAX];         /* a site app: the page it arrived on, where Back stops */
 
 static int view_h(void) { return canvas.h - 2 * BAR; }
-
-/* An address another app asked for (k86_open_with with the folder "web:", as Class Charts does). */
-static char asked_url[K86_NAME_MAX];     /* waiting for the engine */
-
-static int take_asked(void)
-{
-    struct k86_open_request r;
-    if (k86_take_open(&r) || strcmp(r.dir, "web:") || strncmp(r.name, "https://", 8))
-        return 0;
-    snprintf(asked_url, sizeof(asked_url), "%.*s", K86_NAME_MAX - 1, r.name);
-    char line[K86_NAME_MAX + 32];
-    snprintf(line, sizeof(line), "browser: asked for %s", asked_url);
-    k86_log(line);
-    return 1;
-}
 
 /* ---- tabs and the page's zoom ---------------------------------------------------------------------------------
  * A tab is an address and a title. There is one engine (the phone has little memory for more), so a tab you
@@ -163,7 +162,7 @@ static int map_frame(void)
     return 0;
 }
 
-static int try_connect(void)
+static int engine_socket(void)
 {
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     struct sockaddr_un a = { .sun_family = AF_UNIX };
@@ -171,6 +170,14 @@ static int try_connect(void)
     if (s < 0)
         return -1;
     if (connect(s, (struct sockaddr *)&a, sizeof(a))) { close(s); return -1; }
+    return s;
+}
+
+static int try_connect(void)
+{
+    int s = engine_socket();
+    if (s < 0)
+        return -1;
     if (map_frame()) { close(s); return -1; }
     sock = s;
     inlen = 0;
@@ -193,7 +200,83 @@ static void load_render_pct(void)
     }
 }
 
-static void engine_spawn(void)
+static void say_log(const char *what)
+{
+    char line[96];
+    snprintf(line, sizeof(line), WHO ": %s", what);
+    k86_log(line);
+}
+
+static long wanted_pid(void)
+{
+    long p = 0;
+    FILE *f = fopen(PID_FILE, "r");
+    if (f) {
+        if (fscanf(f, "%ld", &p) != 1)
+            p = 0;
+        fclose(f);
+    }
+    return p;
+}
+
+/* Our engine was stopped for another app's. */
+static int taken_over(void) { return webd_pid > 0 && wanted_pid() != (long)webd_pid; }
+
+/* Forget the engine without touching it (it, or its socket, may be the other app's by now). */
+static void engine_forget(void)
+{
+    if (sock >= 0)
+        close(sock);
+    sock = -1;
+    if (frame)
+        munmap((void *)frame, frame_len);
+    frame = NULL;
+    frame_len = 0;
+    got_frame = 0;
+    seen_seq = 0;
+    loading = progress = can_back = can_fwd = page_kb = 0;
+    if (webd_pid > 0)
+        waitpid(webd_pid, NULL, WNOHANG);
+    webd_pid = 0;
+}
+
+/* Stops whatever engine is running: another app's, or one left behind. It is asked to quit, and killed if
+ * it hasn't in five seconds. */
+static void engine_clear(void)
+{
+    long old = wanted_pid();
+    unlink(PID_FILE);                   /* first, so its owner can tell this from a crash */
+    int s = engine_socket();
+    if (s >= 0) {
+        if (write(s, "quit\n", 5) == 5) {
+            char buf[256];
+            for (int i = 0; i < 100; i++) {
+                ssize_t n = read(s, buf, sizeof(buf));
+                if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR))
+                    break;              /* it has gone */
+                usleep(50000);
+            }
+        }
+        close(s);
+    }
+    if (old > 1) {                      /* still there (or never got as far as its socket) */
+        char path[48], cmd[512];
+        snprintf(path, sizeof(path), "/proc/%ld/cmdline", old);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            size_t n = fread(cmd, 1, sizeof(cmd) - 1, f);
+            fclose(f);
+            for (size_t i = 0; i < n; i++)
+                if (!cmd[i])
+                    cmd[i] = ' ';
+            cmd[n] = 0;
+            if (strstr(cmd, "lkx-webd"))
+                kill(-(pid_t)old, SIGKILL);
+        }
+    }
+}
+
+static void engine_spawn(const char *url)
 {
     char size[24], zoomarg[16], vscalearg[16];
     load_render_pct();
@@ -214,14 +297,18 @@ static void engine_spawn(void)
         for (int fd = 3; fd < 64; fd++) close(fd);
         execl(ENTER, ENTER, "env", "XDG_RUNTIME_DIR=/run/u", "HOME=/root", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1",
               "/usr/local/bin/lkx-webd", "--serve", "--size", size,
-              "--zoom", zoomarg, "--vscale", vscalearg, asked_url[0] ? asked_url : HOME_URL, (char *)NULL);
+              "--zoom", zoomarg, "--vscale", vscalearg, url, (char *)NULL);
         _exit(127);
     }
     webd_pid = p;
-    asked_url[0] = 0;                   /* the engine starts on it */
+    FILE *f = fopen(PID_FILE, "w");
+    if (f) {
+        fprintf(f, "%ld\n", (long)p);
+        fclose(f);
+    }
     started_ms = k86_uptime_ms();
     engine = ENGINE_STARTING;
-    k86_log("browser: starting the engine");
+    say_log("starting the engine");
 }
 
 static void engine_start(void)
@@ -230,20 +317,21 @@ static void engine_start(void)
         engine = ENGINE_NONE;
         return;
     }
-    if (try_connect() == 0) {           /* one is running already (the app was stopped, not closed) */
-        engine = ENGINE_READY;
-        if (asked_url[0])
-            say("load %s", asked_url);
-        else
-            say("reload");
-        asked_url[0] = 0;
-        return;
-    }
-    engine_spawn();
+    char url[URL_MAX];                  /* where we were, if we had a page */
+    snprintf(url, sizeof(url), "%s", uri[0] ? uri : HOME_URL);
+    engine_clear();
+    errtext[0] = 0;
+    zoom_mul = 1.0;
+    first_uri[0] = 0;
+    engine_spawn(url);
 }
 
 static void engine_stop(void)
 {
+    if (taken_over()) {
+        engine_forget();
+        return;
+    }
     say("quit");
     if (sock >= 0)
         close(sock);
@@ -255,21 +343,36 @@ static void engine_stop(void)
         }
         if (webd_pid > 0) { kill(-webd_pid, SIGKILL); waitpid(webd_pid, NULL, 0); }
     }
-    unlink(SOCK_FILE);
+    if (webd_pid || sock >= 0) {
+        unlink(SOCK_FILE);
+        unlink(PID_FILE);
+    }
+    webd_pid = 0;
 }
+
+static double base_zoom(void);
 
 /* a line from the engine */
 static void on_line(char *l)
 {
     int a, b;
     if (!strncmp(l, "title ", 6)) snprintf(title, sizeof(title), "%s", l + 6);
-    else if (!strncmp(l, "uri ", 4)) snprintf(uri, sizeof(uri), "%s", l + 4);
+    else if (!strncmp(l, "uri ", 4)) {
+        snprintf(uri, sizeof(uri), "%s", l + 4);
+        if (!first_uri[0])
+            snprintf(first_uri, sizeof(first_uri), "%s", uri);
+    }
     else if (!strncmp(l, "loading ", 8)) loading = atoi(l + 8);
     else if (!strncmp(l, "progress ", 9)) progress = atoi(l + 9);
     else if (sscanf(l, "nav %d %d", &a, &b) == 2) { can_back = a; can_fwd = b; }
     else if (sscanf(l, "editable %d", &a) == 1) page_kb = a;
     else if (!strncmp(l, "error ", 6)) snprintf(errtext, sizeof(errtext), "%s", l + 6);
-    else if (!strncmp(l, "ready", 5)) { engine = ENGINE_READY; errtext[0] = 0; }
+    else if (!strncmp(l, "ready", 5)) {
+        engine = ENGINE_READY;
+        errtext[0] = 0;
+        if (desktop_site)               /* a new engine starts as a phone */
+            say("desktop 1 %.3f", base_zoom());
+    }
 }
 
 static int pump(void)
@@ -283,8 +386,13 @@ static int pump(void)
         if (n == 0 || (n < 0 && errno != EAGAIN)) {
             close(sock);
             sock = -1;
-            engine = ENGINE_FAILED;
-            snprintf(errtext, sizeof(errtext), "the engine stopped");
+            if (taken_over()) {
+                engine_forget();
+                engine = ENGINE_LOST;
+            } else {
+                engine = ENGINE_FAILED;
+                snprintf(errtext, sizeof(errtext), "the engine stopped");
+            }
             return 1;
         }
         if (n < 0)
@@ -327,6 +435,9 @@ static void go(const char *text)
  * again only when something in it changed. */
 static void publish_header(void)
 {
+#ifdef LKX_SITE
+    return;
+#endif
     static struct k86_header last;
     static int have_last;
     struct k86_header h;
@@ -414,7 +525,7 @@ static void draw_view(void)
         return;
     }
     if (engine == ENGINE_FAILED) {
-        draw_message("The engine isn't running", errtext[0] ? errtext : NULL);
+        draw_message("The engine isn't running", errtext[0] ? errtext : "Tap to try again");
         return;
     }
     if (!frame || !got_frame) {
@@ -551,6 +662,16 @@ static uint32_t keysym(const struct key_event *k)
     return 0;
 }
 
+/* A site app stops at the page it arrived on: there is no address bar to find the way back with. */
+static int back_possible(void)
+{
+#ifdef LKX_SITE
+    return can_back && strcmp(uri, first_uri) != 0;
+#else
+    return can_back;
+#endif
+}
+
 static void on_key(const struct key_event *k)
 {
     if (!k->pressed)
@@ -573,7 +694,7 @@ static void on_key(const struct key_event *k)
     }
     if (k->key == KEY_ESC) {            /* Back */
         if (page_kb) page_kb = 0;
-        else if (can_back) say("back");
+        else if (back_possible()) say("back");
         return;
     }
     uint32_t sym = keysym(k);
@@ -599,7 +720,7 @@ static void tab_open(int i)             /* come to tab i: its page is loaded aga
     say("load %s", tabs[i].uri[0] ? tabs[i].uri : HOME_URL);
 }
 
-static void tab_new_at(const char *url)
+static void tab_new(void)
 {
     if (ntabs >= TABS_MAX)
         return;
@@ -608,10 +729,8 @@ static void tab_new_at(const char *url)
     tabs[cur_tab].uri[0] = tabs[cur_tab].title[0] = 0;
     sheet = 0;
     zoom_mul = 1.0;
-    say("load %s", url);
+    say("load %s", HOME_URL);
 }
-
-static void tab_new(void) { tab_new_at(HOME_URL); }
 
 static void tab_close(int i)
 {
@@ -628,36 +747,6 @@ static void tab_close(int i)
         zoom_mul = 1.0;
         say("load %s", tabs[cur_tab].uri[0] ? tabs[cur_tab].uri : HOME_URL);
     }
-}
-
-/* The page asked for while the browser is open: if it's on that site already it stays as it is (a
- * pupil signed in there isn't thrown out), a tab on the site is come back to, else a new tab. */
-static void go_asked(void)
-{
-    if (!asked_url[0] || sock < 0)
-        return;
-    char site[K86_NAME_MAX];
-    const char *h = asked_url + 8;
-    if (!strncmp(h, "www.", 4))
-        h += 4;
-    snprintf(site, sizeof(site), "%.*s", (int)strcspn(h, "/"), h);
-    editing = sheet = 0;
-    if (!strstr(uri, site)) {
-        int i = 0;
-        while (i < ntabs && !strstr(tabs[i].uri, site))
-            i++;
-        if (i < ntabs && i != cur_tab) {
-            tab_open(i);
-        } else {
-            if (ntabs < TABS_MAX) {
-                tab_new_at(asked_url);
-            } else {                    /* every tab is taken: the one in front is used */
-                zoom_mul = 1.0;
-                say("load %s", asked_url);
-            }
-        }
-    }
-    asked_url[0] = 0;
 }
 
 static double base_zoom(void)
@@ -757,6 +846,11 @@ static int on_pointer(const struct k86_event *ev)
 {
     if (sheet)
         return on_sheet_pointer(ev);
+    if (engine == ENGINE_FAILED) {      /* a tap tries again */
+        if ((ev->changed & 1) && !(ev->buttons & 1))
+            engine_start();
+        return 1;
+    }
     int down = ev->buttons & 1, changed = ev->changed & 1;
     int x = ev->x, y = ev->y;
     pinch_update(ev);
@@ -801,9 +895,30 @@ static void set_timer(void)
     }
 }
 
+static int in_front(void)
+{
+    struct k86_task tasks[K86_TASKS_MAX];
+    struct k86_meminfo mem;
+    int n = k86_tasks(tasks, K86_TASKS_MAX, &mem);
+    for (int i = 0; i < n && i < K86_TASKS_MAX; i++)
+        if (tasks[i].flags & K86_TASK_SELF)
+            return (tasks[i].flags & K86_TASK_FRONT) != 0;
+    return 1;
+}
+
 static void tick(void)
 {
     int changed = 0, frame_new = 0;
+    if ((engine == ENGINE_STARTING || engine == ENGINE_READY) && taken_over()) {
+        engine_forget();
+        engine = ENGINE_LOST;
+        say_log("the engine went to another app");
+        changed = 1;
+    }
+    if (engine == ENGINE_LOST && in_front()) {
+        engine_start();
+        changed = 1;
+    }
     flush_scroll(0);
     if (engine == ENGINE_STARTING) {
         if (sock < 0 && try_connect() == 0)
@@ -815,8 +930,6 @@ static void tick(void)
         }
     }
     if (pump()) changed = 1;
-    if (engine == ENGINE_READY)
-        go_asked();                     /* asked for while it was still starting */
     if (frame && frame_len) {
         uint32_t seq = ((const volatile struct frame_header *)frame)->seq;
         if (seq != seen_seq) {
@@ -839,16 +952,18 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+#ifdef LKX_SITE
+    k86_window_bare(1);
+#endif
     ref_h();
-    take_asked();
     engine_start();
     last_change_ms = k86_uptime_ms();
     redraw();
-    k86_log("browser: open");
+    say_log("open");
     for (;;) {
         struct k86_event ev;
         k86_keyboard_wanted(editing || page_kb);
-        k86_back_wanted(editing || page_kb || can_back);
+        k86_back_wanted(editing || page_kb || back_possible());
         set_timer();
         if (k86_wait_event(&ev))
             break;
@@ -867,14 +982,6 @@ int main(void)
             on_header(ev.id);
             last_change_ms = k86_uptime_ms();
             redraw();
-            break;
-        case K86_EVENT_OPEN:
-            if (take_asked()) {
-                if (engine == ENGINE_FAILED)
-                    engine_start();
-                go_asked();
-                redraw();
-            }
             break;
         case K86_EVENT_THEME:
             redraw();

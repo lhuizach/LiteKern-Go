@@ -4,6 +4,7 @@
   "entry": "classcharts.lkx",
   "version": "1.0",
   "order": 135,
+  "bare": 1,
   "width": 720,
   "height": 1224,
   "min_width": 360,
