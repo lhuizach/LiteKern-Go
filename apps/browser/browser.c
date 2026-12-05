@@ -71,6 +71,21 @@ static uint32_t timer_ms;
 
 static int view_h(void) { return canvas.h - 2 * BAR; }
 
+/* An address another app asked for (k86_open_with with the folder "web:", as Class Charts does). */
+static char asked_url[K86_NAME_MAX];     /* waiting for the engine */
+
+static int take_asked(void)
+{
+    struct k86_open_request r;
+    if (k86_take_open(&r) || strcmp(r.dir, "web:") || strncmp(r.name, "https://", 8))
+        return 0;
+    snprintf(asked_url, sizeof(asked_url), "%.*s", K86_NAME_MAX - 1, r.name);
+    char line[K86_NAME_MAX + 32];
+    snprintf(line, sizeof(line), "browser: asked for %s", asked_url);
+    k86_log(line);
+    return 1;
+}
+
 /* ---- tabs and the page's zoom ---------------------------------------------------------------------------------
  * A tab is an address and a title. There is one engine (the phone has little memory for more), so a tab you
  * come back to is loaded again, from the top. */
@@ -199,10 +214,11 @@ static void engine_spawn(void)
         for (int fd = 3; fd < 64; fd++) close(fd);
         execl(ENTER, ENTER, "env", "XDG_RUNTIME_DIR=/run/u", "HOME=/root", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1",
               "/usr/local/bin/lkx-webd", "--serve", "--size", size,
-              "--zoom", zoomarg, "--vscale", vscalearg, HOME_URL, (char *)NULL);
+              "--zoom", zoomarg, "--vscale", vscalearg, asked_url[0] ? asked_url : HOME_URL, (char *)NULL);
         _exit(127);
     }
     webd_pid = p;
+    asked_url[0] = 0;                   /* the engine starts on it */
     started_ms = k86_uptime_ms();
     engine = ENGINE_STARTING;
     k86_log("browser: starting the engine");
@@ -216,7 +232,11 @@ static void engine_start(void)
     }
     if (try_connect() == 0) {           /* one is running already (the app was stopped, not closed) */
         engine = ENGINE_READY;
-        say("reload");
+        if (asked_url[0])
+            say("load %s", asked_url);
+        else
+            say("reload");
+        asked_url[0] = 0;
         return;
     }
     engine_spawn();
@@ -579,7 +599,7 @@ static void tab_open(int i)             /* come to tab i: its page is loaded aga
     say("load %s", tabs[i].uri[0] ? tabs[i].uri : HOME_URL);
 }
 
-static void tab_new(void)
+static void tab_new_at(const char *url)
 {
     if (ntabs >= TABS_MAX)
         return;
@@ -588,8 +608,10 @@ static void tab_new(void)
     tabs[cur_tab].uri[0] = tabs[cur_tab].title[0] = 0;
     sheet = 0;
     zoom_mul = 1.0;
-    say("load %s", HOME_URL);
+    say("load %s", url);
 }
+
+static void tab_new(void) { tab_new_at(HOME_URL); }
 
 static void tab_close(int i)
 {
@@ -606,6 +628,36 @@ static void tab_close(int i)
         zoom_mul = 1.0;
         say("load %s", tabs[cur_tab].uri[0] ? tabs[cur_tab].uri : HOME_URL);
     }
+}
+
+/* The page asked for while the browser is open: if it's on that site already it stays as it is (a
+ * pupil signed in there isn't thrown out), a tab on the site is come back to, else a new tab. */
+static void go_asked(void)
+{
+    if (!asked_url[0] || sock < 0)
+        return;
+    char site[K86_NAME_MAX];
+    const char *h = asked_url + 8;
+    if (!strncmp(h, "www.", 4))
+        h += 4;
+    snprintf(site, sizeof(site), "%.*s", (int)strcspn(h, "/"), h);
+    editing = sheet = 0;
+    if (!strstr(uri, site)) {
+        int i = 0;
+        while (i < ntabs && !strstr(tabs[i].uri, site))
+            i++;
+        if (i < ntabs && i != cur_tab) {
+            tab_open(i);
+        } else {
+            if (ntabs < TABS_MAX) {
+                tab_new_at(asked_url);
+            } else {                    /* every tab is taken: the one in front is used */
+                zoom_mul = 1.0;
+                say("load %s", asked_url);
+            }
+        }
+    }
+    asked_url[0] = 0;
 }
 
 static double base_zoom(void)
@@ -763,6 +815,8 @@ static void tick(void)
         }
     }
     if (pump()) changed = 1;
+    if (engine == ENGINE_READY)
+        go_asked();                     /* asked for while it was still starting */
     if (frame && frame_len) {
         uint32_t seq = ((const volatile struct frame_header *)frame)->seq;
         if (seq != seen_seq) {
@@ -786,6 +840,7 @@ int main(void)
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
     ref_h();
+    take_asked();
     engine_start();
     last_change_ms = k86_uptime_ms();
     redraw();
@@ -812,6 +867,14 @@ int main(void)
             on_header(ev.id);
             last_change_ms = k86_uptime_ms();
             redraw();
+            break;
+        case K86_EVENT_OPEN:
+            if (take_asked()) {
+                if (engine == ENGINE_FAILED)
+                    engine_start();
+                go_asked();
+                redraw();
+            }
             break;
         case K86_EVENT_THEME:
             redraw();

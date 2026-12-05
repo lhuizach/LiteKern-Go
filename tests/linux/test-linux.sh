@@ -1273,6 +1273,14 @@ LKX_FAMILY_CONF=$FAM/family.conf famrun ltime 20 "$FAMNOON" "$P"
 famstop
 check "family link: the parents are told the time in Clock too, though it takes no rules"     '^server: used Clock \(takes no rules\)$' '!crashed|PANIC'
 
+# Class Charts is an icon that opens the school's site in the Browser: from closed, and with it open.
+cp build/litekernx.img $FAM/cc.img
+path; add sleep:1; tap_app "Class Charts"; add sleep:3 phone_home sleep:1; tap_app "Class Charts"; add sleep:3
+run $SHELL_BIN $FAM/cc.img "$P"
+out+=$'\n'"handed: $(grep -ac '^user: classcharts: handed to Browser' <<<"$out"), asked: $(grep -ac '^user: browser: asked for https://www.classcharts.com/student/login' <<<"$out")"
+check "Class Charts: its icon opens the site in the Browser, also when the Browser is open already" \
+    '^desktop: open Class Charts$' '^desktop: open Browser$' '^handed: 2, asked: 2$' '!crashed|PANIC'
+
 # The kernel's own UI self-tests, unchanged, on Linux.
 for t in wm gfx widgets; do
     run build-linux/selftest-$t/lkx-shell build-linux/test/disk.img "sleep:0.5"

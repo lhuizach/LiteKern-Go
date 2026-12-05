@@ -19,8 +19,12 @@ mkdir -p build-linux/check
 cp build/litekernx.img build-linux/check/disk.img
 
 echo "== open $title"
-read -r x y < <(python3 tests/linux/appslot.py "$title")
-steps="move:$((x - 360)),$((y - 640)) sleep:0.2 press:1 release sleep:2 phone_home sleep:1"
+read -r x y pg < <(python3 tests/linux/appslot.py "$title")
+swipes=""
+for _ in $(seq "${pg:-0}"); do          # on a later home page: swipe to it first
+    swipes+="move:240,0 sleep:0.2 press:1 sleep:0.1 move:-150,0 sleep:0.05 move:-150,0 sleep:0.05 move:-150,0 sleep:0.1 release sleep:1.0 move:210,0 "
+done
+steps="${swipes}move:$((x - 360)),$((y - 640)) sleep:0.2 press:1 release sleep:2 phone_home sleep:1"
 out=$(timeout 60 build-linux/lkx-shell --backend headless --disk build-linux/check/disk.img --size 720x1280 \
         --keys "$steps" --for 12 2>&1 || true)
 fail=0

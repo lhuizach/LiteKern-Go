@@ -31,7 +31,7 @@ const ICONS = {
 // plain tile.
 const APP_ICONS = {
     "Blocksmith": "blocksmith", "Brickfit": "brickfit", "Browser": "webkit", "Calculator": "calculator",
-    "Camera": "camera", "Clock": "clock", "Family": "family", "Files": "files", "Gallery": "gallery",
+    "Camera": "camera", "Class Charts": "classcharts", "Clock": "clock", "Family": "family", "Files": "files", "Gallery": "gallery",
     "LiteConnekt": "connekt", "LiteSuite": "litesuite", "Log": "log", "Melon Knife": "melonknife",
     "Music": "music", "R3lay": "r3lay", "Settings": "settings", "Snake": "snake", "Stackfall": "stackfall",
     "Task Manager": "taskmgr", "Traffic Racer": "trafficracer", "Weather": "weather", "Web": "browser",
