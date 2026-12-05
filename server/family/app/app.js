@@ -21,6 +21,8 @@ let view = "home";
 let chosen = 0;                     // which phone, if there is more than one
 let editDay = -1;                   // the day the rules are shown for, -1: every day
 let shownDay = -1;                  // the bar picked in the week chart, -1: today
+let allApps = false;                // Today lists every app used, not just the top few
+const TOP_APPS = 4;
 let adding = false;                 // linking another phone
 let creating = false;               // making a new sign-in
 let dirty = false;                  // something typed that a redraw would lose
@@ -465,12 +467,15 @@ function homePage(p) {
                        (lockWait.a ? "Locking" : "Unlocking") + ", waiting for the phone")
         : s.lock_now ? button("Unlock the phone", () => command(OP.LOCK, [0]), "main wide", "unlock")
         : button("Lock the phone now", () => command(OP.LOCK, [1]), "main wide", "lock");
-    out.push(h("section", { class: "card hero" }, ring(s),
-        h("span", { class: "pill " + state[0] }, icon(state[1]), state[2]),
-        controls && !s.locked && s.left_s >= 0 ? h("p", { class: "dim" }, span(s.left_s) + " left") : null,
+    out.push(h("section", { class: "card hero" },
+        h("div", { class: "glance" }, ring(s),
+            h("div", { class: "say" },
+                h("span", { class: "pill " + state[0] }, icon(state[1]), state[2]),
+                controls && !s.locked && s.left_s >= 0 ? h("p", { class: "dim" }, span(s.left_s) + " left") : null)),
         main));
     if (!s.has_pin)
         out.push(banner("Nothing is limited yet. Set a parents' PIN on the phone: Family, then Parent controls."));
+    out.push(...appsToday(s));
     if (controls) {
         out.push(title("Extra time today"));
         out.push(h("div", { class: "chips" },
@@ -488,17 +493,24 @@ function homePage(p) {
     }
     out.push(title("This week"));
     out.push(weekCard(s));
-    const used = s.apps.filter((a) => a.used_s >= 60).sort((a, b) => b.used_s - a.used_s);
-    if (used.length) {
-        out.push(title("Apps today"));
-        out.push(card(used.map((a) => {
-            const fill = h("i");
-            fill.style.width = Math.max(4, Math.round(100 * a.used_s / used[0].used_s)) + "%";
-            return item({ tile: appTile(a.name), name: a.name, value: span(a.used_s),
-                          extra: h("span", { class: "meter" }, fill) });
-        })));
-    }
     return out;
+}
+
+// What was used today, longest first: the top few, and the rest on a tap. Near the top of Today.
+function appsToday(s) {
+    const used = s.apps.filter((a) => a.used_s >= 60).sort((a, b) => b.used_s - a.used_s);
+    const rows = (allApps ? used : used.slice(0, TOP_APPS)).map((a) => {
+        const fill = h("i");
+        fill.style.width = Math.max(4, Math.round(100 * a.used_s / used[0].used_s)) + "%";
+        return item({ tile: appTile(a.name), name: a.name, value: span(a.used_s),
+                      extra: h("span", { class: "meter" }, fill) });
+    });
+    if (used.length > TOP_APPS)
+        rows.push(h("button", { type: "button", class: "wide quiet", "aria-expanded": String(allApps),
+                                onclick: () => { allApps = !allApps; draw(); } },
+                    allApps ? "Show fewer" : "Show all " + used.length));
+    return [title("Apps today"),
+            used.length ? card(rows) : card(item({ glyph: "apps", name: "No app used for a minute yet" }))];
 }
 
 // What a field of the week shows for the day chosen; undefined: the days differ.
