@@ -1266,6 +1266,13 @@ famstop
 check "family link: a server that doesn't know the phone any more makes it forget the link" \
     "^family: link: the server doesn't know this phone" '!crashed|PANIC'
 
+famrules ltime link=1
+famserver --linked
+path; add sleep:1; tap_app Clock; add sleep:6
+LKX_FAMILY_CONF=$FAM/family.conf famrun ltime 20 "$FAMNOON" "$P"
+famstop
+check "family link: the parents are told the time in Clock too, though it takes no rules"     '^server: used Clock \(takes no rules\)$' '!crashed|PANIC'
+
 # The kernel's own UI self-tests, unchanged, on Linux.
 for t in wm gfx widgets; do
     run build-linux/selftest-$t/lkx-shell build-linux/test/disk.img "sleep:0.5"

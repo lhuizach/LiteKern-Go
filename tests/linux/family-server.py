@@ -228,6 +228,9 @@ class H(BaseHTTPRequestHandler):
             s = q.get("p_state") or {}
             state, seen_at = s or state, now()
             log("sync on=%s locked=%s apps=%d" % (s.get("on"), s.get("locked"), len(s.get("apps") or [])))
+            for a in s.get("apps") or []:
+                if a.get("used_s"):
+                    log("used %s%s" % (a["name"], " (takes no rules)" if a.get("fixed") else ""))
             answers = []
             if asked and (answer is not None or "minutes" in asked):
                 answers = [dict(asked, minutes=asked.get("minutes", answer))]

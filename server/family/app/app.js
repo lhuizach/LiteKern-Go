@@ -631,7 +631,7 @@ function appRow(p, a) {
 }
 
 function appsPage(p) {
-    const by = (game) => p.state.apps.filter((a) => !!a.game === game).sort((a, b) => a.name.localeCompare(b.name));
+    const by = (game) => p.state.apps.filter((a) => !a.fixed && !!a.game === game)    // fixed: takes no rules.sort((a, b) => a.name.localeCompare(b.name));
     return [
         title("Games"), card(by(true).map((a) => appRow(p, a))),
         title("Everything else"), card(by(false).map((a) => appRow(p, a))),

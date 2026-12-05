@@ -286,6 +286,19 @@ static int state(char *b, int room, int n)
                 i ? "," : "", name, c.rules[i].mode, c.rules[i].limit_min, c.rules[i].game, c.rules[i].used_s,
                 c.rules[i].reason);
     }
+    /* Clock and Family take no rules, so they aren't in that list. Their time was used all the same:
+     * without them the parents see a total that their apps don't make up. */
+    int sent = c.napps;
+    for (int i = 0; i < f.napps; i++) {
+        int listed = 0;
+        for (int j = 0; j < c.napps && !listed; j++)
+            listed = !strncmp(c.rules[j].name, f.app[i].name, sizeof(f.app[i].name));
+        char name[80];
+        if (listed || json_quote(f.app[i].name, name, sizeof(name)) < 0)
+            continue;
+        n = add(b, room, n, "%s{\"name\":%s,\"mode\":2,\"limit\":-1,\"game\":0,\"used_s\":%u,\"reason\":0,\"fixed\":1}",
+                sent++ ? "," : "", name, (unsigned)f.app[i].seconds);
+    }
     return add(b, room, n, "]}");
 }
 
