@@ -15,7 +15,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
 | Melon Knife | Done (owner, 28 Nov) | None. |
 | R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
-| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth, the site is very minimal); no own client. A home screen icon that opens the site is built (PC only, 5 Dec) | Write it to the phone with the owner's yes. See "Class Charts" below. |
+| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth, the site is very minimal); no own client. A home screen icon that opens the site is on the phone (written 5 Dec, not yet seen after a restart) | The owner to restart the phone and try the icon. See "Class Charts" below. |
 | Weather | Done | None. |
 | Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
 
@@ -26,7 +26,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 - **Why not our own client:** it would mean sending a made-up token to a field that is there for a bot check. We don't do that. It is also undocumented, so it can change without notice.
 - **Terms:** not found for students. The login page's terms link now leads to Tes's terms for schools (no clause on third-party apps found there); `classcharts.com/terms` sits behind a verification page, not read.
 - **Instead:** the official student site, `https://www.classcharts.com/student/login`, in the Browser app, with an icon of its own (below). The owner tried it on the phone (5 Dec): pretty smooth, as the site is very minimal. Not reported: logging in and staying logged in after a restart.
-- **The icon** (`apps/classcharts`, built 5 Dec, PC only): it asks the shell to open Browser with the address (`k86_open_with("Browser", 0, "web:", url)`) and closes. A Browser already on the site is left as it is; otherwise it goes back to a tab on the site or opens a new one. The icon is our own drawing. Family controls: the time is counted to Browser, and a blocked Browser stops it; blocking only "Class Charts" blocks the icon, not the site.
+- **The icon** (`apps/classcharts`, built 5 Dec; written to the phone's system the same day with the owner's yes, the one before is `~/lkx-phone/backup/initramfs-2026-12-05-before-classcharts`): it asks the shell to open Browser with the address (`k86_open_with("Browser", 0, "web:", url)`) and closes. A Browser already on the site is left as it is; otherwise it goes back to a tab on the site or opens a new one. The icon is our own drawing. Family controls: the time is counted to Browser, and a blocked Browser stops it; blocking only "Class Charts" blocks the icon, not the site.
 - A client of our own would be worth a new look only if the school or Tes gave permission and a proper way to log in.
 
 ## Email and accounts
