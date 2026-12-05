@@ -15,7 +15,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
 | Melon Knife | Done (owner, 28 Nov) | None. |
 | R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
-| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth); no own client. Now an app of its own showing just the site, with no top bar: tested on the PC with a stand-in engine and written to the phone (5 Dec), not yet seen after a restart | The owner to restart the phone and try it. See "Class Charts" below. |
+| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth); no own client. Now an app of its own showing just the site, with no top bar: tested on the PC with a stand-in engine and written to the phone; the owner says it works (5 Dec) | Not reported: whether the sign-in is kept. See "Class Charts" below. |
 | Weather | Done | None. |
 | Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
 
