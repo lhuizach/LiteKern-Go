@@ -15,9 +15,18 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
 | Melon Knife | Done (owner, 28 Nov) | None. |
 | R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
-| Class Charts | Planned, not started | Unverified whether its login and data can be reached. Check before building. |
+| Class Charts | Checked 5 Dec: no own client recommended; the official student site in the Browser is the route (untried) | See "Class Charts" below. Next: try the student login in the phone's Browser. |
 | Weather | Done | None. |
 | Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
+
+### Class Charts (checked 5 Dec 2026, reading only; nothing sent to their service)
+
+- **Data:** the community's unofficial docs (classchartsapi.github.io/api-docs) list homework, behaviour points, timetable, detentions, attendance, announcements and rewards for a student. Their JavaScript library (last commit May 2026) says detentions and attendance are untested.
+- **Login:** the student's school code and date of birth, posted to `classcharts.com/apiv2student/login` with a required `recaptcha-token` field. The docs and the library send the placeholder `no-token-available`.
+- **Why not our own client:** it would mean sending a made-up token to a field that is there for a bot check. We don't do that. It is also undocumented, so it can change without notice.
+- **Terms:** not found for students. The login page's terms link now leads to Tes's terms for schools (no clause on third-party apps found there); `classcharts.com/terms` sits behind a verification page, not read.
+- **Instead:** the official student site, `https://www.classcharts.com/student/login`, in the Browser app, maybe with a home screen shortcut (not built). Untried: whether it loads, logs in and is usable on the phone, and how slow it is.
+- A client of our own would be worth a new look only if the school or Tes gave permission and a proper way to log in.
 
 ## Email and accounts
 
