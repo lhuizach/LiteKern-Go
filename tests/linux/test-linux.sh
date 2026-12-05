@@ -1101,10 +1101,63 @@ check "family rules: bonus time opens a used-up day, runs out, and it locks agai
     '^family: warning: 1 minute of screen time left$' '^family: locked \(daily limit\)$' "^family: screen: Time's up\$" \
     '!crashed|PANIC'
 
+# Website rules (phase 4), the shell's side: the rules it hands the browser engine (LKX_WEB_RULES), the apps
+# it keeps closed while no engine can carry them out (LKX_WEB_ENGINE: the engine's marker), and the DNS
+# switch (LKX_RESOLV).
+webrun() {      # webrun NAME STEPS
+    rm -f $FAM/web-rules
+    LKX_WEB_RULES=$FAM/web-rules LKX_WEB_ENGINE=$FAM/web-engine LKX_RESOLV=$FAM/resolv famrun $1 1 "$FAMNOON" "$2"
+    out+=$'\n'$(sed 's/^/engine: /' $FAM/web-rules 2>/dev/null)$'\n'$(sed 's/^/resolv: /' $FAM/resolv 2>/dev/null)
+}
+rm -f $FAM/web-engine $FAM/resolv.lkx-network
+echo "nameserver 192.0.2.1" > $FAM/resolv
+famrules webshut web=1,0 site=0,example.com
+path; add sleep:1.5; tap_app "Class Charts"; famtap 360 912 1.5; add phone_home sleep:1; tap_app Calculator
+webrun webshut "$P"
+check "family web: with website rules and no engine that can filter, Class Charts stays closed, other apps open" \
+    '^family: Class Charts refused$' '^family: screen: Class Charts is closed$' '^desktop: open Calculator$' \
+    '!^desktop: open Class Charts$' '^engine: mode block$' '^engine: safe 1$' '^engine: block example\.com$' \
+    '^resolv: nameserver 192\.0\.2\.1$' '!crashed|PANIC'
+touch $FAM/web-engine
+path; add sleep:1.5; tap_app "Class Charts"
+webrun webshut "$P"
+check "family web: ... with one, it opens" '^desktop: open Class Charts$' '!^family: .* refused' '!crashed|PANIC'
+
+famrules webdns web=0,1
+webrun webdns "sleep:3"
+check "family web: adult-site blocking points the phone at the family DNS" \
+    '^engine: mode off$' '^engine: safe 1$' '^resolv: nameserver 1\.1\.1\.3$' '^resolv: nameserver 1\.0\.0\.3$' \
+    '!^resolv: nameserver 192' '!crashed|PANIC'
+famrules webdns on=0 web=2,1
+webrun webdns "sleep:3"
+check "family web: ... and with the controls off the network's own is back, nothing filtered" \
+    '^engine: mode off$' '^engine: safe 0$' '^resolv: nameserver 192\.0\.2\.1$' '!^resolv: nameserver 1\.' \
+    '!crashed|PANIC'
+
+# A parent sets it up in the app: only listed sites, one typed as an address; a number address is refused.
+webdrag() { go 360 1100; add sleep:0.2 press:1 sleep:0.1; go 360 900; add sleep:0.05; go 360 700; add sleep:0.05; go 360 500; add sleep:0.3 release sleep:1.2; }
+webpages() { path; add sleep:1.5; tap_app Family; add sleep:1; famtap 360 660; fampin 123456; add sleep:1; webdrag; famtap 360 944; }
+famrules webui
+webpages; famtap 360 412; famtap 360 536; famtap 360 306
+add h t t p s shift-semicolon slash slash w w w dot shift-e x a m p l e dot c o m slash x ret sleep:1.5
+famtap 360 386; add 1 0 dot 0 dot 0 dot 1 ret sleep:1.5
+webrun webui "$P"
+check "family web: a parent picks only listed sites and adds one in the app; a number address isn't a site" \
+    '^family: rules changed \(12: 2 0 0 0 \)$' '^family: rules changed \(14: 1 1 0 0 example\.com\)$' \
+    '^user: family: change 14: -22$' '^engine: mode only$' '^engine: allow classcharts\.com$' \
+    '^engine: allow example\.com$' '!^engine: allow 10' '!crashed|PANIC'
+out="$(famfile $FAM/fam-webui.img rules.a)$(famfile $FAM/fam-webui.img rules.b)"
+check "family web: ... saved in the rules file" '^web 2 0$' '^site 1 example\.com$'
+webpages; famtap 360 536; famtap 360 262; famtap 360 262
+webrun webui "$P"
+check "family web: ... kept through a restart, and removed again" \
+    '^family: rules changed \(14: 1 0 0 0 example\.com\)$' '^engine: mode only$' '!^engine: allow example' \
+    '!crashed|PANIC'
+
 # 2 more minutes: no PIN, once a day for each limit; the app waits and comes back as it was. The button:
 # (360,776) on one app's screen, (360,912) on the whole phone's. At speed 10 a minute is 6 s.
 famrules more app=Calculator,0,1
-path; add sleep:1; tap_app Calculator; add sleep:8; famtap 360 776 3; add sleep:13; famtap 360 776 1; famtap 360 912 1.5; tap_app Calculator
+path; add sleep:1; tap_app Calculator; add sleep:8; famtap 360 776 3; add sleep:13; famtap 360 776 1; famtap 360 912 1.5; add phone_home sleep:1; tap_app Calculator
 famrun more 10 "$FAMNOON" "$P"
 out+=$'\n'"taken: $(grep -ac '^family: 2 more minutes' <<<"$out")"
 check "family rules: 2 more minutes brings an app's waiting window back, once; then it closes" \
@@ -1198,6 +1251,9 @@ check "family rules: without the PIN an app can't change them, the time zone or 
     '^user: familyspy: change 9 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: change 10 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: change 11 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: change 12 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: change 13 without the PIN: -(1|16), controls on$' \
+    '^user: familyspy: change 14 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: time zone: -1$' '^user: familyspy: setup: -1$' \
     '^user: familyspy: all refused$' '!^family: rules changed' '!crashed|PANIC'
 

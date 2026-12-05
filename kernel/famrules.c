@@ -16,7 +16,7 @@
 
 #define FILE_A "rules.a"
 #define FILE_B "rules.b"
-#define FILE_MAX 8192
+#define FILE_MAX 16384
 #define NAME_LEN 32
 #define RULES APPS_MAX
 #define PIN_MIN 6
@@ -31,6 +31,7 @@
                                      * a parent's answer (the name with a '+' before it) */
 #define DAY_KEY ":day"              /* ... the last two under names no app has */
 #define GAMES_KEY ":games"
+#define WEB_MAX 8192                /* the engine's copy of the website rules */
 
 /* The games the parents can limit together. */
 static const char *const games[] = { "Brickfit", "Snake", "Stackfall", "Melon Knife", "Traffic Racer",
@@ -58,6 +59,9 @@ static struct rules {
     int games_limit;                /* minutes, -1: none */
     int lock_now;
     uint32_t bonus_s;
+    int web_mode, web_dns;          /* K86_FAM_WEB_*; block adult sites */
+    int nsites[2];                  /* by K86_FAM_LIST_* */
+    char site[2][K86_FAM_SITES][K86_FAM_SITE_MAX];
     int nrules;
     struct rule rule[RULES];
     int nextra;
@@ -139,6 +143,66 @@ static void hex(char *out, const uint8_t *p, int n)
     out[2 * n] = '\0';
 }
 
+/* --- website names ---------------------------------------------------------------------------- */
+
+/* What was typed, as a site's name: "HTTPS://www.Example.com/page" is "example.com". 0, or -1 if
+ * there's no name in it (a bare number address is none). */
+static int site_name(const char *typed, char *out)
+{
+    char t[K86_FAM_SITE_MAX + 32];
+    int n = 0;
+    while (*typed == ' ')
+        typed++;
+    for (; *typed && n < (int)sizeof(t) - 1; typed++)
+        t[n++] = *typed >= 'A' && *typed <= 'Z' ? (char)(*typed + 32) : *typed;
+    if (*typed)
+        return -1;
+    while (n && t[n - 1] == ' ')
+        n--;
+    t[n] = '\0';
+    char *p = t;
+    for (char *q = t; *q; q++)
+        if (q[0] == ':' && q[1] == '/' && q[2] == '/') {
+            p = q + 3;
+            break;
+        }
+    if (p[0] == 'w' && p[1] == 'w' && p[2] == 'w' && p[3] == '.')
+        p += 4;
+    int len = 0, dot = -1, letters = 0;
+    for (; p[len] && p[len] != '/' && p[len] != '?' && p[len] != '#' && p[len] != ':'; len++) {
+        char c = p[len];
+        if (c == '.') {
+            if (!len || p[len - 1] == '.' || p[len - 1] == '-')
+                return -1;
+            dot = len;
+            letters = 0;
+        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && len && p[len - 1] != '.')) {
+            letters += c >= 'a' && c <= 'z';
+        } else {
+            return -1;
+        }
+    }
+    if (len >= K86_FAM_SITE_MAX || dot < 0 || dot == len - 1 || p[len - 1] == '-' || !letters)
+        return -1;                  /* the last part has a letter: not 10.0.0.1 */
+    memcpy(out, p, (size_t)len);
+    out[len] = '\0';
+    return 0;
+}
+
+static int site_at(const struct rules *o, int list, const char *name)
+{
+    for (int i = 0; i < o->nsites[list]; i++)
+        if (!strcmp(o->site[list][i], name))
+            return i;
+    return -1;
+}
+
+static void site_add(struct rules *o, int list, const char *name)
+{
+    if (site_at(o, list, name) < 0 && o->nsites[list] < K86_FAM_SITES)
+        ksnprintf(o->site[list][o->nsites[list]++], K86_FAM_SITE_MAX, "%s", name);
+}
+
 /* 1 if t is a whole rules file. */
 static int parse(const char *t, struct rules *o, uint32_t *seq_out)
 {
@@ -195,6 +259,21 @@ static int parse(const char *t, struct rules *o, uint32_t *seq_out)
                 x->until = v[1] > 0 ? (uint32_t)v[1] : 0;
                 memcpy(x->name, q, (size_t)(eol - q));
                 x->name[eol - q] = '\0';
+            }
+        } else if (starts(p, "web ")) {
+            q = number(p + 4, &v[0]);
+            if (q && number(q, &v[1]) && v[0] >= K86_FAM_WEB_ALL && v[0] <= K86_FAM_WEB_ONLY) {
+                o->web_mode = v[0];
+                o->web_dns = v[1] != 0;
+            }
+        } else if (starts(p, "site ")) {
+            q = number(p + 5, &v[0]);
+            if (q && (v[0] == 0 || v[0] == 1) && q < eol && eol - q < K86_FAM_SITE_MAX) {
+                char typed[K86_FAM_SITE_MAX], name[K86_FAM_SITE_MAX];
+                memcpy(typed, q, (size_t)(eol - q));
+                typed[eol - q] = '\0';
+                if (!site_name(typed, name))
+                    site_add(o, v[0], name);
             }
         } else if (starts(p, "end")) {
             whole = 1;
@@ -260,6 +339,10 @@ static int save(void)
         ADD("app %d %d %s\n", r.rule[i].mode, r.rule[i].limit_min, r.rule[i].name);
     for (int i = 0; i < r.nextra; i++)
         ADD("more %d %u %s\n", (int)r.extra[i].day, (unsigned)r.extra[i].until, r.extra[i].name);
+    ADD("web %d %d\n", r.web_mode, r.web_dns);
+    for (int l = 0; l < 2; l++)
+        for (int i = 0; i < r.nsites[l]; i++)
+            ADD("site %d %s\n", l, r.site[l][i]);
     ADD("end\n");
     int err = settings_family_write((seq + 1) % 2 ? FILE_A : FILE_B, text, (uint32_t)n);
     if (err)
@@ -270,6 +353,39 @@ static int save(void)
 }
 
 /* --- the decisions ---------------------------------------------------------------------------- */
+
+/* The website rules as they apply now, to the browser engine and the resolver. Safe to call often. */
+static void publish_web(void)
+{
+    static char out[WEB_MAX];
+    int on = famrules_on(), mode = on ? r.web_mode : K86_FAM_WEB_ALL, dns = on && r.web_dns;
+    int n = 0;
+#define PUT(...)                                                        \
+    do {                                                                \
+        ksnprintf(out + n, (uint32_t)(WEB_MAX - n), __VA_ARGS__);       \
+        n += (int)strlen(out + n);                                      \
+    } while (0)
+    PUT("lkx-web-rules 1\nmode %s\nsafe %d\n",
+        mode == K86_FAM_WEB_BLOCK ? "block" : mode == K86_FAM_WEB_ONLY ? "only" : "off", mode || dns);
+    if (mode == K86_FAM_WEB_BLOCK)
+        for (int i = 0; i < r.nsites[K86_FAM_LIST_BLOCK]; i++)
+            PUT("block %s\n", r.site[K86_FAM_LIST_BLOCK][i]);
+    if (mode == K86_FAM_WEB_ONLY) {
+        PUT("allow classcharts.com\n");            /* the school's: to close it, block its app */
+        for (int i = 0; i < r.nsites[K86_FAM_LIST_ONLY]; i++)
+            PUT("allow %s\n", r.site[K86_FAM_LIST_ONLY][i]);
+    }
+    PUT("end\n");
+#undef PUT
+    family_host_web(out);
+    family_host_dns(dns);
+}
+
+/* An app that shows web pages, while there are website rules nothing can carry out. */
+static int unfiltered(const char *name)
+{
+    return r.web_mode && (!strcmp(name, "Browser") || !strcmp(name, "Class Charts")) && !family_host_filter();
+}
 
 static const struct rule *rule_of(const char *name)
 {
@@ -390,6 +506,8 @@ int famrules_app(const char *name)
     const struct rule *a = rule_of(name);
     if (a && a->mode == K86_FAM_BLOCKED)
         return K86_FAM_BLOCK;
+    if (unfiltered(name))
+        return K86_FAM_NOFILTER;
     if (a && a->mode == K86_FAM_ALWAYS)
         return K86_FAM_FREE;
     int why = famrules_phone();
@@ -452,6 +570,10 @@ void famrules_words(int reason, const char *app, char *title, char *why)
     case K86_FAM_GAMES:
         ksnprintf(title, 64, "Time\x88s up for games");
         ksnprintf(why, 64, "More time tomorrow.");
+        break;
+    case K86_FAM_NOFILTER:
+        ksnprintf(title, 64, "%s is closed", app ? app : "This app");
+        ksnprintf(why, 64, "Website rules aren\x88t ready on this phone.");
         break;
     default:
         title[0] = why[0] = '\0';
@@ -642,6 +764,7 @@ void famrules_second(uint32_t secs, int in_use, const char *front)
         session++;
         kprintf("family: the controls were reset from outside\n");
     }
+    publish_web();
     if (was_in_use && !in_use)
         session++;
     was_in_use = in_use;
@@ -790,6 +913,7 @@ int famrules_remote(const struct k86_family_ctl *c)
         r = backup;
     else if (c->op == FAM_OP_RESET)
         session++;
+    publish_web();
     return err;
 }
 
@@ -838,6 +962,14 @@ static void fill(struct k86_family_ctl *c)
     c->lock_now = r.lock_now;
     c->bonus_s = (int32_t)r.bonus_s;
     c->session = session;
+    c->web_mode = r.web_mode;
+    c->web_dns = r.web_dns;
+    c->web_filter = family_host_filter();
+    memset(c->sites, 0, sizeof(c->sites));
+    for (int l = 0; l < 2; l++) {
+        c->nsites[l] = r.nsites[l];
+        memcpy(c->sites[l], r.site[l], (size_t)r.nsites[l] * K86_FAM_SITE_MAX);
+    }
     c->napps = 0;
     for (int i = 0; i < builtin_app_count && c->napps < K86_FAMILY_APPS; i++) {
         const char *name = builtin_apps[i].name;
@@ -864,6 +996,29 @@ void famrules_snapshot(struct k86_family_ctl *c)
 static int minutes_ok(int v)
 {
     return v >= -1 && v <= 24 * 60;
+}
+
+static int change_site(const struct k86_family_ctl *c, char *kept)
+{
+    int list = c->a;
+    char name[K86_FAM_SITE_MAX];
+    if (list != K86_FAM_LIST_BLOCK && list != K86_FAM_LIST_ONLY)
+        return -EINVAL;
+    if (site_name(c->site, name))
+        return -EINVAL;
+    int at = site_at(&r, list, name);
+    if (c->b) {
+        if (at < 0 && r.nsites[list] == K86_FAM_SITES)
+            return -ENOSPC;
+        site_add(&r, list, name);
+    } else if (at >= 0) {
+        for (int i = at; i + 1 < r.nsites[list]; i++)
+            memcpy(r.site[list][i], r.site[list][i + 1], K86_FAM_SITE_MAX);
+        r.nsites[list]--;
+    }
+    if (kept)
+        ksnprintf(kept, K86_FAM_SITE_MAX, "%s", name);
+    return 0;
 }
 
 static int change(const struct k86_family_ctl *c)
@@ -929,6 +1084,14 @@ static int change(const struct k86_family_ctl *c)
         if (c->a)
             r.lock_now = 0;
         bonus_day = family_today_key();
+    } else if (c->op == K86_FAMCTL_WEB_MODE) {
+        if (c->a < K86_FAM_WEB_ALL || c->a > K86_FAM_WEB_ONLY)
+            return -EINVAL;
+        r.web_mode = c->a;
+    } else if (c->op == K86_FAMCTL_WEB_DNS) {
+        r.web_dns = c->a != 0;
+    } else if (c->op == K86_FAMCTL_WEB_SITE) {
+        return change_site(c, 0);
     } else {
         return -EINVAL;
     }
@@ -940,6 +1103,7 @@ int famrules_ctl(struct k86_family_ctl *c)
     int err = 0;
     c->pin[sizeof(c->pin) - 1] = c->new_pin[sizeof(c->new_pin) - 1] = '\0';
     c->app[sizeof(c->app) - 1] = '\0';
+    c->site[sizeof(c->site) - 1] = '\0';
     if (!loaded) {
         load();
         if (!loaded) {
@@ -973,15 +1137,17 @@ int famrules_ctl(struct k86_family_ctl *c)
             else
                 err = -EINVAL;
         } else if (c->op != K86_FAMCTL_CHECK) {
-            err = change(c);
+            err = c->op == K86_FAMCTL_WEB_SITE ? change_site(c, c->site) : change(c);
         }
         if (!err && c->op != K86_FAMCTL_CHECK && c->op != K86_FAMCTL_LINK && c->op != K86_FAMCTL_UNLINK) {
             if ((err = save()) != 0)
                 r = backup;                 /* what isn't saved isn't so */
             else
-                kprintf("family: rules changed (%d: %d %d %d %d %s)\n", c->op, c->a, c->b, c->c, c->d, c->app);
+                kprintf("family: rules changed (%d: %d %d %d %d %s)\n", c->op, c->a, c->b, c->c, c->d,
+                        c->op == K86_FAMCTL_WEB_SITE ? c->site : c->app);
         }
     }
+    publish_web();
     int authed = !err && c->op != K86_FAMCTL_GET;
     memset(c->pin, 0, sizeof(c->pin));
     memset(c->new_pin, 0, sizeof(c->new_pin));

@@ -25,7 +25,7 @@
 #define UI_ROW_H 96
 #define UI_ROW2_H 112                   /* a row with a second line */
 #define UI_METER_H 24                   /* what a meter adds to a row */
-#define UI_ITEMS 48
+#define UI_ITEMS 64
 #define UI_RADIUS 28
 #define UI_NONE (-1)
 /* How much wg_dialog_show darkens what's behind it, at a dialog's `appear` (0..256):

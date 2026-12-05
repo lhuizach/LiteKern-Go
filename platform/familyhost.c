@@ -15,6 +15,12 @@
  *   LKX_FAMILY_RESET=PATH  the file that asks for the controls to be wiped, in place of the phone's
  *                        /run/lkx-family-reset.
  *
+ *   LKX_WEB_RULES=PATH     where the website rules go for the browser engine, in place of the phone's
+ *                        /dev/shm/lkx-web-rules.
+ *   LKX_WEB_ENGINE=PATH    the engine's "I can filter" marker, in place of the phone's.
+ *   LKX_RESOLV=PATH        the resolver's file for the DNS switch, in place of the phone's
+ *                        /etc/resolv.conf. Away from the phone and without this, no resolver is touched.
+ *
  * None is set on the phone. */
 #include "kernel/driver.h"
 #include "kernel/family.h"
@@ -129,4 +135,102 @@ int family_host_wall(struct rtc_time *out)
     if (!rtc || rtc->state != DEVICE_BOUND || dev_read(rtc, out, sizeof(*out)) != (int)sizeof(*out))
         return -1;
     return 0;
+}
+
+/* --- the website rules --------------------------------------------------------------------------- */
+
+#define WEB_RULES     "/dev/shm/lkx-web-rules"
+#define WEB_ENGINE    "/extras/alpine/usr/local/share/lkx-webd.filter"
+#define SANDBOX_DNS   "/extras/alpine/etc/resolv.conf"  /* the engine's copy, made when it started */
+#define DNS_SAVED     ".lkx-network"                    /* beside the resolver's file */
+#define DNS_MARK      "# LiteKern family DNS\n"
+#define DNS_FAMILY    DNS_MARK "nameserver 1.1.1.3\nnameserver 1.0.0.3\n"   /* Cloudflare: malware, adult */
+
+/* 1 on the phone (its chip, from the device tree): elsewhere only the hooks' paths are touched. */
+static int on_phone(void)
+{
+    static int is = -1;
+    if (is < 0) {
+        char b[256];
+        FILE *f = fopen("/proc/device-tree/compatible", "r");
+        size_t n = f ? fread(b, 1, sizeof(b) - 1, f) : 0;
+        if (f)
+            fclose(f);
+        is = 0;
+        for (size_t i = 0; i + 12 <= n; i++)
+            is |= !memcmp(b + i, "qcom,msm8916", 12);
+    }
+    return is;
+}
+
+/* The file's text, at most room - 1 bytes of it: its length, or -1. */
+static int slurp(const char *path, char *b, int room)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    int n = (int)fread(b, 1, (size_t)room - 1, f);
+    fclose(f);
+    b[n] = '\0';
+    return n;
+}
+
+static void spill(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return;
+    fputs(text, f);
+    fclose(f);
+}
+
+void family_host_web(const char *text)
+{
+    const char *path = getenv("LKX_WEB_RULES");
+    if (!path && !on_phone())
+        return;
+    if (!path)
+        path = WEB_RULES;
+    static char now[8192];
+    if (slurp(path, now, sizeof(now)) >= 0 && !strcmp(now, text))
+        return;
+    char tmp[300];
+    snprintf(tmp, sizeof(tmp), "%s.new", path);         /* the engine never reads half of it */
+    spill(tmp, text);
+    if (rename(tmp, path))
+        unlink(tmp);
+}
+
+int family_host_filter(void)
+{
+    const char *path = getenv("LKX_WEB_ENGINE");
+    return !access(path ? path : WEB_ENGINE, F_OK);
+}
+
+void family_host_dns(int on)
+{
+    const char *path = getenv("LKX_RESOLV");
+    int phone = on_phone();
+    if (!path && !phone)
+        return;                                         /* never a PC's resolver */
+    if (!path)
+        path = "/etc/resolv.conf";
+    char now[1024], saved[300];
+    if (slurp(path, now, sizeof(now)) < 0)
+        now[0] = '\0';
+    snprintf(saved, sizeof(saved), "%s%s", path, DNS_SAVED);
+    int ours = !strncmp(now, DNS_MARK, strlen(DNS_MARK));
+    if (on && strcmp(now, DNS_FAMILY)) {
+        if (!ours)
+            spill(saved, now);                          /* the network's, to put back */
+        spill(path, DNS_FAMILY);
+    } else if (!on && ours) {
+        if (slurp(saved, now, sizeof(now)) < 0)
+            now[0] = '\0';
+        spill(path, now);
+    } else {
+        return;
+    }
+    if (phone)
+        spill(SANDBOX_DNS, on ? DNS_FAMILY : now);
 }

@@ -3,7 +3,7 @@
  * Anyone who carries the phone can open it: today's total, a bar chart of the last 7 days, today
  * per app, the time left and the rules ("Rules"). "Parent controls" asks for the parents' PIN and
  * then changes them: on or off, lock now, more time today, a daily limit and a bedtime per
- * weekday, the games together, each app. The shell counts, keeps the rules and enforces them
+ * weekday, the games together, each app, and websites. The shell counts, keeps the rules and enforces them
  * (kernel/family.c, kernel/famrules.c); this only asks (k86_family) and sends changes with the PIN
  * (k86_family_ctl), which the shell checks every time. The PIN is forgotten on leaving the parents'
  * pages, when another app comes to the front, when the phone locks and after two minutes alone.
@@ -15,6 +15,7 @@
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
+#include "kernel/widget.h"
 #include "sdk/kern86.h"
 
 #define REFRESH_MS 2000
@@ -23,11 +24,12 @@
 #define CHART_H 360
 #define HEAD_H 220
 #define KEY_H 128
+#define ENTRY_H 128
 #define MAX_ROWS 24
 #define PIN_MIN 6
 #define PIN_MAX 12
 
-enum view { V_MAIN, V_RULES, V_PIN, V_PARENT, V_DAYS, V_LIMIT, V_BEDS, V_BED, V_APPS, V_APP, V_LINK };
+enum view { V_MAIN, V_RULES, V_PIN, V_PARENT, V_DAYS, V_LIMIT, V_BEDS, V_BED, V_APPS, V_APP, V_LINK, V_WEB, V_SITES, V_SITE, V_ADD };
 enum purpose { P_LOGIN, P_NEW, P_AGAIN };
 
 enum id {
@@ -36,6 +38,8 @@ enum id {
     ID_NONE_LIMIT, ID_UP, ID_DOWN, ID_UPH, ID_DOWNH,
     ID_BED_ON, ID_START_UP, ID_START_DOWN, ID_END_UP, ID_END_DOWN,
     ID_ALLOWED, ID_ALWAYS, ID_BLOCKED,
+    ID_WEB, ID_WEB_ALL, ID_WEB_BLOCK, ID_WEB_ONLY,  /* these three in K86_FAM_WEB_* order */
+    ID_ADULT, ID_SITES, ID_ADD, ID_REMOVE,
     ID_ROW = 100,               /* + a weekday (7: every day) or an app */
     ID_KEY = 200,               /* + a digit; 10: delete, 11: done */
 };
@@ -58,6 +62,8 @@ static char message[64];
 static int message_bad;
 static int which;                               /* V_LIMIT, V_BED: a weekday, ALL_DAYS or GAMES */
 static char app_name[32];                       /* V_APP's */
+static char site_name[K86_FAM_SITE_MAX];        /* V_SITE's */
+static struct wg_entry entry;                   /* V_ADD's text box */
 static uint32_t session, touched_ms, shown_today;
 
 /* Text that has to last as long as the list: rebuilt with it. */
@@ -270,6 +276,26 @@ static void add(enum ui_kind kind, int id, const char *label, const char *value,
                                    .quiet = kind == UI_VALUE });
 }
 
+/* Which of the two lists the website mode goes by. */
+static int web_list(void)
+{
+    return ctl.web_mode == K86_FAM_WEB_ONLY ? K86_FAM_LIST_ONLY : K86_FAM_LIST_BLOCK;
+}
+
+static const char *web_words(void)
+{
+    return ctl.web_mode == K86_FAM_WEB_ONLY ? "Only listed" : ctl.web_mode == K86_FAM_WEB_BLOCK ? "Block list"
+                                                                                              : "No limits";
+}
+
+static void closed_note(void)
+{
+    if (ctl.on && ctl.web_mode && !ctl.web_filter) {
+        ui_note(&list, "Browser and Class Charts stay closed: this", 1);
+        ui_note(&list, "phone can" TEXT_RSQUO "t filter websites yet.", 1);
+    }
+}
+
 static void build_main(void)
 {
     ui_target(&list, ui_block(&list, HEAD_H), UI_NONE, draw_head, 0);
@@ -341,6 +367,13 @@ static void build_rules(void)
             shown++;
         }
     ui_note(&list, "Clock and Family are always open.", 0);
+    ui_caption(&list, "Websites");
+    add(UI_VALUE, 0, "Websites", web_words(), 0, 0);
+    add(UI_VALUE, 0, "Adult sites", ctl.web_dns ? "Blocked" : "Not blocked", 0, 0);
+    if (ctl.web_mode)
+        for (int i = 0; i < ctl.nsites[web_list()] && i < 12; i++)
+            add(UI_VALUE, 0, ctl.sites[web_list()][i], ctl.web_mode == K86_FAM_WEB_ONLY ? "Allowed" : "Blocked", 0, 0);
+    closed_note();
     if (ctl.nparents) {
         char t[8];
         putn(t, (uint32_t)ctl.nparents);
@@ -419,6 +452,7 @@ static void build_parent(void)
     add(UI_NAV, ID_BEDS, "Bedtime", 0, 0, 0);
     add(UI_NAV, ID_GAMES, "Games, together", limit_words(ctl.games_limit), 0, 0);
     add(UI_NAV, ID_APPS, "Apps", 0, 0, 0);
+    add(UI_NAV, ID_WEB, "Websites", web_words(), 0, 0);
     ui_gap(&list);
     add(UI_NAV, ID_PHONES, "Parents" TEXT_RSQUO " phones", ctl.link == K86_LINK_LINKED ? "Linked" : "None", 0, 0);
     add(UI_ACTION, ID_PIN, "Change PIN", 0, 0, 0);
@@ -555,10 +589,77 @@ static void build_link(void)
         ui_note(&list, message, message_bad);
 }
 
+/* Websites: which of them, adult sites, and the way to the list. */
+static void build_web(void)
+{
+    add(UI_CHOICE, ID_WEB_ALL, "No limits", 0, 0, ctl.web_mode == K86_FAM_WEB_ALL);
+    add(UI_CHOICE, ID_WEB_BLOCK, "Block these sites", 0, 0, ctl.web_mode == K86_FAM_WEB_BLOCK);
+    add(UI_CHOICE, ID_WEB_ONLY, "Only these sites", 0, 0, ctl.web_mode == K86_FAM_WEB_ONLY);
+    if (ctl.web_mode) {
+        ui_gap(&list);
+        char t[8];
+        putn(t, (uint32_t)ctl.nsites[web_list()]);
+        add(UI_NAV, ID_SITES, ctl.web_mode == K86_FAM_WEB_ONLY ? "Allowed sites" : "Blocked sites", keep(t), 0, 0);
+    }
+    if (ctl.web_mode == K86_FAM_WEB_BLOCK) {
+        ui_note(&list, "Proxy and translation sites can get round", 0);
+        ui_note(&list, "a block list. Only these sites is stricter.", 0);
+    } else if (ctl.web_mode == K86_FAM_WEB_ONLY) {
+        ui_note(&list, "Class Charts" TEXT_RSQUO " own site is always allowed.", 0);
+    }
+    ui_gap(&list);
+    ui_add(&list, (struct ui_row){ .kind = UI_SWITCH, .id = ID_ADULT, .label = "Block adult sites", .on = ctl.web_dns });
+    ui_note(&list, "Uses Cloudflare" TEXT_RSQUO "s family service, which", 0);
+    ui_note(&list, "sees the name of every site looked up.", 0);
+    closed_note();
+    if (message[0])
+        ui_note(&list, message, message_bad);
+}
+
+static void build_sites(void)
+{
+    int l = web_list(), n = ctl.nsites[l];
+    ui_caption(&list, !n ? "No sites yet." : l == K86_FAM_LIST_ONLY ? "Allowed sites" : "Blocked sites");
+    for (int i = 0; i < n; i++)
+        add(UI_NAV, ID_ROW + i, ctl.sites[l][i], 0, 0, 0);
+    ui_gap(&list);
+    if (n < K86_FAM_SITES)
+        add(UI_ACTION, ID_ADD, "Add a site", 0, 0, 0);
+    ui_note(&list, "A name covers the addresses under it.", 0);
+    if (message[0])
+        ui_note(&list, message, message_bad);
+}
+
+static void build_site(void)
+{
+    ui_caption(&list, site_name);
+    add(UI_DANGER, ID_REMOVE, "Remove from the list", 0, 0, 0);
+    if (message[0])
+        ui_note(&list, message, message_bad);
+}
+
+static void draw_entry(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    entry.r = (struct gfx_rect){ r.x + UI_SIDE, r.y + 24, r.w - 2 * UI_SIDE, ENTRY_H - 48 };
+    entry.under = theme_get()->window_bg;
+    wg_entry_draw(s, &entry);
+}
+
+static void build_add(void)
+{
+    ui_caption(&list, web_list() == K86_FAM_LIST_ONLY ? "A site to allow" : "A site to block");
+    ui_target(&list, ui_block(&list, ENTRY_H), UI_NONE, draw_entry, 0);
+    ui_note(&list, "Like example.com. Enter adds it.", 0);
+    if (message[0])
+        ui_note(&list, message, message_bad);
+}
+
 static const char *title_of(enum view v)
 {
     static const char *const titles[] = { "Family", "Rules", "Parents", "Parent controls", "Daily limit", "Limit",
-                                          "Bedtime", "Bedtime", "Apps", "App", "Phones" };
+                                          "Bedtime", "Bedtime", "Apps", "App", "Phones",
+                                          "Websites", "Sites", "Site", "Add a site" };
     return titles[v];
 }
 
@@ -578,6 +679,10 @@ static void draw(void)
     case V_APPS:   build_apps(); break;
     case V_APP:    build_app(); break;
     case V_LINK:   build_link(); break;
+    case V_WEB:    build_web(); break;
+    case V_SITES:  build_sites(); break;
+    case V_SITE:   build_site(); break;
+    case V_ADD:    build_add(); break;
     }
     ui_draw(&list, &canvas);
     ui_present_page(0);
@@ -607,6 +712,7 @@ static void go(enum view v)
     ui_bar_set(title_of(v), 1);
     ui_reset(&list);
     k86_back_wanted(v != V_MAIN);
+    k86_keyboard_wanted(v == V_ADD);
     k86_logf("family: page %s", title_of(v));
     draw();
 }
@@ -637,11 +743,40 @@ static int send(int op, int a, int b, int c, int d, const char *new_pin)
     if (new_pin)
         put(q.new_pin, new_pin);
     put(q.app, app_name);
+    put(q.site, site_name);
     int err = k86_family_ctl(&q);
     ctl = q;
     have_ctl = err != -ENODEV;
     k86_logf("family: change %d: %d", op, err);
     return err;
+}
+
+/* The typed site, onto the list. */
+static void add_site(void)
+{
+    if (!entry.len)
+        return;
+    int n = 0;
+    for (; entry.text[n] && n < K86_FAM_SITE_MAX - 1; n++)
+        site_name[n] = entry.text[n];
+    site_name[n] = '\0';
+    if (entry.text[n]) {
+        say("That name is too long.", 1);
+        draw();
+        return;
+    }
+    int err = send(K86_FAMCTL_WEB_SITE, web_list(), 1, 0, 0, 0);
+    if (err == -EPERM || err == -EBUSY) {
+        go(V_MAIN);
+        return;
+    }
+    if (!err) {
+        go(V_SITES);
+        return;
+    }
+    say(err == -EINVAL ? "That isn" TEXT_RSQUO "t a site" TEXT_RSQUO "s name."
+        : err == -ENOSPC ? "The list is full." : "That couldn" TEXT_RSQUO "t be saved.", 1);
+    draw();
 }
 
 /* A change from the parents' pages. */
@@ -797,6 +932,8 @@ static void chose(int id)
             go(V_BEDS);
         else if (id == ID_APPS)
             go(V_APPS);
+        else if (id == ID_WEB)
+            go(V_WEB);
         else if (id == ID_PHONES) {
             go(V_LINK);
             get();
@@ -845,6 +982,37 @@ static void chose(int id)
             change(K86_FAMCTL_APP, K86_FAM_NORMAL, stepped(a->limit_min, id), 0, 0);
         break;
     }
+    case V_WEB:
+        if (id >= ID_WEB_ALL && id <= ID_WEB_ONLY)
+            change(K86_FAMCTL_WEB_MODE, id - ID_WEB_ALL, 0, 0, 0);
+        else if (id == ID_ADULT)
+            change(K86_FAMCTL_WEB_DNS, !ctl.web_dns, 0, 0, 0);
+        else if (id == ID_SITES)
+            go(V_SITES);
+        break;
+    case V_SITES:
+        if (id == ID_ADD) {
+            wg_entry_set(&entry, "");
+            entry.focused = 1;
+            go(V_ADD);
+        } else if (id >= ID_ROW && id < ID_ROW + ctl.nsites[web_list()]) {
+            memcpy(site_name, ctl.sites[web_list()][id - ID_ROW], K86_FAM_SITE_MAX);
+            go(V_SITE);
+        }
+        break;
+    case V_SITE:
+        if (id == ID_REMOVE) {
+            int err = send(K86_FAMCTL_WEB_SITE, web_list(), 0, 0, 0, 0);
+            if (err == -EPERM || err == -EBUSY)
+                go(V_MAIN);
+            else if (!err)
+                go(V_SITES);
+            else {
+                say("That couldn" TEXT_RSQUO "t be saved.", 1);
+                draw();
+            }
+        }
+        break;
     case V_LINK:
         if (id == ID_CODE)
             change(K86_FAMCTL_LINK, 0, 0, 0, 0);
@@ -867,6 +1035,9 @@ static int back(void)
     case V_LIMIT:  go(which == GAMES ? V_PARENT : V_DAYS); break;
     case V_BED:    go(V_BEDS); break;
     case V_APP:    go(V_APPS); break;
+    case V_SITES:  go(V_WEB); break;
+    case V_SITE:
+    case V_ADD:    go(V_SITES); break;
     default:       go(V_PARENT); break;
     }
     return 1;
@@ -975,8 +1146,16 @@ int main(void)
                 draw();
             break;
         case K86_EVENT_KEY:
-            if (ev.key.pressed && ev.key.key == KEY_ESC && !back())
-                return 0;
+            touched_ms = k86_uptime_ms();
+            if (ev.key.pressed && ev.key.key == KEY_ESC) {
+                if (!back())
+                    return 0;
+            } else if (view == V_ADD) {
+                if (wg_entry_key(&entry, &ev.key) == WG_ENTRY_ACTIVATE)
+                    add_site();
+                else
+                    draw();
+            }
             break;
         case K86_EVENT_TIMER:
             if (ui_gliding(&list)) {

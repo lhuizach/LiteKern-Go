@@ -47,6 +47,14 @@ int family_host_reset(void);
 uint32_t family_host_ms(void);
 int family_host_wall(struct rtc_time *t);
 
+/* The website rules, outwards (platform/familyhost.c). web: the plain copy of them that the browser
+ * engine reads, written when it differs from what is there. dns: while on, names are looked up with a
+ * family DNS service in place of the network's own; called every second, as the network's comes back
+ * with each lease. filter: 1 if the engine on this system says it can carry out website rules. */
+void family_host_web(const char *text);
+void family_host_dns(int on);
+int family_host_filter(void);
+
 /* Days since 1970-01-01 of a date. */
 int32_t family_days(int year, int month, int day);
 

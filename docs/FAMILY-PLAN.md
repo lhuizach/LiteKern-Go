@@ -239,7 +239,20 @@ Limits, known:
 - New apps from a system update start out allowed.
 - Not covered, as before: a PC with this project, lk2nd, or the owner's ssh key.
 
-## Phase 4: website rules (plan, 5 Dec 2026; nothing built)
+## Phase 4: website rules (plan, 5 Dec 2026)
+
+**Status (5 Dec 2026): the phone's side without the engine is built and tested on the PC; nothing is on the phone.** See "Built so far" below.
+
+### Built so far
+
+- **Rules** (`kernel/famrules.c`): the mode, the adult-site switch and the two lists, in the rules file (`web MODE DNS`, `site LIST NAME`). A typed address is cut down to its name (`https://www.Example.com/x` is `example.com`); bare number addresses are refused. New calls: `K86_FAMCTL_WEB_MODE`, `_WEB_DNS`, `_WEB_SITE` (12 to 14), all behind the PIN.
+- **For the engine:** `/dev/shm/lkx-web-rules`: `lkx-web-rules 1`, `mode off|block|only`, `safe 0|1`, then `block NAME` or `allow NAME` lines (under *only*, `allow classcharts.com` first), `end`. Written when it differs.
+- **Browser and Class Charts stay closed** while website rules are on and the engine's marker (`/extras/alpine/usr/local/share/lkx-webd.filter`) is missing. No engine writes it yet, so **on a phone with only this, turning website rules on closes both apps.**
+- **Adult sites:** done in the shell, not with a udhcpc script: each second `platform/familyhost.c` puts the family resolvers into `/etc/resolv.conf` (and the sandbox's copy), keeps the network's own beside it, and puts that back when switched off. On the PC it only touches the file `LKX_RESOLV` names. An engine already running may keep the old resolver until it next starts (not tried).
+- **Family app:** Parent controls > Websites (mode, the list, add and remove, the adult switch); Rules shows them to the brother.
+- **Tests:** the "family web:" checks and three more refusals in the spy check. Test hooks `LKX_WEB_RULES`, `LKX_WEB_ENGINE`, `LKX_RESOLV`; `tests/linux/family-rules.py` takes `web=` and `site=`.
+- **Not built:** the engine's filtering, safe search and blocked page (steps 1, 3), the server and parents' app (5; the phone also refuses these changes from the server until then), "Ask for this site" (6).
+- **Unverified on the phone:** all of it, the DNS switch especially.
 
 ### What parents get
 
@@ -248,20 +261,20 @@ Limits, known:
 - **Safe search**, forced while website rules are on.
 - A "This site is blocked" page on the phone, with the site's name.
 - The same from Family on the phone (behind the PIN) and from the parents' app.
-- A site entry is a name such as `example.com` and covers its subdomains. Plain ASCII, up to 63 characters, up to 100 entries a list (the two lists are kept apart).
+- A site entry is a name such as `example.com` and covers its subdomains. Plain ASCII, up to 63 characters, up to 40 entries a list (the two lists are kept apart; 100 was planned, cut to what the app's pages and the rules file take comfortably).
 
 ### How it works
 
 - **The shell decides, the engine carries it out.** `kernel/famrules.c` keeps the mode and lists in the rules file and writes a plain copy to `/dev/shm/lkx-web-rules` (the sandbox sees `/dev/shm`). It writes it at start (also when the answer is "no limits") and on every change.
 - **`lkx-webd`** reads that file at start and when it changes. Browser and Class Charts share the engine, so both follow it. A page already open that is now blocked is replaced.
 - **Block list:** requests to a listed site are refused. **Only these sites:** pages from anywhere else are refused; the pictures and scripts an allowed page fetches from other hosts still load, or most sites would break.
-- **How the engine refuses** is for the trial (step 1): WebKit's content filter (already used for ads), its navigation decisions, or both. The trial must show what happens with redirects, frames (sign-in boxes are often frames from another site), pages kept by a site's own offline cache, and how long a 100-entry list takes to prepare on the phone.
+- **How the engine refuses** is for the trial (step 1): WebKit's content filter (already used for ads), its navigation decisions, or both. The trial must show what happens with redirects, frames (sign-in boxes are often frames from another site), pages kept by a site's own offline cache, and how long a 40-entry list takes to prepare on the phone.
 - **Class Charts:** its own site stays allowed in every mode. To close it, parents block the app. Links that leave it follow the same website rules. Whether its sign-in needs other hosts is not known: try it.
-- **Adult sites:** the phone's DNS servers are set to Cloudflare's family resolver (1.1.1.3 and 1.0.0.3: malware and adult content, per Cloudflare's [launch post](https://blog.cloudflare.com/introducing-1-1-1-1-for-families/), found by search 5 Dec). No list for us to keep, and it covers every app. `platform/net.c` uses udhcpc's default script, which writes the network's own DNS into `/etc/resolv.conf`, so this needs a script of ours. Unverified: that it works on the home and school networks (some block other DNS servers), and how good the filtering is.
+- **Adult sites:** the phone's DNS servers are set to Cloudflare's family resolver (1.1.1.3 and 1.0.0.3: malware and adult content, per Cloudflare's [launch post](https://blog.cloudflare.com/introducing-1-1-1-1-for-families/), found by search 5 Dec). No list for us to keep, and it covers every app. udhcpc writes the network's own DNS into `/etc/resolv.conf` with each lease, so the shell puts the family one back (see "Built so far"). Unverified: that it works on the home and school networks (some block other DNS servers), and how good the filtering is.
 - **Safe search:** DuckDuckGo (the Browser's home page) takes `kp=1` for strict ([its settings help](https://duckduckgo.com/duckduckgo-help-pages/settings/params)); not tried on the `html.` address we use. Other search engines: not covered unless the DNS service does it (unverified). Under *Only these sites* it doesn't matter.
 - **Never unfiltered by accident:** the engine in `--serve` mode with no rules file refuses every page and says so. The engine is built separately from the system, so it leaves a marker saying it can filter; with website rules on and no marker, the shell keeps Browser and Class Charts closed with the reason. **Write the system first, then build the engine** (the other way round, the new engine under the old system blocks everything).
-- **Old rules files:** the current parser skips lines it doesn't know, so adding site lines is safe. Going back to an older system keeps the other rules, but its next save drops the lists. `FILE_MAX` in `famrules.c` needs checking against two full lists.
-- **Server:** new command numbers for the mode, the DNS switch and adding or removing a site. `fam_parent_command` takes only the listed numbers and a name of up to 31 characters, so it needs a migration on "Go Family" (owner's yes), plus tests in `test.sql`. The lists go up with the phone's state (limit 32 KB: two full lists are about 13 KB).
+- **Old rules files:** the current parser skips lines it doesn't know, so adding site lines is safe. Going back to an older system keeps the other rules, but its next save drops the lists. `FILE_MAX` in `famrules.c` went up to 16 KB for two full lists.
+- **Server:** new command numbers for the mode, the DNS switch and adding or removing a site. `fam_parent_command` takes only the listed numbers and a name of up to 31 characters, so it needs a migration on "Go Family" (owner's yes), plus tests in `test.sql`. The lists go up with the phone's state (limit 32 KB: two full lists are about 5 KB).
 - **Privacy:** no browsing history is kept or sent, blocked tries included. The DNS service, if switched on, does see every name the phone looks up.
 
 ### Ways around it
@@ -297,11 +310,7 @@ Steps 1 to 4 work on their own with the parent PIN on his phone.
 
 ## To decide
 
-Phase 4 (asked 5 Dec 2026; the plan above assumes the first choice in each):
-
-1. **Which modes?** Both *Block these sites* and *Only these sites*, or only one of them.
-2. **Adult-site filtering through Cloudflare's family DNS?** A switch the parents control, or leave it out and rely on their own lists.
-3. **"Ask for this site"?** Include it (step 6), or the parents just add sites themselves.
+Nothing open. Phase 4's three questions were answered on 5 Dec 2026 (owner): both modes, *Block these sites* and *Only these sites*; yes to adult-site filtering through Cloudflare's family DNS, as a parent switch; yes to "Ask for this site".
 
 ## If something goes wrong
 

@@ -87,7 +87,8 @@ int main(void)
         k86_log("familyspy: all refused");
     static struct k86_family_ctl c;             /* the rules, without the parents' PIN */
     static const int ops[] = { K86_FAMCTL_CHECK, K86_FAMCTL_SET_PIN, K86_FAMCTL_SET_ON, K86_FAMCTL_BONUS,
-                               K86_FAMCTL_LINK, K86_FAMCTL_UNLINK };
+                               K86_FAMCTL_LINK, K86_FAMCTL_UNLINK, K86_FAMCTL_WEB_MODE, K86_FAMCTL_WEB_DNS,
+                               K86_FAMCTL_WEB_SITE };
     c.op = K86_FAMCTL_GET;
     k86_family_ctl(&c);
     if (c.on) {

@@ -10,6 +10,8 @@
   games=MIN         the games together
   app=NAME,MODE,MIN an app: mode 0 allowed, 1 blocked, 2 always open; MIN -1 none (may repeat)
   locknow=1, bonus=SECONDS, fails=N, zone=N
+  web=MODE,DNS      websites: 0 no limits, 1 block list, 2 only listed; DNS 1: block adult sites
+  site=LIST,NAME    a site: list 0 blocked, 1 allowed (may repeat)
   link=1            the phone is registered with the server, one parent linked (tests/linux/family-server.py)
   link=2            registered, no parent linked
 """
@@ -37,11 +39,13 @@ def main():
     image = sys.argv[1]
     opt = {"pin": "123456", "on": "1", "day": "-1", "games": "-1", "locknow": "0", "bonus": "0", "fails": "0",
            "zone": "-1"}
-    apps = []
+    apps, sites = [], []
     for arg in sys.argv[2:]:
         k, v = arg.split("=", 1)
         if k == "app":
             apps.append(v.split(","))
+        elif k == "site":
+            sites.append(v.split(","))
         else:
             opt[k] = v
     bed_on, start, end = 0, 21 * 60, 7 * 60
@@ -54,6 +58,9 @@ def main():
              "bonus " + opt["bonus"]]
     lines += ["day %d %s %d %d %d" % (d, opt["day"], bed_on, start, end) for d in range(7)]
     lines += ["app %s %s %s" % (mode, limit, name) for name, mode, limit in apps]
+    if "web" in opt:
+        lines.append("web %s %s" % tuple(opt["web"].split(",")))
+    lines += ["site %s %s" % (n, name) for n, name in sites]
     lines.append("end")
     disk = image + "@@8388608"
     for folder in ("::/LiteKern", "::/LiteKern/family"):

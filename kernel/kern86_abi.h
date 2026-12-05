@@ -366,6 +366,17 @@ struct k86_family {
 #define K86_FAMCTL_BONUS     9  /* a: minutes more (0: take it back); ends lock now */
 #define K86_FAMCTL_LINK      10 /* a new code to link a parent's phone with (it comes later: code) */
 #define K86_FAMCTL_UNLINK    11 /* takes every parent's phone off */
+#define K86_FAMCTL_WEB_MODE  12 /* a: K86_FAM_WEB_*: which websites (phase 4) */
+#define K86_FAMCTL_WEB_DNS   13 /* a: 1 or 0: block adult sites, with a family DNS service */
+#define K86_FAMCTL_WEB_SITE  14 /* site; a: its list, K86_FAM_LIST_*; b: 1 add, 0 remove. It comes back
+                                 * in site as it was kept ("https://www.Example.com/x": "example.com") */
+#define K86_FAM_WEB_ALL      0  /* web_mode: no limits */
+#define K86_FAM_WEB_BLOCK    1  /* not the sites on the block list */
+#define K86_FAM_WEB_ONLY     2  /* only the sites on the allowed list */
+#define K86_FAM_LIST_BLOCK   0
+#define K86_FAM_LIST_ONLY    1
+#define K86_FAM_SITES        40 /* a list */
+#define K86_FAM_SITE_MAX     64
 #define K86_FAM_PARENTS      4
 #define K86_LINK_NONE        0  /* link: no family server in this system */
 #define K86_LINK_OFF         1  /* no parent's phone linked */
@@ -380,6 +391,7 @@ struct k86_family {
 #define K86_FAM_BLOCK        4
 #define K86_FAM_APPTIME      5
 #define K86_FAM_GAMES        6
+#define K86_FAM_NOFILTER     7  /* website rules are on and the browser engine can't carry them out */
 struct k86_family_rule {
     char name[32];
     int32_t mode, limit_min;
@@ -392,6 +404,7 @@ struct k86_family_ctl {
     char pin[16], new_pin[16];
     int32_t a, b, c, d;
     char app[32];
+    char site[K86_FAM_SITE_MAX];
     /* filled in */
     int32_t has_pin, on, wait_s;
     int32_t locked;                     /* K86_FAM_*: why the whole phone is */
@@ -409,6 +422,11 @@ struct k86_family_ctl {
     int32_t code_s;                     /* how long the code is good for */
     char code[12];                      /* "" none */
     char parent[K86_FAM_PARENTS][48];   /* their sign-in addresses */
+    /* website rules */
+    int32_t web_mode, web_dns;
+    int32_t web_filter;                 /* the browser engine on this system can carry them out */
+    int32_t nsites[2];                  /* by K86_FAM_LIST_* */
+    char sites[2][K86_FAM_SITES][K86_FAM_SITE_MAX];
 };
 #define K86_TASKS_MAX       16
 #define K86_TASK_FRONT      1   /* flags: its window is the one in front */
