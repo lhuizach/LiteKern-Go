@@ -15,7 +15,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
 | Melon Knife | Done (owner, 28 Nov) | None. |
 | R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
-| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth); no own client. Now an app of its own showing just the site, with no top bar: built, tested on the PC with a stand-in engine (5 Dec) | Write it to the phone with the owner's yes. See "Class Charts" below. |
+| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth); no own client. Now an app of its own showing just the site, with no top bar: tested on the PC with a stand-in engine and written to the phone (5 Dec), not yet seen after a restart | The owner to restart the phone and try it. See "Class Charts" below. |
 | Weather | Done | None. |
 | Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
 
@@ -27,6 +27,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 - **Terms:** not found for students. The login page's terms link now leads to Tes's terms for schools (no clause on third-party apps found there); `classcharts.com/terms` sits behind a verification page, not read.
 - **Instead:** the official student site, `https://www.classcharts.com/student/login`, in the Browser app, with an icon of its own (below). The owner tried it on the phone (5 Dec): pretty smooth, as the site is very minimal. Not reported: logging in and staying logged in after a restart.
 - **The app** (`apps/classcharts`, 5 Dec): the Browser's code built for one site (`#define LKX_SITE`, then it includes `apps/browser/browser.c`). The whole window under the status bar is the page: no header bar, address, buttons or tabs. The phone's Back key goes back as far as the page it arrived on; a tap retries if the engine fails. (A first version, an icon that opened the Browser, was written to the phone the same day; the owner wanted it without the Browser's bar. The system before that is `~/lkx-phone/backup/initramfs-2026-12-05-before-classcharts`.)
+- **On the phone:** written to the system 5 Dec with the owner's yes (the one before is `~/lkx-phone/backup/initramfs-2026-12-05-before-classcharts-app`).
 - **One engine at a time:** whichever of Browser and Class Charts is in front stops the other's engine and starts its own; the other starts again, on the page it was on, when it is next in front. So switching between them means a wait.
 - **Limits:** links that leave the site open in the app, with no address shown, so blocking only Browser in the family controls doesn't stop that. `lkx-webd` sets no place to save cookies (read in `phone/sandbox/webd.c`), so the sign-in is likely lost each time the engine stops; not tried on the phone.
 - A client of our own would be worth a new look only if the school or Tes gave permission and a proper way to log in.
