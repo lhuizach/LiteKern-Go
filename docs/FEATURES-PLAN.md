@@ -15,7 +15,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
 | Melon Knife | Done (owner, 28 Nov) | None. |
 | R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
-| Class Charts | Checked 5 Dec: no own client recommended; the official student site in the Browser is the route (untried) | See "Class Charts" below. Next: try the student login in the phone's Browser. |
+| Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth, the site is very minimal); no own client | See "Class Charts" below. Possible next: a home screen shortcut (not built). |
 | Weather | Done | None. |
 | Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
 
@@ -25,7 +25,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 - **Login:** the student's school code and date of birth, posted to `classcharts.com/apiv2student/login` with a required `recaptcha-token` field. The docs and the library send the placeholder `no-token-available`.
 - **Why not our own client:** it would mean sending a made-up token to a field that is there for a bot check. We don't do that. It is also undocumented, so it can change without notice.
 - **Terms:** not found for students. The login page's terms link now leads to Tes's terms for schools (no clause on third-party apps found there); `classcharts.com/terms` sits behind a verification page, not read.
-- **Instead:** the official student site, `https://www.classcharts.com/student/login`, in the Browser app, maybe with a home screen shortcut (not built). Untried: whether it loads, logs in and is usable on the phone, and how slow it is.
+- **Instead:** the official student site, `https://www.classcharts.com/student/login`, in the Browser app, maybe with a home screen shortcut (not built). The owner tried it on the phone (5 Dec): pretty smooth, as the site is very minimal. Not reported: logging in and staying logged in after a restart.
 - A client of our own would be worth a new look only if the school or Tes gave permission and a proper way to log in.
 
 ## Email and accounts
