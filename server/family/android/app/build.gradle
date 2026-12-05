@@ -1,5 +1,23 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id "com.android.application"
+}
+
+// The Firebase project's own file, for pop-ups. Not in git; without it the app builds with them off.
+// Its values become the string resources Firebase starts itself from.
+def firebaseFile = file("google-services.json")
+def firebase = firebaseFile.exists() ? new JsonSlurper().parse(firebaseFile) : null
+def pushValues = { type, String pkg ->
+    def client = firebase?.client?.find { it.client_info.android_client_info.package_name == pkg }
+    if (client == null) {
+        logger.lifecycle("No Firebase app for ${pkg}: this build has no pop-ups.")
+        return
+    }
+    type.resValue "string", "google_app_id", client.client_info.mobilesdk_app_id
+    type.resValue "string", "google_api_key", client.api_key[0].current_key
+    type.resValue "string", "gcm_defaultSenderId", firebase.project_info.project_number
+    type.resValue "string", "project_id", firebase.project_info.project_id
 }
 
 android {
@@ -11,19 +29,31 @@ android {
         applicationId "app.litekern.family"
         minSdk 26
         targetSdk 36
-        versionCode 2
-        versionName "1.1"
+        versionCode 3
+        versionName "1.2"
     }
 
     buildTypes {
         // The test build installs beside the real one, with its own saved sign-in.
         debug {
             applicationIdSuffix ".test"
+            pushValues(delegate, "app.litekern.family.test")
         }
+        release {
+            pushValues(delegate, "app.litekern.family")
+        }
+    }
+
+    buildFeatures {
+        resValues true
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation "com.google.firebase:firebase-messaging:26.0.2"
 }

@@ -28,6 +28,10 @@ let creating = false;               // making a new sign-in
 let dirty = false;                  // something typed that a redraw would lose
 let busy = false;
 let loadError = "";
+// Pop-ups, in the Android app only: what MainActivity.java offers the page.
+const APP = window.GoFamilyApp || null;
+let pushSent = "";                  // the address the server has for this sign-in
+let pushAsked = false;
 
 // --- little helpers ------------------------------------------------------------------------------
 
@@ -177,6 +181,10 @@ function drop() {
     adding = dirty = false;
     closeSheet();
     localStorage.removeItem(SESSION);
+    pushSent = "";
+    pushAsked = false;
+    if (APP)
+        APP.pushForget();
 }
 
 let renewing = null;                // one at a time: a refresh token works once
@@ -220,11 +228,32 @@ async function load() {
         phones = got || [];
         fetched = Date.now();
         loadError = "";
+        registerPush();
     } catch (e) {
         loadError = e.message;
     }
     if (!dirty && !typing() && (JSON.stringify(phones) !== before || loadError || Date.now() - drawn > 55000))
         draw();
+}
+
+// Once a parent is signed in and linked: ask to be allowed pop-ups, and tell the server where to
+// send them. The address may take a moment, so this is tried at each look until it has gone.
+async function registerPush() {
+    if (!APP || !session || !phones || !phones.length || APP.pushState() === "none")
+        return;
+    if (!pushAsked) {
+        pushAsked = true;
+        APP.pushAsk();
+    }
+    const token = APP.pushToken();
+    if (!token || token === pushSent)
+        return;
+    pushSent = token;
+    try {
+        await call("fam_parent_push", { p_token: token, p_on: true });
+    } catch (e) {
+        pushSent = "";              // tried again at the next look
+    }
 }
 
 const typing = () => ["INPUT", "SELECT"].includes((document.activeElement || {}).tagName);
@@ -358,10 +387,11 @@ function linkPage() {
 }
 
 function signOut() {
-    const token = session.access;
+    const token = session.access, address = pushSent;
     drop();
     draw();
-    post("/auth/v1/logout?scope=local", {}, token).catch(() => {});
+    const off = address ? post("/rest/v1/rpc/fam_parent_push", { p_token: address, p_on: false }, token) : Promise.resolve();
+    off.catch(() => {}).then(() => post("/auth/v1/logout?scope=local", {}, token)).catch(() => {});
 }
 
 // --- the pages about a phone ----------------------------------------------------------------------
@@ -624,6 +654,13 @@ function morePage(p) {
                        "The parents' PIN and every rule are wiped on the phone. Screen time counts stay.",
                        "Reset them", () => command(OP.RESET)) })));
     }
+    if (APP) {
+        const push = APP.pushState();
+        out.push(title("Pop-ups"));
+        out.push(card(item({ glyph: "bell", name: "When they ask for more time",
+            under: push === "none" ? "Not set up in this copy of the app" : null,
+            value: push === "on" ? "On" : "Off", act: push === "none" ? null : () => APP.pushSettings() })));
+    }
     out.push(title("Your account"));
     out.push(card(
         item({ glyph: "mail", name: "Signed in as", under: session.email }),
@@ -727,4 +764,7 @@ try {
 draw();
 load().then(draw);
 setInterval(() => { if (!document.hidden && !busy) load(); }, 8000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden)
+        load().then(() => { if (!dirty && !typing()) draw(); });     // pop-ups may have been switched
+});

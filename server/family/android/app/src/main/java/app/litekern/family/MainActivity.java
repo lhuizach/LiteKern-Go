@@ -1,13 +1,20 @@
 // Go Family: one screen that shows the parents' page (server/family/app) from inside the app.
 package app.litekern.family;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -15,12 +22,17 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 
 public class MainActivity extends Activity {
     // A made-up address that never leaves the phone: its files come out of the app.
     private static final String HOST = "gofamily.invalid";
+    // The pop-ups' channel: the server's messages name it (supabase/functions/fam-push).
+    private static final String ASKS = "asks";
 
     private WebView web;
 
@@ -37,6 +49,12 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         web.setWebViewClient(new Pages());
+        // Only the app's own page is ever loaded, so only it can reach this.
+        web.addJavascriptInterface(new Push(), "GoFamilyApp");
+
+        NotificationChannel asks = new NotificationChannel(ASKS, getString(R.string.asks_channel),
+                NotificationManager.IMPORTANCE_HIGH);       // high: it pops up
+        getSystemService(NotificationManager.class).createNotificationChannel(asks);
 
         FrameLayout frame = new FrameLayout(this);
         frame.addView(web);
@@ -74,6 +92,67 @@ public class MainActivity extends Activity {
             }
             return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null,
                     new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    // What the page needs for pop-ups. Nothing goes to Google until a signed-in page asks for the
+    // address (automatic start is off in the manifest). Called off the main thread.
+    private class Push {
+        private volatile String token = "";
+        private volatile boolean busy;
+
+        // A copy built without google-services.json has no Firebase project, so no pop-ups.
+        private boolean set() {
+            return !FirebaseApp.getApps(MainActivity.this).isEmpty();
+        }
+
+        @JavascriptInterface
+        public String pushState() {
+            if (!set())
+                return "none";
+            NotificationManager m = getSystemService(NotificationManager.class);
+            NotificationChannel c = m.getNotificationChannel(ASKS);
+            boolean on = m.areNotificationsEnabled() && c != null
+                    && c.getImportance() != NotificationManager.IMPORTANCE_NONE;
+            return on ? "on" : "off";
+        }
+
+        // Android 13 and later: pop-ups need the parent's yes.
+        @JavascriptInterface
+        public void pushAsk() {
+            if (set() && Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1));
+        }
+
+        // This phone's address for pop-ups; "" until Firebase has answered, so the page asks again.
+        @JavascriptInterface
+        public String pushToken() {
+            if (set() && token.isEmpty() && !busy) {
+                busy = true;
+                FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
+                    if (t.isSuccessful() && t.getResult() != null)
+                        token = t.getResult();
+                    busy = false;
+                });
+            }
+            return token;
+        }
+
+        // Signed out: the address is thrown away, so nothing more can be sent to it.
+        @JavascriptInterface
+        public void pushForget() {
+            if (!set())
+                return;
+            token = "";
+            busy = true;
+            FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener(t -> busy = false);
+        }
+
+        @JavascriptInterface
+        public void pushSettings() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         }
     }
 

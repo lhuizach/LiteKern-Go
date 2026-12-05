@@ -131,6 +131,9 @@ class H(BaseHTTPRequestHandler):
         email = users.get(self.headers.get("Authorization", "")[7:])
         if not email:
             return self.reply(401, {"message": "JWT expired"})
+        if rpc == "fam_parent_push":
+            log("parent: pop-ups %s for %s" % ("on" if q["p_on"] else "off", q["p_token"]))
+            return self.reply(200, None)
         if rpc == "fam_parent_link":
             if q["p_code"] != "12345678":
                 log("parent: wrong code")
