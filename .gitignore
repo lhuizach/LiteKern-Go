@@ -41,4 +41,5 @@ build-target-phone/
 /server/family/android/GoFamily.apk*
 /server/family/android/app/google-services.json
 /server/family/supabase/.temp/
+/supabase/.temp/
 *.keystore

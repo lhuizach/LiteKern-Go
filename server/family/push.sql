@@ -10,7 +10,7 @@ create extension if not exists pg_net;
 create table fam.push (                         -- where a parent's phone can be reached
     token   text primary key,                   -- Firebase's address for one installed app
     user_id uuid not null references auth.users on delete cascade,
-    seen_at timestamptz not null default now()
+    seen_at timestamptz not null default clock_timestamp()      -- not now(): newest must stay newest
 );
 create index on fam.push (user_id);
 

@@ -178,14 +178,16 @@ Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec
 
 ### Pop-ups (step 5, 5 Dec 2026)
 
-**Written, not yet on the server or in a built app.** The owner said to start (5 Dec).
+**On the server and built (5 Dec); no real pop-up yet.** The owner said to start, made the Firebase project, saved the sending key and said go ahead (5 Dec).
+
+- **Done 5 Dec:** `push.sql` run on "Go Family" (it adds `pg_net`); `push-test.sql` there: 13 of 13 pass after one fix (`seen_at` now defaults to `clock_timestamp()`; with `now()` the five newest addresses weren't well ordered inside one transaction); `fam-push` deployed without the sign-in check (`npx.cmd supabase functions deploy fam-push --no-verify-jwt --use-api --yes --remote=<ref> --workdir serveramily`) and `push_url` saved; a made-up request number answers "sent 0", a malformed one is refused. App 1.2 test build against the real server (`bash tools/build-family-app.sh`) builds with Firebase's library (4.1 MB; adds notification, network state, wake lock and Google messaging permissions).
 
 - **How:** the phone asks for time as before (no change on the phone). The database (`server/family/push.sql`, run after `schema.sql`) calls the function `fam-push` (`server/family/supabase/functions/fam-push/`), which sends "Asking for more screen time" (or the app's name, games, bedtime) through Firebase to each linked parent's phone. A tap opens the app; the answer is given there as before. No buttons on the pop-up itself.
 - **The function takes calls from anyone.** All it accepts is a request's number: the database hands out addresses once, for a real unanswered request under 10 minutes old. So no extra shared password is needed.
 - **What Firebase sees:** the words of the pop-up (an app's name can be in it) and the phones' push addresses. No sign-in, no screen time. The app contacts Firebase only once a parent is signed in and linked; analytics are switched off. Signing out throws the address away.
 - **Price:** Cloud Messaging is "No-cost" on the Spark plan, no payment method (firebase.google.com/pricing, read 5 Dec). Supabase's free limits for functions: not checked.
 - **App 1.2:** notification permission (Android 13 and later asks the parent), a "Pop-ups" row under More. New library: `com.google.firebase:firebase-messaging` 26.0.2 and what it depends on, from Google's Maven; it adds its own permissions to "internet only". Built without `google-services.json` it has pop-ups off.
-- **Tried:** the sender against a made-up database and Google (`node server/family/push-test.mjs`, all 14 pass); the page's part in a PC browser with a stand-in for the app (address sent after sign-in, More shows it, removed at sign-out); the key script with a fake key and a fake `npx`. **Not tried:** `push.sql` and `push-test.sql` (no database on this PC), the function on Supabase, building the Java and Gradle changes, a real pop-up, the exact Android fields of the Firebase message.
+- **Tried on the PC:** the sender against a made-up database and Google (`node server/family/push-test.mjs`, all 14 pass); the page's part in a PC browser with a stand-in for the app (address sent after sign-in, More shows it, removed at sign-out); the key script with a fake key and a fake `npx`.
 - **Limits:** a phone that is signed out with no network may keep its old address until Firebase reports it gone. If Firebase changes an app's address, pop-ups stop until the app is next opened.
 
 **The owner's part:**
@@ -193,7 +195,7 @@ Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec
 2. Add an Android app with the package name `app.litekern.family`, and a second one `app.litekern.family.test`. Then download `google-services.json` (it lists both) and put it at `server/family/android/app/google-services.json`.
 3. Project settings, Service accounts, Generate new private key. This file is a secret. Run `node tools\set-push-key.mjs "path to that file"`, then delete the download.
 
-**Then (each with the owner's yes):** run `push.sql` on "Go Family", try it with `push-test.sql` (which undoes itself), deploy `fam-push` without the sign-in check (`npx.cmd supabase functions deploy fam-push --no-verify-jwt --project-ref <ref> --workdir server/family`; command not tried), save its address in `fam.settings` as `push_url`; build 1.2 (downloads the library), try it on a phone, sign it.
+**Then:** try a real pop-up on a test phone (not tried: Google accepting the key, the Android fields of the message, the permission prompt), then sign 1.2 for the parents.
 
 ## Phases
 
