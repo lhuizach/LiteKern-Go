@@ -178,7 +178,7 @@ Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec
 
 ### Pop-ups (step 5, 5 Dec 2026)
 
-**On the server and built (5 Dec); no real pop-up yet.** The owner said to start, made the Firebase project, saved the sending key and said go ahead (5 Dec).
+**Works: a real pop-up arrived (5 Dec).** The owner said to start, made the Firebase project, saved the sending key and said go ahead (5 Dec).
 
 - **Done 5 Dec:** `push.sql` run on "Go Family" (it adds `pg_net`); `push-test.sql` there: 13 of 13 pass after one fix (`seen_at` now defaults to `clock_timestamp()`; with `now()` the five newest addresses weren't well ordered inside one transaction); `fam-push` deployed without the sign-in check (`npx.cmd supabase functions deploy fam-push --no-verify-jwt --use-api --yes --remote=<ref> --workdir serveramily`) and `push_url` saved; a made-up request number answers "sent 0", a malformed one is refused. App 1.2 test build against the real server (`bash tools/build-family-app.sh`) builds with Firebase's library (4.1 MB; adds notification, network state, wake lock and Google messaging permissions).
 
@@ -195,7 +195,7 @@ Versions are from developer.android.com/build/releases/gradle-plugin (read 4 Dec
 2. Add an Android app with the package name `app.litekern.family`, and a second one `app.litekern.family.test`. Then download `google-services.json` (it lists both) and put it at `server/family/android/app/google-services.json`.
 3. Project settings, Service accounts, Generate new private key. This file is a secret. Run `node tools\set-push-key.mjs "path to that file"`, then delete the download.
 
-**Then:** try a real pop-up on a test phone (not tried: Google accepting the key, the Android fields of the message, the permission prompt), then sign 1.2 for the parents.
+**Real try (owner, 5 Dec):** the 1.2 test build on the Galaxy S10e, signed in and linked; after "Ask for time" on the brother's phone the pop-up appeared. Not reported: answering from it, the permission prompt, a parent's own phone, the app closed for a long while. Note for testing: **Lock now has no "Ask for time" button**; only a used-up time limit or bedtime does. 1.2 for the parents was then built and signed (`GoFamily.apk`).
 
 ## Phases
 
