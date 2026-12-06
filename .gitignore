@@ -44,3 +44,4 @@ build-target-phone/
 /server/family/supabase/.temp/
 /supabase/.temp/
 *.keystore
+docs/mockups/ui-overhaul/today-raw/
