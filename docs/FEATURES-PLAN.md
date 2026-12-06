@@ -9,7 +9,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Feature | Status | What we're doing next |
 |---|---|---|
 | Traffic Racer (3D view via `lkx-gld`) | Done (owner, 23 Nov) | None. |
-| Adreno GPU for apps | Works for Traffic Racer through the `lkx-gld` helper; no general GL path for apps | Only worth building if another app needs real 3D. |
+| Adreno GPU for apps | Works for Traffic Racer through the `lkx-gld` helper; no general GL path for apps. Measured 6 Dec: GPU-compositing the shell would not help (`docs/GPU-PLAN.md`) | Owner's yes for an on-phone frame-time build; fix the apps menu and control centre on the CPU if they are over 16 ms; try `GLD_PBO=1` for Traffic Racer. |
 | Snake | Done | None. |
 | Brickfit (block puzzle) | Done | None. |
 | Stackfall (falling blocks) | Done (owner says it works) | None. |
