@@ -353,6 +353,9 @@ static void compose(struct gfx_rect r)
     V = outer;
 }
 
+extern int plat_frame_stats __attribute__((weak));
+#define plat_frame_stats (&plat_frame_stats && plat_frame_stats)
+
 void shell_flush(void)
 {
     if (flushing || !screen_ready() || covered)
@@ -373,6 +376,22 @@ void shell_flush(void)
     }
     screen_present();
     flushing = 0;
+    if (drew && plat_frame_stats) {         /* docs/GPU-PLAN.md: one line a second while drawing */
+        static uint32_t fs_n, fs_sum, fs_max, fs_over, fs_last;
+        uint32_t d = uptime_ms() - t0, nowt = uptime_ms();
+        fs_n++;
+        fs_sum += d;
+        fs_max = d > fs_max ? d : fs_max;
+        fs_over += d > 16;
+        if (nowt - fs_last >= 1000) {
+            uint32_t n = fs_n, sum = fs_sum, mx = fs_max, ov = fs_over, was = fs_last;
+            fs_n = fs_sum = fs_max = fs_over = 0;
+            fs_last = nowt;
+            if (was)                        /* reset first: kprintf can draw (the Log app) and come back here */
+                kprintf("frames: %u in 1 s, avg %u.%u ms, max %u ms, over 16 ms %u\n", n, sum / n,
+                        (sum * 10 / n) % 10, mx, ov);
+        }
+    }
     if (drew)
         edit_note_flush(uptime_ms() - t0);
     /* How a drag (or resize) went, for measuring on the EeePC: logged when

@@ -324,8 +324,13 @@ static void usage(void)
     exit(2);
 }
 
+/* Frame timing for measuring (docs/GPU-PLAN.md): LKX_FRAME_STATS=1, or the file /extras/lkx-framestats,
+ * makes shell_flush log a line a second while it draws. Off otherwise. */
+int plat_frame_stats;
+
 int main(int argc, char **argv)
 {
+    plat_frame_stats = getenv("LKX_FRAME_STATS") || access("/extras/lkx-framestats", F_OK) == 0;
     const char *backend = getenv("DISPLAY") ? "x11" : "headless";
     const char *disk = "build/litekernx.img", *keys = 0, *shot = 0, *layout = 0;
     int w = 720, h = 1280;             /* LiteKern Go: the phone's screen */
