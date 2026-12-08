@@ -4,7 +4,7 @@
 
 #include "kernel/gfx.h"
 #include "sdk/kern86.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 
 /* wallpaper: the home screen's, for the picture of the phone. */
 void about_open(struct gfx_surface *canvas, const char *wallpaper);

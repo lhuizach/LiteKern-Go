@@ -1,6 +1,6 @@
-/* LiteKern Go — Settings: the main list's icons, a white symbol on a coloured rounded
+/* LiteKern Go — the kit's row icons (Settings' main list): a white symbol on a coloured rounded
  * square, drawn in code (ui.h). */
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 
 /* A ring (or, with r0 = 0, a disc) about cx, cy, anti-aliased with 4x4 samples a pixel.
  * up_only: just the quarter above the centre, for the Wi-Fi arcs. */

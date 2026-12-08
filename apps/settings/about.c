@@ -6,7 +6,7 @@
 /* Long values are cut to fit on purpose. */
 #pragma GCC diagnostic ignored "-Wformat-truncation"
 #include "apps/settings/about.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 #include <string.h>
 #include "kernel/text.h"
 #include "kernel/theme.h"

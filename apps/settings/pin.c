@@ -5,7 +5,7 @@
  * twice. A PIN is 4 to 16 digits. The kernel checks the current one again
  * (SYS_USER_CHANGE). Logged as "user: settings: lock PIN ..." for the tests. */
 #include "apps/settings/pin.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 #include "kernel/errno.h"
 #include "kernel/string.h"
 #include "kernel/widget.h"

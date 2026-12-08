@@ -8,9 +8,9 @@
  * (k86_family_ctl), which the shell checks every time. The PIN is forgotten on leaving the parents'
  * pages, when another app comes to the front, when the phone locks and after two minutes alone.
  *
- * No title bar of the shell's: its own, from Settings' kit (apps/settings/ui.c). Logged for the
+ * No title bar of the shell's: its own, from the apps' kit (sdk/ui.c). Logged for the
  * tests: "user: family: ...". */
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 #include "kernel/errno.h"
 #include "kernel/string.h"
 #include "kernel/text.h"

@@ -4,7 +4,7 @@
  * picture to move it. Reset is in the top bar. Changes are saved as they're made: when a
  * finger lifts, for the sliders and a drag. Logged for the tests. */
 #include "apps/settings/clockedit.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"

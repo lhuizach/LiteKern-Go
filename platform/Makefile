@@ -51,8 +51,9 @@ APP_DIRS := $(wildcard apps/*) $(EXTRA_APPS)    # EXTRA_APPS: the tests' misbeha
 APP_SDK  := $(LBUILD)/sdk/sdk.o $(LBUILD)/sdk/audio.o $(LBUILD)/sdk/sfx.o $(LBUILD)/platform/libk86.o \
             $(patsubst %,$(LBUILD)/kernel/%.o,gfx widget theme text inflate) $(LBUILD)/gen/uifont.o
 APP_LIBS_camera := -pthread -lm      # the preview uses all four cores
-APP_EXTRA_settings := $(LBUILD)/kernel/loader.o    # the loading ring, on a network's own row
-APP_EXTRA_family := $(LBUILD)/apps/settings/ui.o $(LBUILD)/apps/settings/icons.o $(LBUILD)/kernel/loader.o    # Settings' kit: the bar, cards, rows
+UI_KIT := $(LBUILD)/sdk/ui.o $(LBUILD)/sdk/uiicons.o $(LBUILD)/kernel/loader.o    # sdk/ui.h: the bar, cards, rows; an app that uses it lists this
+APP_EXTRA_settings := $(UI_KIT)
+APP_EXTRA_family := $(UI_KIT)
 APP_EXTRA_litesuite := $(LBUILD)/gen/docfont.o $(LBUILD)/kernel/deflate.o
 APP_LIBS_litesuite := -lm
 APP_BINS := $(foreach p,$(APP_DIRS),$(LBUILD)/apps/$(notdir $(p))/$(notdir $(p)))

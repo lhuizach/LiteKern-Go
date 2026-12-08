@@ -1,5 +1,5 @@
-/* LiteKern Go — Settings' own kit (ui.h): the top bar, and cards of rows. */
-#include "apps/settings/ui.h"
+/* LiteKern Go — the apps' kit (ui.h): the top bar, and cards of rows. */
+#include "sdk/ui.h"
 #include "kernel/loader.h"
 #include "kernel/string.h"
 #include "kernel/text.h"

@@ -1,4 +1,4 @@
-/* LiteKern Go — Settings' own kit (docs/SETTINGS-PLAN.md): the bar along the top, and
+/* LiteKern Go — the apps' kit (docs/SETTINGS-PLAN.md, docs/UI-OVERHAUL-PLAN.md): the bar along the top, and
  * pages made of cards of rows.
  *
  * The bar: the app has no header bar of the shell's (kerns.json "bare"), so it draws one:
@@ -13,8 +13,8 @@
  * scrolls with a drag (gliding after a flick) and says which row or target was tapped,
  * by its id. Building it again keeps where it's scrolled to and what's pressed, so a
  * page can build on every draw. */
-#ifndef LKX_SETTINGS_UI_H
-#define LKX_SETTINGS_UI_H
+#ifndef LKX_SDK_UI_H
+#define LKX_SDK_UI_H
 
 #include "kernel/gfx.h"
 #include "sdk/kern86.h"
@@ -63,7 +63,7 @@ int ui_bar_pointer(const struct k86_event *ev, enum ui_tapped *tapped);
 /* --- rows --- */
 enum ui_icon { UI_ICON_NONE, UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_LOCK, UI_ICON_BATTERY, UI_ICON_CLOCK,
                UI_ICON_PHONE, UI_ICON_PICTURE };
-/* The coloured square with its symbol, UI_ICON_SIZE across, at x, y (icons.c). */
+/* The coloured square with its symbol, UI_ICON_SIZE across, at x, y (uiicons.c). */
 #define UI_ICON_SIZE 60
 void ui_icon_draw(struct gfx_surface *s, enum ui_icon icon, int x, int y);
 

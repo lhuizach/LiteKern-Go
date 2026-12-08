@@ -30,7 +30,7 @@
 #include "apps/settings/clockedit.h"
 #include "apps/settings/pin.h"
 #include "apps/settings/system.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 
 #define THUMB_W 208                     /* a wallpaper's preview, as the build packs them */
 #define THUMB_H 370

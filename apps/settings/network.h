@@ -4,7 +4,7 @@
 
 #include "kernel/gfx.h"
 #include "kernel/widget.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 #include "sdk/kern86.h"
 
 int network_page_available(void);                   /* the machine has Ethernet or Wi-Fi */

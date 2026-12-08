@@ -5,7 +5,7 @@
 #include "kernel/gfx.h"
 #include "kernel/widget.h"
 #include "sdk/kern86.h"
-#include "apps/settings/ui.h"
+#include "sdk/ui.h"
 
 #define SYSTEM_BATTERY 0
 #define SYSTEM_TIME 1
