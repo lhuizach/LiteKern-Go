@@ -13,11 +13,11 @@
 #include <string.h>
 #include <sys/resource.h>
 
-#define REC_W 432
-#define REC_H 768
+#define REC_W 576
+#define REC_H 1024
 #define REC_EVERY_MS 66                 /* 15 pictures a second at best */
-#define REC_QUALITY 78
-#define REC_MAX_BYTES (48u << 20)       /* the shell takes a file whole; 48 MB is about four minutes */
+#define REC_QUALITY 80
+#define REC_MAX_BYTES (60u << 20)       /* the shell takes a file whole (Gallery reads up to 64 MB) */
 #define REC_MAX_MS (180u * 1000)
 #define MIC_RATE 48000
 #define MIC_GAIN 5                      /* the phone's microphone records very quietly */
@@ -37,7 +37,8 @@ static struct {
     volatile int done;
     int16_t *aud;
     int naud, acap;
-    int popped;                         /* raw microphone samples silenced so far */
+    uint32_t enc_ms, enc_n;             /* for the log: time spent making pictures */
+    int popped;                      /* raw microphone samples silenced so far */
     int phase, acc;                     /* the 3-to-1 averaging, carried between reads */
 } R;
 
@@ -45,7 +46,10 @@ static void *encode_thread(void *arg)
 {
     (void)arg;
     setpriority(PRIO_PROCESS, 0, 10);
+    uint32_t t0 = k86_uptime_ms();
     R.jlen = mjpeg_encode(R.small, REC_W, REC_H, REC_W, REC_QUALITY, R.jpg, JPEG_CAP);
+    R.enc_ms += k86_uptime_ms() - t0;
+    R.enc_n++;
     R.done = 1;
     return 0;
 }
@@ -173,7 +177,8 @@ int rec_stop(char *name)
     if (R.mic)
         k86_mic_close();
     int frames = avi_frames(R.avi);
-    k86_logf("camera: recorded %d pictures in %u ms, %u bytes", (uint32_t)frames, R.ended, (uint32_t)avi_size(R.avi));
+    k86_logf("camera: recorded %d pictures in %u ms, %u bytes, %u ms to make each", (uint32_t)frames, R.ended, (uint32_t)avi_size(R.avi),
+             R.enc_n ? R.enc_ms / R.enc_n : 0u);
     size_t len = 0;
     uint8_t *file = avi_finish(R.avi, R.ended, &len);
     R.avi = 0;

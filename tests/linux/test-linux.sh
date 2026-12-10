@@ -364,7 +364,7 @@ path; tap_app "Camera"; add sleep:2; go 435 152; click; add sleep:0.5; go 360 11
 LKX_FAKE_CAMERA=1 run $SHELL_BIN build-linux/test/video.img "$P"
 check "Camera: Video mode records a clip and saves it as a VID file" \
     '^user: camera: video mode$' \
-    '^user: camera: recording 432x768' \
+    '^user: camera: recording 576x1024' \
     '^user: camera: recorded [0-9]+ pictures in [0-9]+ ms, [0-9]+ bytes$' \
     '^user: camera: saved VID-[0-9]{8}-[0-9]{6}\.avi in [0-9]+ ms$' \
     '!crashed|stopped|PANIC|couldn.t'
@@ -376,7 +376,7 @@ path; tap_app "Gallery"; add sleep:1.5; go 118 266; click; add sleep:2; go 360 5
 run $SHELL_BIN build-linux/test/video.img "$P"
 check "Gallery: a video's tile, opened, played and paused" \
     '^user: gallery: 1 picture$' \
-    '^user: gallery: video VID-[0-9]{8}-[0-9]{6}\.avi 432x768, [0-9]+ pictures, sound no$' \
+    '^user: gallery: video VID-[0-9]{8}-[0-9]{6}\.avi 576x1024, [0-9]+ pictures, sound no$' \
     '^user: gallery: open VID-[0-9]{8}-[0-9]{6}\.avi$' \
     '!crashed|stopped|PANIC'
 
