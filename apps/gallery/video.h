@@ -19,6 +19,7 @@ void video_close(void);
 int video_playing(void);
 void video_toggle(void);                            /* play or pause (from the end: from the start) */
 void video_pause(void);
+int video_audio_held(void);                        /* paused with the speaker still open (let go of it when not in front) */
 /* Call often (the app's timer) while a video is open. 1 if what's on screen has to be redrawn. */
 int video_tick(void);
 /* Draw the frame fitted into r with its controls over it, and present r. */

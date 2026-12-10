@@ -9,7 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #define FILE_MAX (64u << 20)
 #define ARENA_BYTES (12u << 20)         /* what decoding a picture may use; reset for every picture */
@@ -41,6 +40,7 @@ static uint32_t t_start;                /* uptime when the clock was 0 (while pl
 static uint32_t t_pos;                  /* the clock, ms, while paused */
 static uint32_t apos, astep;            /* sound samples (at arate) handed to the speaker, and the stepping between them */
 static int audio_on;
+static int held;                    /* the speaker stream is open but idle (a pause by the user) */
 static int redraw;
 
 static int ends_with(const char *n, const char *ext)
@@ -80,9 +80,9 @@ static void *arena_alloc(uint32_t n)
 
 static void release(void)
 {
-    if (audio_on) {
+    if (audio_on || held) {
         k86_audio_close();
-        audio_on = 0;
+        audio_on = held = 0;
     }
     free(file);
     free(frames);
@@ -267,24 +267,28 @@ static void audio_start(uint32_t at_ms)
 {
     if (!naud)
         return;
-    if (k86_audio_open(OUT_RATE) == 0) {
+    if (held) {                                     /* still open from the pause: clear what is queued, no reopening */
+        k86_audio_flush();
+        audio_on = 1;
+        held = 0;
+        apos = (uint32_t)((uint64_t)at_ms * arate / 1000);
+        astep = 0;
+    } else if (k86_audio_open(OUT_RATE) == 0) {
         audio_on = 1;
         apos = (uint32_t)((uint64_t)at_ms * arate / 1000);
         astep = 0;
     }
 }
 
-void video_pause(void)
+/* keep: a pause by the user keeps the speaker stream open and silent, so playing again needs no reopening (the
+ * reopening is what let old sound out); anything else lets the speaker go. */
+static void pause_audio(int keep)
 {
-    if (!open_ok || !playing)
+    if (!audio_on)
         return;
-    t_pos = clock_ms();
-    playing = 0;
-    if (audio_on) {
-        /* The speaker's ring keeps its sound after the stream is closed, and plays it again when the next stream
-         * opens (the last word over and over until the new sound arrives): fill it with silence first. */
-        static const int16_t zeros[1024 * 2];
-        k86_audio_flush();
+    static const int16_t zeros[1024 * 2];
+    k86_audio_flush();
+    if (keep) {                                     /* silence in the ring, then it runs dry by itself */
         for (int left = k86_audio_buffer(), tries = 0; left > 0 && tries < 64; tries++) {
             int n = left < 1024 ? left : 1024, w = k86_audio_write(zeros, n);
             if (w <= 0)
@@ -292,11 +296,30 @@ void video_pause(void)
             left -= w;
         }
         k86_audio_start();
-        usleep(30000);                                /* let the silence be read through once */
+        held = 1;
+    } else {
         k86_audio_close();                          /* the only way to silence it */
-        audio_on = 0;
     }
+    audio_on = 0;
+}
+
+static void pause_with(int keep)
+{
+    if (!open_ok || !playing)
+        return;
+    t_pos = clock_ms();
+    playing = 0;
+    pause_audio(keep);
     redraw = 1;
+}
+
+void video_pause(void)
+{
+    if (held) {                                     /* the speaker is wanted elsewhere: let it go */
+        k86_audio_close();
+        held = 0;
+    }
+    pause_with(0);
 }
 
 void video_toggle(void)
@@ -304,7 +327,7 @@ void video_toggle(void)
     if (!open_ok)
         return;
     if (playing) {
-        video_pause();
+        pause_with(1);
         return;
     }
     if (t_pos >= duration_ms())
@@ -438,4 +461,9 @@ void video_tap(struct gfx_rect r, int x, int y)
         return;
     }
     video_toggle();
+}
+
+int video_audio_held(void)
+{
+    return held;
 }

@@ -563,7 +563,7 @@ static void timer(void)
     uint32_t now = k86_uptime_ms();
     if (is_video()) {
         static uint32_t looked;
-        if (video_playing() && now - looked >= 500) {
+        if ((video_playing() || video_audio_held()) && now - looked >= 500) {
             looked = now;
             if (!in_front())
                 video_pause();              /* not in front: no sound or decoding behind another app */
