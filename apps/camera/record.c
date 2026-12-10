@@ -20,6 +20,7 @@
 #define REC_MAX_BYTES (48u << 20)       /* the shell takes a file whole; 48 MB is about four minutes */
 #define REC_MAX_MS (180u * 1000)
 #define MIC_RATE 48000
+#define MIC_GAIN 5                      /* the phone's microphone records very quietly */
 #define SOUND_RATE 16000
 #define POP_SAMPLES (MIC_RATE / 5)      /* the microphone's first 200 ms is a pop: silence instead, so the sound stays in step */
 #define JPEG_CAP (512u * 1024)
@@ -108,8 +109,10 @@ static void take_sound(void)
             }
             R.acc += s;
             if (++R.phase == 3) {
-                if (R.naud < R.acap)
-                    R.aud[R.naud++] = (int16_t)(R.acc / 3);
+                if (R.naud < R.acap) {
+                    int v = R.acc * MIC_GAIN / 3;       /* the microphone is quiet: louder, kept from wrapping */
+                    R.aud[R.naud++] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+                }
                 R.phase = 0;
                 R.acc = 0;
             }

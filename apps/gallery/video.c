@@ -313,7 +313,8 @@ static void feed(void)
             break;
         int want = room < 1536 ? room : 1536, n = 0;
         for (; n < want && apos < naud; n++) {
-            buf[2 * n] = buf[2 * n + 1] = aud[apos];
+            int v = aud[apos] * 2;                  /* clips from before the recording gain were very quiet */
+            buf[2 * n] = buf[2 * n + 1] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
             astep += arate;
             if (astep >= OUT_RATE) {
                 astep -= OUT_RATE;
