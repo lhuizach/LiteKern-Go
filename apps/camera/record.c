@@ -15,7 +15,7 @@
 
 #define REC_W 576
 #define REC_H 1024
-#define REC_EVERY_MS 66                 /* 15 pictures a second at best */
+#define REC_EVERY_MS 33                 /* every picture the preview makes (it's slower than this), if the encoder is free */
 #define REC_QUALITY 80
 #define REC_MAX_BYTES (60u << 20)       /* the shell takes a file whole (Gallery reads up to 64 MB) */
 #define REC_MAX_MS (180u * 1000)
@@ -136,6 +136,14 @@ static void collect(void)
     }
 }
 
+/* p to q, t of 256 of the way (each colour on its own). */
+static inline uint32_t lerp(uint32_t p, uint32_t q, int t)
+{
+    uint32_t rb = (((p & 0xff00ff) * (uint32_t)(256 - t) + (q & 0xff00ff) * (uint32_t)t) >> 8) & 0xff00ff;
+    uint32_t g = ((((p >> 8) & 255) * (uint32_t)(256 - t) + ((q >> 8) & 255) * (uint32_t)t) >> 8) & 255;
+    return rb | (g << 8);
+}
+
 void rec_frame(const uint32_t *px, int w, int h, int stride)
 {
     if (!R.active)
@@ -146,16 +154,27 @@ void rec_frame(const uint32_t *px, int w, int h, int stride)
     uint32_t now = k86_uptime_ms();
     if (R.running || now - R.last < REC_EVERY_MS || R.full)
         return;
-    R.last = now - R.last > 3 * REC_EVERY_MS ? now : R.last + REC_EVERY_MS;
-    for (int y = 0; y < REC_H; y++) {            /* 2 x 2 into 1: the canvas is a bit bigger than the video */
-        int sy = y * h / REC_H;
-        const uint32_t *r0 = px + (size_t)sy * (size_t)stride, *r1 = r0 + (sy + 1 < h ? stride : 0);
+    R.last = now;
+    static int map_w, map_h, xs[REC_W], xf[REC_W], ys[REC_H], yf[REC_H];
+    if (map_w != w || map_h != h) {              /* where each output column and row is in the canvas, 8.8 */
         for (int x = 0; x < REC_W; x++) {
-            int sx = x * w / REC_W, sx1 = sx + 1 < w ? sx + 1 : sx;
-            uint32_t a = r0[sx], b = r0[sx1], c = r1[sx], d = r1[sx1];
-            uint32_t rb = (((a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff)) >> 2) & 0xff00ff;
-            uint32_t g = ((((a >> 8) & 255) + ((b >> 8) & 255) + ((c >> 8) & 255) + ((d >> 8) & 255)) >> 2) & 255;
-            R.small[(size_t)y * REC_W + (size_t)x] = rb | (g << 8);
+            int p = (int)((int64_t)x * (w - 1) * 256 / (REC_W - 1));
+            xs[x] = p >> 8;
+            xf[x] = p & 255;
+        }
+        for (int y = 0; y < REC_H; y++) {
+            int p = (int)((int64_t)y * (h - 1) * 256 / (REC_H - 1));
+            ys[y] = p >> 8;
+            yf[y] = p & 255;
+        }
+        map_w = w;
+        map_h = h;
+    }
+    for (int y = 0; y < REC_H; y++) {            /* bilinear: the canvas a little bigger than the video */
+        const uint32_t *r0 = px + (size_t)ys[y] * (size_t)stride, *r1 = r0 + (ys[y] + 1 < h ? stride : 0);
+        for (int x = 0; x < REC_W; x++) {
+            int sx = xs[x], sx1 = sx + 1 < w ? sx + 1 : sx;
+            R.small[(size_t)y * REC_W + (size_t)x] = lerp(lerp(r0[sx], r0[sx1], xf[x]), lerp(r1[sx], r1[sx1], xf[x]), yf[y]);
         }
     }
     if (!avi_frames(R.avi))
@@ -177,8 +196,8 @@ int rec_stop(char *name)
     if (R.mic)
         k86_mic_close();
     int frames = avi_frames(R.avi);
-    k86_logf("camera: recorded %d pictures in %u ms, %u bytes, %u ms to make each", (uint32_t)frames, R.ended, (uint32_t)avi_size(R.avi),
-             R.enc_n ? R.enc_ms / R.enc_n : 0u);
+    k86_logf("camera: recorded %d pictures in %u ms, %u bytes", (uint32_t)frames, R.ended, (uint32_t)avi_size(R.avi));
+    k86_logf("camera: %u ms to make each picture", R.enc_n ? R.enc_ms / R.enc_n : 0u);
     size_t len = 0;
     uint8_t *file = avi_finish(R.avi, R.ended, &len);
     R.avi = 0;
