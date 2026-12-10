@@ -2,7 +2,7 @@
  * pages made of cards of rows.
  *
  * The bar: the app has no header bar of the shell's (kerns.json "bare"), so it draws one:
- * the page's title, and a round back button below the main list. Every page draws into
+ * the page's title in the middle, and a round back button below the main list. Every page draws into
  * the body under it and shows itself with ui_present_page() / ui_present(), in the
  * body's own coordinates.
  *

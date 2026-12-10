@@ -1,6 +1,6 @@
 # UI overhaul: plan
 
-Status: **stage 1 (this plan) written 6 Dec 2026, waiting for the owner's approval. No app code has been changed.**
+Status: **approved by the owner (8 Dec 2026). Phase 1 is built and checked on the PC; not on the phone. Phases 2 to 7 not started.**
 
 Goal: every app and shell screen looks like it belongs to one system, the Settings look the owner already likes (cards, rows, flat Adwaita dark, solid surfaces), in the order the owner chose: **first the apps still in the old look, then the home screen, dock, lock screen, control centre, notifications and app switcher.** Every feature and setting that exists today stays.
 
@@ -65,7 +65,7 @@ The kit is Settings' (`apps/settings/ui.c`): top bar 112 px, cards radius 28 on 
 | Square tile card (icon above its name) | LiteSuite's New document, spreadsheet, text file |
 | Empty state (a 96 px round icon, a title, one line) | Gallery, Music, Clock, R3lay, Files |
 
-**Where the kit lives.** Today it is `apps/settings/ui.c`, `ui.h`, `icons.c`, and Family already links it by hand (`APP_EXTRA_family` in `platform/Makefile`). It only depends on `kernel/` headers every app already uses (`gfx`, `text`, `theme`, `widget`, `loader`). Proposal: **move it to `sdk/ui.c`, `sdk/ui.h` and `sdk/uiicons.c`** and put it in `APP_SDK` like `sdk/audio.c`, so any app uses it with `#include "sdk/ui.h"`. The `APP_EXTRA_family` line and Settings' includes change; nothing else does. Cost: every app's `.lkx` grows by the part of the kit it uses (the kit is about 530 lines and an app stays under 1 MiB), and Settings, Family and the tests need a rebuild.
+**Where the kit lives** (done in phase 1): `sdk/ui.c`, `sdk/ui.h` and `sdk/uiicons.c`, included as `sdk/ui.h`. An app that uses it adds `APP_EXTRA_name := $(UI_KIT)` in `platform/Makefile`. It is not in `APP_SDK` (as first proposed), so apps that do not use it, the games among them, do not carry it.
 
 ### The apps
 
@@ -106,7 +106,7 @@ Each phase ends with: a strict build, `bash tools/check-app.sh NAME` for each ap
 
 | Phase | What | Shell changes |
 |---|---|---|
-| 1 | Move the kit to `sdk/` (no change to how anything looks), then give it the centred title, pill and round buttons, empty state, big-number card, app-icon row and tiles. Settings, Files and Family take the centred title. | None |
+| 1 | **Done on the PC (8 Dec).** Move the kit to `sdk/` (no change to how anything looks), then the centred title for Settings, Files and Family. The new parts (pill and round buttons, empty state, big-number card, app-icon row, tiles) are added with the first app that uses each, so none sits unused. | None |
 | 2 | Calculator, Task Manager, Weather (the simple ones) | None |
 | 3 | Clock, Music | None |
 | 4 | Gallery, Camera, LiteConnekt, LiteSuite's start page | None |

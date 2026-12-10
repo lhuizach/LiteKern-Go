@@ -104,7 +104,7 @@ static int action_x(void)
 static void bar_draw(void)
 {
     const struct theme *t = theme_get();
-    int x = UI_SIDE + 8;
+    int left = UI_SIDE + 8, right = UI_SIDE + 8;      /* what the title keeps clear of at each end */
     gfx_fill_rect(&window, 0, 0, window.w, UI_BAR_H, ui_bg());
     if (bar_back) {
         int bx = UI_SIDE, by = (UI_BAR_H - BACK_D) / 2, cx = bx + BACK_D / 2, cy = by + BACK_D / 2;
@@ -112,16 +112,19 @@ static void bar_draw(void)
         gfx_fill_round_rect(&window, bx, by, BACK_D, BACK_D, BACK_D / 2, c);
         gfx_thick_line(&window, cx + 5, cy - 12, cx - 7, cy, 5, t->fg);
         gfx_thick_line(&window, cx - 7, cy, cx + 5, cy + 12, 5, t->fg);
-        x = bx + BACK_D + 24;
+        left = bx + BACK_D + 24;
     }
-    int end = window.w - UI_SIDE;
     if (bar_word) {
         text_draw(&window, action_x(), (UI_BAR_H - text_height(TEXT_BODY)) / 2, bar_word, TEXT_BODY,
                   bar_lit == UI_TAPPED_ACTION ? t->fg : t->accent);
-        end = action_x() - 24;
+        right = window.w - action_x() + 24;
     }
-    text_draw_fit(&window, x, (UI_BAR_H - text_height(TEXT_HEADING)) / 2, bar_title, end - x, TEXT_HEADING,
-                  t->fg);
+    /* The title in the middle of the screen: as much room left of it as right, whatever's there. */
+    int side = left > right ? left : right, room = window.w - 2 * side, tw = text_width(bar_title, TEXT_HEADING);
+    if (tw > room)
+        tw = room;
+    text_draw_fit(&window, (window.w - tw) / 2, (UI_BAR_H - text_height(TEXT_HEADING)) / 2, bar_title, room,
+                  TEXT_HEADING, t->fg);
     if (bar_dim > 0)
         gfx_darken(&window, 0, 0, window.w, UI_BAR_H, (uint32_t)bar_dim);
 }

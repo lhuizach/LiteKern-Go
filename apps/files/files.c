@@ -463,8 +463,12 @@ static void draw_bar(void)
         gfx_thick_line(&canvas, cx - 7, cy, cx + 5, cy + 12, 5, t->fg);
         x = b.x + b.w + 20;
     }
-    text_draw_fit(&canvas, x, (BAR_H - text_height(TEXT_HEADING)) / 2, viewing ? view_name : folder_name(),
-                  canvas.w - x - MARGIN, TEXT_HEADING, t->fg);
+    /* In the middle of the screen, with as much room right of it as the back button takes left. */
+    const char *name = viewing ? view_name : folder_name();
+    int room = canvas.w - 2 * x, tw = text_width(name, TEXT_HEADING);
+    if (tw > room)
+        tw = room;
+    text_draw_fit(&canvas, (canvas.w - tw) / 2, (BAR_H - text_height(TEXT_HEADING)) / 2, name, room, TEXT_HEADING, t->fg);
 }
 
 static void draw_status(void)
