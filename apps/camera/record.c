@@ -13,10 +13,10 @@
 #include <string.h>
 #include <sys/resource.h>
 
-#define REC_W 360
-#define REC_H 640
+#define REC_W 432
+#define REC_H 768
 #define REC_EVERY_MS 66                 /* 15 pictures a second at best */
-#define REC_QUALITY 65
+#define REC_QUALITY 78
 #define REC_MAX_BYTES (48u << 20)       /* the shell takes a file whole; 48 MB is about four minutes */
 #define REC_MAX_MS (180u * 1000)
 #define MIC_RATE 48000
@@ -143,7 +143,7 @@ void rec_frame(const uint32_t *px, int w, int h, int stride)
     if (R.running || now - R.last < REC_EVERY_MS || R.full)
         return;
     R.last = now - R.last > 3 * REC_EVERY_MS ? now : R.last + REC_EVERY_MS;
-    for (int y = 0; y < REC_H; y++) {            /* 2 x 2 into 1: the canvas is twice the video's size */
+    for (int y = 0; y < REC_H; y++) {            /* 2 x 2 into 1: the canvas is a bit bigger than the video */
         int sy = y * h / REC_H;
         const uint32_t *r0 = px + (size_t)sy * (size_t)stride, *r1 = r0 + (sy + 1 < h ? stride : 0);
         for (int x = 0; x < REC_W; x++) {
