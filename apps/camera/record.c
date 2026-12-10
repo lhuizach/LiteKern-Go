@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/resource.h>
 
 #define REC_W 576
@@ -45,10 +46,13 @@ static struct {
 static void *encode_thread(void *arg)
 {
     (void)arg;
-    setpriority(PRIO_PROCESS, 0, 10);
-    uint32_t t0 = k86_uptime_ms();
+    /* No setpriority: at the lowest priority the live picture's four threads left it too little time (half the pictures
+     * were skipped). And no k86_ calls from here: they share the app's one connection with the main thread. */
+    struct timespec ta, tb;
+    clock_gettime(CLOCK_MONOTONIC, &ta);
     R.jlen = mjpeg_encode(R.small, REC_W, REC_H, REC_W, REC_QUALITY, R.jpg, JPEG_CAP);
-    R.enc_ms += k86_uptime_ms() - t0;
+    clock_gettime(CLOCK_MONOTONIC, &tb);
+    R.enc_ms += (uint32_t)((tb.tv_sec - ta.tv_sec) * 1000 + (tb.tv_nsec - ta.tv_nsec) / 1000000);
     R.enc_n++;
     R.done = 1;
     return 0;
