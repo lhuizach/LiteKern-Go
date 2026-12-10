@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define FILE_MAX (64u << 20)
 #define ARENA_BYTES (12u << 20)         /* what decoding a picture may use; reset for every picture */
@@ -280,6 +281,18 @@ void video_pause(void)
     t_pos = clock_ms();
     playing = 0;
     if (audio_on) {
+        /* The speaker's ring keeps its sound after the stream is closed, and plays it again when the next stream
+         * opens (the last word over and over until the new sound arrives): fill it with silence first. */
+        static const int16_t zeros[1024 * 2];
+        k86_audio_flush();
+        for (int left = k86_audio_buffer(), tries = 0; left > 0 && tries < 64; tries++) {
+            int n = left < 1024 ? left : 1024, w = k86_audio_write(zeros, n);
+            if (w <= 0)
+                break;
+            left -= w;
+        }
+        k86_audio_start();
+        usleep(30000);                                /* let the silence be read through once */
         k86_audio_close();                          /* the only way to silence it */
         audio_on = 0;
     }
