@@ -65,6 +65,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Feature | Status | What we're doing next |
 |---|---|---|
 | Rear and front cameras, photos | Done | None. |
+| Video recording and playback | Built 10 Dec 2026 (PC only: a made-up camera, `LKX_FAKE_CAMERA=1`); not on the phone | Camera's Photo / Video switch records Motion JPEG in an AVI (360x640, about 15 pictures a second, mono sound from the mic) to Pictures/Camera; Gallery plays it. Not tried on the real sensor, mic or speaker. See "Work of 10 Dec 2026" in `CLAUDE.md`. |
 | Front camera autofocus | Planned | No autofocus yet. |
 | Lens shading and white balance | Planned | Tuning not started. |
 | Digital zoom | Parked | Later. |
@@ -88,7 +89,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
 | First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
 | Cover screen | Done (owner, 26 Nov) | None. |
-| UI overhaul (apps in the old look into the Settings look, then home dock, lock screen, control centre, notifications, app switcher) | Plan written 6 Dec, waiting for the owner's approval; nothing built | See [UI-OVERHAUL-PLAN.md](UI-OVERHAUL-PLAN.md). Owner chose: centred title, games left alone, floating dock, see-through control centre. Next: approval, then phase 1 (kit to `sdk/`). |
+| UI overhaul (apps in the old look into the Settings look, then home dock, lock screen, control centre, notifications, app switcher) | Approved 8 Dec. Phase 1 built and checked on the PC (kit in `sdk/`, centred titles in Settings, Files, Family); not on the phone | See [UI-OVERHAUL-PLAN.md](UI-OVERHAUL-PLAN.md). Owner chose: centred title, games left alone, floating dock, see-through control centre. Next: phase 2 (Calculator, Task Manager, Weather); the phone only with the owner's yes. |
 | Settings app remake (new look, titles and back button, Wallpaper page, Wi-Fi switch) | All six phases done. Phases 1 to 5 and the Wi-Fi loading ring work on the phone (owner, 1 Dec); the battery time-left estimate works on the phone (owner, 1 Dec) | See [SETTINGS-PLAN.md](SETTINGS-PLAN.md). Light style and the six accents checked on the PC (1 Dec), nothing to change. Nothing left. |
 | Space between the grid and the dock | Done (owner, 30 Nov) | None. |
 | Battery percentage on the lock screen | Done (owner, 30 Nov) | None. |

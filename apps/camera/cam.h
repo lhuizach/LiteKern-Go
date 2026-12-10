@@ -3,6 +3,7 @@
 #ifndef CAMERA_CAM_H
 #define CAMERA_CAM_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define CAM_W 1280
@@ -52,6 +53,19 @@ int photo_encode_finish(struct photo_job *job, char *name);
  * photos. 1 if there is one. */
 #define THUMB 104
 int photo_thumb(uint32_t *out);
+/* A recorded video (an AVI, len bytes) into Pictures/Camera, named VID-date-time.avi in name (64 bytes);
+ * rgb, w x h, is a frame of it for the thumbnail. 0, or -1. */
+int video_save(const uint8_t *avi, size_t len, const uint32_t *rgb, int w, int h, char *name);
+
+/* Video (record.c): rec_start() begins one (-1 if it can't); rec_frame() is called each time the live picture has
+ * been drawn into px (w x h, rows `stride` pixels apart) and takes the frames and the sound; rec_stop() ends it
+ * and saves it to Pictures/Camera, the name in name (64 bytes): 0, or -1 (nothing recorded, or no room). */
+int rec_start(void);
+int rec_active(void);
+uint32_t rec_ms(void);             /* how long it's been going (after the end: how long it was) */
+int rec_full(void);                /* the file's reached its size limit: time to stop */
+void rec_frame(const uint32_t *px, int w, int h, int stride);
+int rec_stop(char *name);
 
 /* The lens (focus.c): focus_open() is -1 if there's no motor. focus_at() starts a
  * sweep, sharpening around that point of the sensor's picture; focus_frame() each

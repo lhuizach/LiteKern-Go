@@ -760,3 +760,26 @@ int photo_save(const uint8_t *frame, int fw, int fh, int fstride, int red, int b
     struct photo_job *j = photo_encode_start(copy, fw, fh, fstride, red, blue, 1);
     return j ? photo_encode_finish(j, name) : -1;
 }
+
+/* A recorded video: the AVI is written to Pictures/Camera as VID-date-time.avi, and a picture (w x h, 0x00RRGGBB,
+ * a frame of it) becomes the little last-picture thumbnail, cut square from the middle. 0, or -1. */
+int video_save(const uint8_t *avi, size_t len, const uint32_t *rgb, int w, int h, char *name)
+{
+    char dir[K86_PATH_MAX];
+    struct k86_time t;
+    uint32_t thumb[THUMB * THUMB];
+    int vol = folder(dir);
+    if (vol < 0)
+        return -1;
+    int side = w < h ? w : h, x0 = (w - side) / 2, y0 = (h - side) / 2;
+    for (int y = 0; y < THUMB; y++)
+        for (int x = 0; x < THUMB; x++)
+            thumb[y * THUMB + x] = rgb[(size_t)(y0 + y * side / THUMB) * (size_t)w + (size_t)(x0 + x * side / THUMB)];
+    if (k86_time(&t))
+        memset(&t, 0, sizeof(t));
+    snprintf(name, 64, "VID-%04u%02u%02u-%02u%02u%02u.avi", t.year, t.month, t.day, t.hour, t.minute, t.second);
+    if (k86_write(vol, dir, name, avi, (uint32_t)len) < 0)
+        return -1;
+    k86_write(vol, dir, THUMB_FILE, thumb, sizeof(thumb));
+    return 0;
+}

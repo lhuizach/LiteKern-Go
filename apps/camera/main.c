@@ -26,6 +26,9 @@
 #define ZOOM_STEP 104
 #define NZOOMS 3
 #define SWITCH_R 38                     /* the front/back button, top right */
+#define PILL_W 150                      /* the Photo / Video switch, top middle: each half's width and the height */
+#define PILL_H 64
+#define RED 0xe53935
 
 static struct k86_window win;
 static struct gfx_surface canvas;
@@ -41,6 +44,7 @@ static uint32_t thumb[THUMB * THUMB];
 static int have_thumb;
 static int focus_pending = 1;
 static int focus_x, focus_y;            /* on screen, for the square */
+static int video_mode;                  /* the shutter records instead of taking a photo */
 
 static int zoom_cx(int i)
 {
@@ -75,6 +79,41 @@ static void switch_draw(void)
     gfx_thick_line(&canvas, cx - 14, cy + 9, cx - 6, cy + 17, 3, 0xffffff);
 }
 
+static int pill_x(void)
+{
+    return canvas.w / 2 - PILL_W;
+}
+
+static int pill_y(void)
+{
+    return switch_cy() - PILL_H / 2;
+}
+
+/* "Photo" and "Video", the one in use lit; while recording, the time in its place. */
+static void pill_draw(void)
+{
+    static const char *const names[2] = { "Photo", "Video" };
+    if (rec_active()) {
+        uint32_t s = rec_ms() / 1000;
+        char t[16];
+        snprintf(t, sizeof(t), "%u:%02u", s / 60, s % 60);
+        int w = text_width(t, TEXT_BOLD) + 80, x = (canvas.w - w) / 2;
+        gfx_fill_round_rect(&canvas, x, pill_y(), w, PILL_H, PILL_H / 2, 0x202020);
+        if ((k86_uptime_ms() / 500) % 2 == 0)
+            gfx_fill_circle(&canvas, x + 32, pill_y() + PILL_H / 2, 10, RED);
+        text_draw(&canvas, x + 56, pill_y() + (PILL_H - text_height(TEXT_BOLD)) / 2, t, TEXT_BOLD, 0xffffff);
+        return;
+    }
+    gfx_fill_round_rect(&canvas, pill_x(), pill_y(), PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
+    for (int i = 0; i < 2; i++) {
+        int x = pill_x() + i * PILL_W, on = (i == 1) == (video_mode != 0);
+        if (on)
+            gfx_fill_round_rect(&canvas, x + 4, pill_y() + 4, PILL_W - 8, PILL_H - 8, (PILL_H - 8) / 2, 0xffffff);
+        text_draw(&canvas, x + (PILL_W - text_width(names[i], TEXT_BOLD)) / 2,
+                  pill_y() + (PILL_H - text_height(TEXT_BOLD)) / 2, names[i], TEXT_BOLD, on ? 0x202020 : 0xffffff);
+    }
+}
+
 static int thumb_x(void)
 {
     return 56;
@@ -90,7 +129,12 @@ static void button_draw(int pressed)
     int cx = canvas.w / 2, cy = canvas.h - BUTTON_BELOW;
     gfx_fill_circle(&canvas, cx, cy, BUTTON_R, 0xffffff);
     gfx_fill_circle(&canvas, cx, cy, BUTTON_R - 10, 0x202020);
-    gfx_fill_circle(&canvas, cx, cy, BUTTON_R - 18, pressed ? 0xc0c0c0 : 0xffffff);
+    if (!video_mode)
+        gfx_fill_circle(&canvas, cx, cy, BUTTON_R - 18, pressed ? 0xc0c0c0 : 0xffffff);
+    else if (rec_active())
+        gfx_fill_round_rect(&canvas, cx - 26, cy - 26, 52, 52, 10, RED);        /* stop */
+    else
+        gfx_fill_circle(&canvas, cx, cy, BUTTON_R - 18, RED);
 }
 
 static void zoom_draw(void)
@@ -108,7 +152,9 @@ static void overlay(void)
 {
     button_draw(busy);
     zoom_draw();
-    switch_draw();
+    if (!rec_active())
+        switch_draw();
+    pill_draw();
     if (have_thumb) {
         struct gfx_surface t = { thumb, THUMB, THUMB, THUMB };
         gfx_fill_rect(&canvas, thumb_x() - 3, thumb_y() - 3, THUMB + 6, THUMB + 6, 0xffffff);
@@ -211,6 +257,26 @@ static void take(const uint8_t *frame)
     }
 }
 
+/* End the recording and save it (the file is written whole, which takes a moment: the note says so first). */
+static void stop_recording(void)
+{
+    char name[64];
+    say("Saving" TEXT_ELLIPSIS);
+    note_until = k86_uptime_ms() + 60000;
+    overlay();
+    k86_present(0, 0, canvas.w, canvas.h);
+    uint32_t began = k86_uptime_ms();
+    int err = rec_stop(name);
+    if (err) {
+        k86_log("camera: couldn't save the video");
+        say("Couldn't save the video");
+    } else {
+        k86_logf("camera: saved %s in %u ms", name, k86_uptime_ms() - began);
+        say("Saved to Gallery");
+        have_thumb = photo_thumb(thumb);
+    }
+}
+
 static void timer(void)
 {
     int slot, got = -1;
@@ -237,10 +303,16 @@ static void timer(void)
         photo_balance(frame, &red, &blue);
     static uint32_t since, work, skipped;
     uint32_t t0 = k86_uptime_ms();
-    int draw = !job || frames % 3 == 0;          /* while a photo is made, the live picture takes a third of the CPU */
+    int draw = !job || frames % 3 == 0 || rec_active();          /* while a photo is made, the live picture takes a third of the CPU */
     photo_zoom_set(zoom);
     if (draw)
         photo_preview(frame, red, blue, canvas.px, canvas.w, canvas.h, canvas.stride);
+    if (rec_active()) {
+        if (draw)
+            rec_frame(canvas.px, canvas.w, canvas.h, canvas.stride);   /* before the buttons are drawn over it */
+        if (rec_full() || rec_ms() >= 180000u)
+            stop_recording();
+    }
     if (shoot)
         take(frame);
     if (draw) {
@@ -285,6 +357,8 @@ static void timer_event(void)
     if (now - checked >= 500) {
         checked = now;
         int front = in_front();
+        if (!front && rec_active())
+            stop_recording();                   /* leaving the app ends it: the file is kept */
         if (!front && !paused && !job && !shoot) {
             cam_pause();
             paused = 1;
@@ -307,7 +381,7 @@ static void timer_event(void)
 /* The button: the other camera. The live picture stops for a moment while it comes up. */
 static void switch_camera(void)
 {
-    if (job || busy)
+    if (job || busy || rec_active())
         return;
     int err = cam_switch();
     frames = 0;                                 /* (no frame in hand, so no "restreamed": that would lose a buffer) */
@@ -344,8 +418,18 @@ static void pointer(const struct k86_event *ev)
         }
     }
     if (dx * dx + dy * dy < (BUTTON_R + 24) * (BUTTON_R + 24)) {
-        if (!job)
+        if (video_mode) {
+            if (rec_active())
+                stop_recording();
+            else if (rec_start())
+                say("Couldn't start recording");
+        } else if (!job) {
             shoot = 1;
+        }
+    } else if (!rec_active() && p.y >= pill_y() - 12 && p.y < pill_y() + PILL_H + 12 && p.x >= pill_x() &&
+               p.x < pill_x() + PILL_W * 2) {
+        video_mode = p.x >= pill_x() + PILL_W;
+        k86_logf("camera: %s mode", video_mode ? "video" : "photo");
     } else if (have_thumb && p.x >= thumb_x() - 16 && p.x < thumb_x() + THUMB + 16 &&
                p.y >= thumb_y() - 16 && p.y < thumb_y() + THUMB + 16) {
         k86_log("camera: opening Gallery");
@@ -400,6 +484,8 @@ int main(void)
                 draw_message("No camera found");
             break;
         case K86_EVENT_CLOSE:
+            if (rec_active())
+                stop_recording();           /* a video being recorded: keep what there is */
             if (job)
                 job_finish();               /* a photo still being made: wait for it, and keep it */
             focus_close();

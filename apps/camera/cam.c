@@ -298,8 +298,49 @@ int cam_front(void)
     return front;
 }
 
+/* LKX_FAKE_CAMERA=1 (the PC build, which has no sensor): a made-up moving picture in the sensor's own packed
+ * RAW10 form, about 30 a second, so the whole app and its recording can be tried. */
+static int fake;
+static uint8_t *fake_buf;
+static uint32_t fake_at;
+
+static const uint8_t *fake_frame(void)
+{
+    uint32_t now = k86_uptime_ms();
+    if (now - fake_at < 33)
+        return 0;
+    fake_at = now;
+    int t = (int)(now / 8), bx = 100 + (t % 1000) * 1000 / 1000 % 900, by = 300 + (t / 3 % 300);
+    for (int y = 0; y < CAM_H; y++) {
+        uint8_t *row = fake_buf + (size_t)y * (size_t)(CAM_W / 4 * 5);
+        for (int x = 0; x < CAM_W; x += 4) {
+            uint8_t *q = row + x / 4 * 5;
+            int low = 0;
+            for (int k = 0; k < 4; k++) {
+                int px = x + k, r = px * 255 / CAM_W, g = y * 255 / CAM_H, b = 128 + (((px + t) / 64 + y / 64) & 1) * 80;
+                if ((px - bx) * (px - bx) + (y - by) * (y - by) < 80 * 80) {
+                    r = 255;
+                    g = 60;
+                    b = 40;
+                }
+                int c = (y & 1) ? ((px & 1) ? b : g) : ((px & 1) ? g : r);      /* red first: R G / G B */
+                int v = 64 + c * 3;
+                q[k] = (uint8_t)(v >> 2);
+                low |= (v & 3) << (2 * k);
+            }
+            q[4] = (uint8_t)low;
+        }
+    }
+    return fake_buf;
+}
+
 int cam_open(void)
 {
+    if (getenv("LKX_FAKE_CAMERA")) {
+        fake_buf = malloc((size_t)(CAM_W / 4 * 5) * CAM_H);
+        fake = fake_buf != 0;
+        return fake ? 0 : -1;
+    }
     for (int i = 0; i < 4 && media < 0; i++) {
         char path[32];
         struct media_entity_desc e;
@@ -318,6 +359,8 @@ int cam_open(void)
 /* The other camera. 0 when it's streaming; -1 if it wouldn't come up (the first one is back then). */
 int cam_switch(void)
 {
+    if (fake)
+        return 0;
     int was = front;
     buffers_down();
     if (sensor >= 0)
@@ -376,6 +419,8 @@ void cam_close(void)
 
 int cam_stride(void)
 {
+    if (fake)
+        return CAM_W / 4 * 5;
     return front ? norm_stride : stride;
 }
 
@@ -428,6 +473,10 @@ static void normalise(const uint8_t *src, int sstride, int ox, int oy, int scw, 
 
 const uint8_t *cam_next(int *slot)
 {
+    if (fake) {
+        *slot = 0;
+        return fake_frame();
+    }
     struct v4l2_buffer b;
     struct v4l2_plane p;
     memset(&b, 0, sizeof(b));
@@ -456,6 +505,8 @@ const uint8_t *cam_next(int *slot)
 
 void cam_release(int slot)
 {
+    if (fake)
+        return;
     if (front)
         return;
     struct v4l2_buffer b;
@@ -522,6 +573,8 @@ static uint8_t *front_still(int *w, int *h, int *row_bytes)
 
 uint8_t *cam_still(int *w, int *h, int *row_bytes, void (*settled)(void))
 {
+    if (fake)
+        return NULL;                            /* the app takes the live frame */
     uint8_t *copy = NULL;
     int sw = STILL_W, sh = STILL_H, got = 0, e, up = -1;
     if (front)

@@ -356,6 +356,31 @@ check "Gallery: the pictures' grid, one opened, a swipe to the next, Delete" \
     '^user: gallery: delete Screenshot_[0-9_]+\.png: done$' \
     '!crashed|stopped|PANIC'
 
+# Video: Camera (with LKX_FAKE_CAMERA, a made-up moving picture: the PC has no sensor) switched to Video (435,152),
+# the shutter (360,1130) records about 3 s and stops; the clip is a VID-*.avi in Pictures/Camera. Then Gallery
+# lists it, opens it (a tap on the tile, 118,266), a tap on the picture plays, another pauses.
+cp build/litekernx.img build-linux/test/video.img
+path; tap_app "Camera"; add sleep:2; go 435 152; click; add sleep:0.5; go 360 1130; click; add sleep:3; go 360 1130; click; add sleep:2
+LKX_FAKE_CAMERA=1 run $SHELL_BIN build-linux/test/video.img "$P"
+check "Camera: Video mode records a clip and saves it as a VID file" \
+    '^user: camera: video mode$' \
+    '^user: camera: recording 360x640' \
+    '^user: camera: recorded [0-9]+ pictures in [0-9]+ ms, [0-9]+ bytes$' \
+    '^user: camera: saved VID-[0-9]{8}-[0-9]{6}\.avi in [0-9]+ ms$' \
+    '!crashed|stopped|PANIC|couldn.t'
+out=$(mdir -i build-linux/test/video.img@@8388608 ::/Pictures/Camera 2>&1)
+check "Camera: the clip is in Pictures/Camera, with the thumbnail" \
+    'VID-[0-9]{8}-[0-9]{6}\.avi' \
+    'LAST-P~1 +THU'
+path; tap_app "Gallery"; add sleep:1.5; go 118 266; click; add sleep:2; go 360 500; click; add sleep:2; go 360 500; click; add sleep:1
+run $SHELL_BIN build-linux/test/video.img "$P"
+check "Gallery: a video's tile, opened, played and paused" \
+    '^user: gallery: 1 picture$' \
+    '^user: gallery: video VID-[0-9]{8}-[0-9]{6}\.avi 360x640, [0-9]+ pictures, sound no$' \
+    '^user: gallery: open VID-[0-9]{8}-[0-9]{6}\.avi$' \
+    '!crashed|stopped|PANIC'
+
+
 # The Task Manager (the 7th icon): Calculator opened first, then Home; it
 # lists both (itself marked), with their memory; Calculator's Stop
 # (597,518) asks, Enter stops it.

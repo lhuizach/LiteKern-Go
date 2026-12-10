@@ -20,6 +20,7 @@
 #include "sdk/kern86.h"
 #include "apps/files/picture.h"
 #include "sdk/touch2.h"
+#include "video.h"
 
 #define MAX_PICS 96
 #define COLS 3
@@ -37,6 +38,7 @@ static const char *const folders[] = { "Pictures", "Pictures/Screenshots", "Pict
 struct pic {
     char dir[K86_PATH_MAX];
     struct k86_dirent e;
+    int video;                          /* an AVI from Camera: played, not shown */
     int thumb;                          /* 0 not yet, 1 made, -1 couldn't be */
     int slot;                           /* which of thumbs[] holds its thumbnail: stays with the picture
                                          * when new pictures come in front of it */
@@ -170,7 +172,7 @@ static void scan(void)
             join(dir, pass ? "/" : home, folders[f]);
             int n = k86_list(vol, dir, list, 256);
             for (int i = 0; i < n && i < 256; i++) {
-                if (list[i].is_dir || !picture_named(list[i].name))
+                if (list[i].is_dir || !(picture_named(list[i].name) || video_named(list[i].name)))
                     continue;
                 pic_sig = sig_add(pic_sig, &list[i]);
                 int k = npics < MAX_PICS ? npics++ : MAX_PICS - 1;
@@ -179,6 +181,7 @@ static void scan(void)
                 struct pic p;
                 copy(p.dir, dir, sizeof(p.dir));
                 p.e = list[i];
+                p.video = video_named(list[i].name);
                 p.thumb = 0;
                 p.slot = -1;
                 while (k > 0 && newer(&p.e, &pics[k - 1].e)) {   /* newest first */
@@ -270,6 +273,12 @@ static void draw_grid(void)
         } else {
             gfx_fill_rect(&canvas, r.x, r.y, r.w, r.h, gfx_mix(t->fg, t->window_bg, pics[i].thumb < 0 ? 40 : 16));
         }
+        if (pics[i].video) {                    /* a round play button in the corner of a video */
+            int cx = r.x + r.w - 44, cy = r.y + r.h - 44;
+            gfx_fill_circle(&canvas, cx, cy, 30, 0x202020);
+            for (int y = -14; y <= 14; y++)
+                gfx_fill_rect(&canvas, cx - 6, cy + y, 24 - (y < 0 ? -y : y) * 24 / 14, 1, 0xffffff);
+        }
         if (i == pressed)
             gfx_darken(&canvas, r.x, r.y, r.w, r.h, 70);
     }
@@ -298,7 +307,9 @@ static int thumb_step(void)
         return 0;
     const char *why = 0;
     picture_app = 0;                        /* thumbnails: no log line each */
-    int ok = !picture_open(vol, pics[pick].dir, &pics[pick].e, &why) && !picture_thumb(thumbs[pics[pick].slot], THUMB);
+    int ok = pics[pick].video ? !video_thumb(vol, pics[pick].dir, &pics[pick].e, thumbs[pics[pick].slot], THUMB)
+                              : !picture_open(vol, pics[pick].dir, &pics[pick].e, &why) &&
+                                    !picture_thumb(thumbs[pics[pick].slot], THUMB);
     picture_app = "gallery";
     picture_close();
     pics[pick].thumb = ok ? 1 : -1;
@@ -326,6 +337,11 @@ static void header(void)
     k86_header(&h);
 }
 
+static int is_video(void)
+{
+    return viewing >= 0 && viewing < npics && pics[viewing].video;
+}
+
 static void layout_viewer(void)
 {
     const struct theme *t = theme_get();
@@ -334,6 +350,8 @@ static void layout_viewer(void)
     b_lock.r = (struct gfx_rect){ 24, y, w, t->button_size };
     b_wall.r = (struct gfx_rect){ 24 + w + 12, y, w, t->button_size };
     b_delete.r = (struct gfx_rect){ 24 + 2 * (w + 12), y, w, t->button_size };
+    if (viewing >= 0 && pics[viewing].video)        /* a video can't be a wallpaper: Delete has the row */
+        b_delete.r = (struct gfx_rect){ 24, y, canvas.w - 2 * 24, t->button_size };
     if (asking)
         wg_dialog_layout(&dialog, canvas.w, canvas.h);
 }
@@ -346,14 +364,21 @@ static void draw_viewer(void)
         text_draw_fit(&canvas, 24, b_send.r.y - text_height(TEXT_SMALL) - 12, status, canvas.w - 48, TEXT_SMALL,
                       status_bad ? t->destructive : t->fg_dim);
     wg_button_draw(&canvas, &b_send);
-    wg_button_draw(&canvas, &b_lock);
-    wg_button_draw(&canvas, &b_wall);
+    if (!is_video()) {
+        wg_button_draw(&canvas, &b_lock);
+        wg_button_draw(&canvas, &b_wall);
+    }
     wg_button_draw(&canvas, &b_delete);
     if (asking)
         wg_dialog_show(&canvas, &dialog);
     k86_present(0, 0, canvas.w, canvas.h);
-    if (!asking)
-        picture_draw(&canvas, (struct gfx_rect){ 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 });
+    if (!asking) {
+        struct gfx_rect area = { 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 };
+        if (is_video())
+            video_draw(&canvas, area);
+        else
+            picture_draw(&canvas, area);
+    }
 }
 
 static void open_viewer(int i)
@@ -362,13 +387,14 @@ static void open_viewer(int i)
     status[0] = '\0';
     connekt_ask();
     picture_close();                            /* the old one goes: the screen shows the spinner while the new one opens */
+    video_close();
     viewing = i;
     asking = 0;
     header();
     layout_viewer();
     draw_viewer();
     k86_loading(1);
-    if (picture_open(vol, pics[i].dir, &pics[i].e, &why)) {
+    if (pics[i].video ? video_open(vol, pics[i].dir, &pics[i].e, &why) : picture_open(vol, pics[i].dir, &pics[i].e, &why)) {
         copy(status, why, sizeof(status));
         status_bad = 1;
     }
@@ -382,6 +408,7 @@ static void open_viewer(int i)
 static void close_viewer(void)
 {
     picture_close();
+    video_close();
     viewing = -1;
     asking = 0;
     header();
@@ -391,7 +418,7 @@ static void close_viewer(void)
 /* Back: out of the zoom first, then out of the picture. */
 static void back_from_viewer(void)
 {
-    if (viewing >= 0 && picture_zoomed()) {
+    if (viewing >= 0 && !is_video() && picture_zoomed()) {
         picture_zoom_reset();
         draw_viewer();
         return;
@@ -517,11 +544,33 @@ static void delete_now(void)
 
 /* --- input ---------------------------------------------------------------------------------------------- */
 
+/* Is the app's window the one in front? Not when it's minimised or another app is over it. */
+static int in_front(void)
+{
+    struct k86_task tasks[K86_TASKS_MAX];
+    struct k86_meminfo mem;
+    int n = k86_tasks(tasks, K86_TASKS_MAX, &mem);
+    for (int i = 0; i < n && i < K86_TASKS_MAX; i++)
+        if (tasks[i].flags & K86_TASK_SELF)
+            return (tasks[i].flags & K86_TASK_FRONT) != 0;
+    return 1;
+}
+
 static void timer(void)
 {
     int busy = 0, changed = 0;
     static int was_busy;
     uint32_t now = k86_uptime_ms();
+    if (is_video()) {
+        static uint32_t looked;
+        if (video_playing() && now - looked >= 500) {
+            looked = now;
+            if (!in_front())
+                video_pause();              /* not in front: no sound or decoding behind another app */
+        }
+        if (video_tick() && !asking)
+            video_draw(&canvas, (struct gfx_rect){ 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 });
+    }
     if (viewing >= 0 && pinching && !pinch_update())
         pinch_end();                        /* the fingers left without another pointer event */
     if (viewing >= 0 && !pinching && connekt_ask())
@@ -548,7 +597,7 @@ static void timer(void)
     if (viewing < 0 && (busy || was_busy || changed))
         draw_grid();
     was_busy = busy;
-    k86_timer_set(busy || fling || pinching ? TICK_MS : sending ? 500 : POLL_MS);
+    k86_timer_set(busy || fling || pinching || video_playing() ? TICK_MS : sending ? 500 : POLL_MS);
 }
 
 static void grid_pointer(const struct wg_pointer *p, uint32_t ms)
@@ -736,7 +785,7 @@ static int zoom_pointer(const struct wg_pointer *p)
 
 static void viewer_pointer(const struct wg_pointer *p)
 {
-    if (!asking && zoom_pointer(p))
+    if (!asking && !is_video() && zoom_pointer(p))
         return;
     if (asking) {
         int r = wg_dialog_pointer(&dialog, p);
@@ -755,18 +804,18 @@ static void viewer_pointer(const struct wg_pointer *p)
         send_picture();
         return;
     }
-    if (wg_button_pointer(&b_lock, p)) {
+    if (!is_video() && wg_button_pointer(&b_lock, p)) {
         wallpaper(K86_WALLPAPER_LOCK);
         return;
     }
-    if (wg_button_pointer(&b_wall, p)) {
+    if (!is_video() && wg_button_pointer(&b_wall, p)) {
         wallpaper(K86_WALLPAPER_DESKTOP);
         return;
     }
     if (wg_button_pointer(&b_delete, p)) {
         asking = 1;
-        wg_dialog_init(&dialog, "Delete this picture?", "It will be gone for good.", "Delete", WG_BUTTON_DESTRUCTIVE,
-                       0);
+        wg_dialog_init(&dialog, is_video() ? "Delete this video?" : "Delete this picture?", "It will be gone for good.",
+                       "Delete", WG_BUTTON_DESTRUCTIVE, 0);
         layout_viewer();
         dialog.appear = 0;                  /* it fades in, the card rising */
         wg_animate(&dialog.appear, 0, 256, 180, draw_viewer, k86_uptime_ms);
@@ -787,6 +836,11 @@ static void viewer_pointer(const struct wg_pointer *p)
         int dx = p->x - press_x;
         if (dx < -SWIPE || dx > SWIPE)
             step_viewer(dx < 0 ? 1 : -1);   /* a swipe left: the next one */
+        else if (is_video() && dx > -SLOP && dx < SLOP && p->y < b_send.r.y - 12) {
+            struct gfx_rect area = { 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 };
+            video_tap(area, p->x, p->y);    /* a tap: play or pause, or seek on the bar */
+            video_draw(&canvas, area);
+        }
     }
 }
 
