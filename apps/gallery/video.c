@@ -324,7 +324,10 @@ static void feed(void)
         if (k86_audio_write(buf, n) < n)
             break;
     }
-    k86_audio_start();
+    /* Start only with a good part of the ring written (or the end of the sound written): started with a few frames
+     * in, the speaker plays what was left in the ring from before the pause first (the same word over and over). */
+    if (audio_on && (apos >= naud || k86_audio_buffer() - k86_audio_space() >= k86_audio_buffer() / 2))
+        k86_audio_start();
 }
 
 int video_tick(void)
