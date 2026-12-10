@@ -332,6 +332,13 @@ void video_toggle(void)
     }
     if (t_pos >= duration_ms())
         t_pos = 0;
+    int i = (int)((uint64_t)t_pos * rate_n / rate_d / 1000);
+    if (i >= nframes)
+        i = nframes - 1;
+    if (i != cur_idx) {                             /* the first picture before the sound: a slow decode after the sound */
+        const char *why;                            /* has started lets the speaker run dry and loop what's left */
+        decode(i, &why);
+    }
     t_start = k86_uptime_ms() - t_pos;
     playing = 1;
     audio_start(t_pos);
@@ -450,7 +457,7 @@ void video_tap(struct gfx_rect r, int x, int y)
         uint32_t to = (uint32_t)((uint64_t)fx * duration_ms() / (uint32_t)b.w);
         int was = playing;
         if (was)
-            video_pause();
+            pause_with(1);
         t_pos = to;
         int i = (int)((uint64_t)to * rate_n / rate_d / 1000);
         const char *why;
