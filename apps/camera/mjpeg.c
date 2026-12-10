@@ -151,25 +151,34 @@ static int bit_length(int v)
     return n;
 }
 
+/* One 8-point DCT (the matrix cosm applied to in[0], in[is], ...), by folding: the even outputs only need the sums
+ * of mirrored inputs and the odd ones the differences, and the even half folds once more. 22 multiplications
+ * where the plain product takes 64. */
+static inline void dct8(const float *in, int is, float *out, int os)
+{
+    float a0 = in[0], a1 = in[is], a2 = in[2 * is], a3 = in[3 * is], a4 = in[4 * is], a5 = in[5 * is], a6 = in[6 * is], a7 = in[7 * is];
+    float e0 = a0 + a7, e1 = a1 + a6, e2 = a2 + a5, e3 = a3 + a4;
+    float o0 = a0 - a7, o1 = a1 - a6, o2 = a2 - a5, o3 = a3 - a4;
+    float ee0 = e0 + e3, ee1 = e1 + e2, eo0 = e0 - e3, eo1 = e1 - e2;
+    out[0] = cosm[0][0] * (ee0 + ee1);
+    out[4 * os] = cosm[4][0] * (ee0 - ee1);
+    out[2 * os] = cosm[2][0] * eo0 + cosm[2][1] * eo1;
+    out[6 * os] = cosm[6][0] * eo0 + cosm[6][1] * eo1;
+    out[os] = cosm[1][0] * o0 + cosm[1][1] * o1 + cosm[1][2] * o2 + cosm[1][3] * o3;
+    out[3 * os] = cosm[3][0] * o0 + cosm[3][1] * o1 + cosm[3][2] * o2 + cosm[3][3] * o3;
+    out[5 * os] = cosm[5][0] * o0 + cosm[5][1] * o1 + cosm[5][2] * o2 + cosm[5][3] * o3;
+    out[7 * os] = cosm[7][0] * o0 + cosm[7][1] * o1 + cosm[7][2] * o2 + cosm[7][3] * o3;
+}
+
 /* One 8x8 block (levels already minus 128, in blk) into the stream. */
 static int block_out(struct out *o, float *blk, const float *rq, const struct huff *dc, const struct huff *ac, int prev)
 {
     float tmp[64], res[64];
     int q[64];
     for (int y = 0; y < 8; y++)                  /* rows: tmp = blk * C^T */
-        for (int u = 0; u < 8; u++) {
-            float s = 0;
-            for (int x = 0; x < 8; x++)
-                s += blk[y * 8 + x] * cosm[u][x];
-            tmp[y * 8 + u] = s;
-        }
-    for (int v = 0; v < 8; v++)                  /* columns: res = C * tmp */
-        for (int u = 0; u < 8; u++) {
-            float s = 0;
-            for (int y = 0; y < 8; y++)
-                s += cosm[v][y] * tmp[y * 8 + u];
-            res[v * 8 + u] = s;
-        }
+        dct8(blk + y * 8, 1, tmp + y * 8, 1);
+    for (int u = 0; u < 8; u++)                  /* columns: res = C * tmp */
+        dct8(tmp + u, 8, res + u, 8);
     for (int i = 0; i < 64; i++) {
         float f = res[i] * rq[i];
         q[i] = (int)(f < 0 ? f - 0.5f : f + 0.5f);
