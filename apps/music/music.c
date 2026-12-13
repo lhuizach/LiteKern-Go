@@ -160,8 +160,11 @@ static void scan(void)
 /* "Some Song.wav" -> "Some Song" */
 static void title_of(int i, char *out, int max)
 {
-    snprintf(out, (size_t)max, "%s", files[i].name);
-    size_t l = strlen(out);
+    size_t l = strnlen(files[i].name, sizeof(files[i].name) - 1);
+    if (l >= (size_t)max)
+        l = (size_t)max - 1;
+    memcpy(out, files[i].name, l);
+    out[l] = '\0';
     if (l > 4)
         out[l - 4] = '\0';
 }
