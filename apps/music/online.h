@@ -15,6 +15,7 @@ struct online_pick {
     char title[64];
     char artist[40];
     int dur;                            /* seconds */
+    char art[256];                      /* where its picture is, or empty */
 };
 
 /* `music --api ...` and `music --dl ...`: run it from main first. -1: not one of those. */
@@ -38,6 +39,11 @@ int online_wants_keyboard(void);
 int online_take_pick(struct online_pick *out);
 /* The song before / after the one playing (by its id) in the results; 0 at the ends. */
 int online_neighbour(const char *id, int dir, struct online_pick *out);
+
+/* Another song from the results, picked at random; 0 if there's none. */
+int online_random(const char *id, struct online_pick *out);
+/* Starts the helper that downloads a picture from `url` into `file`; its pid, or -1. */
+pid_t online_art(const char *url, const char *file);
 
 /* Starts the helper that downloads song `id` into `file`; its pid, or -1. */
 pid_t online_download(const char *id, const char *file);

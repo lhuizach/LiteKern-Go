@@ -1,40 +1,38 @@
 /* LiteKern Go — Clock: alarms, a timer and a stopwatch (ROADMAP.md phase 3).
  *
- * Three tabs along the bottom of the screen:
- *   Alarm      the time now, then the alarms (a daily time each, with a
- *              switch); a tap on one edits it, + Add alarm makes one. The
- *              editor sets the hour and minute with + and - (held, they keep
- *              going). Kept in Clock/alarms.txt in the home folder.
- *   Timer      typed on a keypad as on phones (digits push in from the
- *              right: 5 is 5 seconds, 500 is 5 minutes), then Start; Pause,
- *              Resume, Cancel.
+ * Drawn with the apps' kit (sdk/ui.h, docs/UI-OVERHAUL-PLAN.md): the bar, then three tabs
+ * under it:
+ *   Alarm      the alarms, a card each (a daily time, its switch); a tap on one edits it,
+ *              Add in the bar makes one. The editor sets the hour and minute with + and -
+ *              (held, they keep going). Kept in Clock/alarms.txt in the home folder.
+ *   Timer      typed on a keypad as on phones (digits push in from the right: 5 is 5
+ *              seconds, 500 is 5 minutes), then Start; Pause, Resume, Cancel.
  *   Stopwatch  Start, Stop, Lap, Reset, and the laps, newest first.
- * When an alarm or the timer goes off, the screen says so (Snooze 5 min or
- * Stop for an alarm) and a notification is posted. There's no sound yet,
- * and alarms only ring while Clock is running (open, or in the app
- * switcher): there are no background services (UI-PLAN.md).
+ * When an alarm or the timer goes off, the screen says so (Snooze 5 min or Stop for an
+ * alarm) and a notification is posted. Alarms only ring while Clock is running (open, or
+ * in the app switcher): there are no background services (UI-PLAN.md).
  * Actions are logged ("user: clock: ...") for the tests. */
 #include "kernel/string.h"
 #include "kernel/text.h"
 #include "kernel/theme.h"
 #include "kernel/widget.h"
 #include "sdk/kern86.h"
+#include "sdk/ui.h"
 
-#define MARGIN 32
-#define TAB_H 120
 #define PILL_H 96
+#define KEY_H 108
 #define MAX_ALARMS 10
 #define MAX_LAPS 99
-#define MAX_BUTTONS 40
+#define SHOWN_LAPS 40                   /* the list holds only so many items: the newest */
 #define REPEAT_DELAY_MS 400
 #define REPEAT_MS 90
 #define SNOOZE_MIN 5
-#define BACK_ID 1
+#define MAX_SPECS 16
 
 enum tab { T_ALARM, T_TIMER, T_STOPWATCH, NTABS };
 static const char *const tab_names[NTABS] = { "Alarm", "Timer", "Stopwatch" };
 
-/* What can be tapped (made again with each drawing). */
+/* What can be tapped. */
 enum {
     B_TAB = 100,                        /* + the tab */
     B_SW_LEFT = 110, B_SW_RIGHT,
@@ -45,20 +43,14 @@ enum {
     B_ADD = 340, B_H_UP, B_H_DOWN, B_M_UP, B_M_DOWN, B_SAVE, B_DELETE,
     B_SNOOZE = 360, B_STOP_RING,
 };
-enum { S_PLAIN, S_ACCENT, S_RED, S_QUIET };
-
-struct button {
-    struct gfx_rect r;
-    int id;
-};
-static struct button buttons[MAX_BUTTONS];
-static int nbuttons, pressed = -1;      /* pressed: an id */
-static uint32_t pressed_ms, repeat_at;
 
 static struct k86_window win;
-static struct gfx_surface canvas;
+static struct gfx_surface whole, canvas;        /* the window; what's under the bar */
+static struct ui_list list;
 static enum tab tab = T_ALARM;
 static uint32_t rate;                   /* the timer's interval now */
+static int hold_id = -1;                /* a + or - held down */
+static uint32_t repeat_at;
 
 /* The stopwatch. */
 static int sw_running;
@@ -139,54 +131,23 @@ static void copy(char *dst, const char *src, int size)
 }
 
 /* Text twice the size of TEXT_LARGE, centred on cx (drawn small, then scaled). */
-static void big_text(const char *s, int cx, int y, uint32_t fg, uint32_t bg)
+static void big_text(struct gfx_surface *s, const char *str, int cx, int y, uint32_t fg, uint32_t bg)
 {
     static uint32_t px[640 * 96];
-    int w = text_width(s, TEXT_LARGE) + 4, h = text_height(TEXT_LARGE);
+    int w = text_width(str, TEXT_LARGE) + 4, h = text_height(TEXT_LARGE);
     if (w > 640)
         w = 640;
     if (h > 96)
         h = 96;
     struct gfx_surface tmp = { px, w, h, w };
     gfx_fill_rect(&tmp, 0, 0, w, h, bg);
-    text_draw(&tmp, 2, 0, s, TEXT_LARGE, fg);
-    gfx_blit_scaled(&canvas, (struct gfx_rect){ cx - w, y, 2 * w, 2 * h }, &tmp, (struct gfx_rect){ 0, 0, w, h }, 255, 0);
+    text_draw(&tmp, 2, 0, str, TEXT_LARGE, fg);
+    gfx_blit_scaled(s, (struct gfx_rect){ cx - w, y, 2 * w, 2 * h }, &tmp, (struct gfx_rect){ 0, 0, w, h }, 255, 0);
 }
 
 static int big_height(void)
 {
     return 2 * text_height(TEXT_LARGE);
-}
-
-/* --- buttons ------------------------------------------------------------------------------ */
-
-static void add(int id, struct gfx_rect r)
-{
-    if (nbuttons < MAX_BUTTONS)
-        buttons[nbuttons++] = (struct button){ r, id };
-}
-
-static void pill(int id, struct gfx_rect r, const char *label, int style, enum text_style st)
-{
-    const struct theme *t = theme_get();
-    uint32_t bg = style == S_ACCENT ? t->accent_bg : style == S_RED ? t->destructive
-                : style == S_QUIET ? t->window_bg : t->button_bg;
-    uint32_t fg = style == S_ACCENT || style == S_RED ? t->accent_fg : t->fg;
-    if (pressed == id)
-        bg = gfx_mix(t->fg, bg, 50);
-    gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, (r.h < r.w ? r.h : r.w) / 2, bg);
-    text_draw(&canvas, r.x + (r.w - text_width(label, st)) / 2, r.y + (r.h - text_height(st)) / 2, label, st, fg);
-    add(id, r);
-}
-
-static int button_at(int x, int y)
-{
-    for (int i = nbuttons - 1; i >= 0; i--) {   /* the last drawn is on top */
-        struct gfx_rect r = buttons[i].r;
-        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
-            return buttons[i].id;
-    }
-    return -1;
 }
 
 static int repeats(int id)
@@ -265,53 +226,179 @@ static void sort_alarms(void)
         }
 }
 
-/* --- drawing ------------------------------------------------------------------------------ */
+/* --- what a page is made of ------------------------------------------------------------------- */
 
-static void draw_tabs(void)
+/* Buttons and keys draw from a table made as the page is built. */
+struct spec {
+    const char *label;
+    int style;                          /* enum ui_pill, or for a key: 0 a card, 1 quiet (its word, no card), 2 on a card */
+};
+static struct spec specs[MAX_SPECS];
+static int nspecs;
+
+static int spec(const char *label, int style)
 {
-    const struct theme *t = theme_get();
-    int y = canvas.h - TAB_H, w = canvas.w / NTABS;
-    gfx_fill_rect(&canvas, 0, y, canvas.w, TAB_H, t->window_bg);
-    /* A rounded bar, with a pill on the current tab. */
-    int bx = 24, by = y + 8, bw = canvas.w - 2 * bx, bh = TAB_H - 28;
-    gfx_fill_round_rect(&canvas, bx, by, bw, bh, bh / 2, t->dialog_bg);
-    for (int i = 0; i < NTABS; i++) {
-        struct gfx_rect r = { i * w, y, w, TAB_H };
-        int sel = (int)tab == i, cw = bw / NTABS;
-        if (sel)
-            gfx_fill_round_rect(&canvas, bx + i * cw + 8, by + 8, cw - 16, bh - 16, (bh - 16) / 2, t->accent_bg);
-        text_draw(&canvas, bx + i * cw + (cw - text_width(tab_names[i], TEXT_BOLD)) / 2,
-                  by + (bh - text_height(TEXT_BOLD)) / 2, tab_names[i], TEXT_BOLD, sel ? 0xffffff : t->fg_dim);
-        add(B_TAB + i, r);
-    }
+    if (nspecs == MAX_SPECS)
+        return MAX_SPECS - 1;
+    specs[nspecs] = (struct spec){ label, style };
+    return nspecs++;
 }
 
-static void draw_stopwatch(void)
+static void draw_pill(struct gfx_surface *s, struct gfx_rect r, int i, int lit)
+{
+    ui_pill_draw(s, r, specs[i].label, (enum ui_pill)specs[i].style, lit);
+}
+
+/* A key of the keypad, or a + or -: a rounded card with its label. */
+static void draw_key(struct gfx_surface *s, struct gfx_rect r, int i, int lit)
 {
     const struct theme *t = theme_get();
-    uint32_t ms = sw_base + (sw_running ? k86_uptime_ms() - sw_started : 0);
-    char text[24];
-    sw_text(text, ms);
-    big_text(text, canvas.w / 2, 120, t->fg, t->window_bg);
-    int y = 120 + big_height() + 60, bw = (canvas.w - 2 * MARGIN - 24) / 2;
-    pill(B_SW_LEFT, (struct gfx_rect){ MARGIN, y, bw, PILL_H }, sw_running ? "Lap" : "Reset", S_PLAIN, TEXT_HEADING);
-    pill(B_SW_RIGHT, (struct gfx_rect){ MARGIN + bw + 24, y, bw, PILL_H }, sw_running ? "Stop" : ms ? "Resume" : "Start",
-         sw_running ? S_RED : S_ACCENT, TEXT_HEADING);
-    y += PILL_H + 40;
-    int rh = text_height(TEXT_BODY) + 28;
-    for (int i = nlaps - 1; i >= 0 && y + rh < canvas.h - TAB_H; i--, y += rh) {
-        char name[16] = "Lap ", time[24];
-        int n = 4;
-        if (i + 1 >= 10)
-            name[n++] = (char)('0' + (i + 1) / 10);
-        name[n++] = (char)('0' + (i + 1) % 10);
-        name[n] = '\0';
-        sw_text(time, laps[i] - (i ? laps[i - 1] : 0));
-        text_draw(&canvas, MARGIN, y + 14, name, TEXT_BODY, t->fg_dim);
-        text_draw(&canvas, canvas.w - MARGIN - text_width(time, TEXT_BODY), y + 14, time, TEXT_BODY, t->fg);
-        gfx_fill_rect(&canvas, MARGIN, y + rh - 1, canvas.w - 2 * MARGIN, 1, gfx_mix(t->fg, t->window_bg, 30));
-    }
+    enum text_style st = specs[i].style == 1 ? TEXT_BOLD : TEXT_LARGE;
+    if (specs[i].style == 2)                /* on a card: a shade up from it */
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h * 3 / 10, lit ? gfx_mix(t->fg, ui_card_colour(), 40) : ui_lit_colour());
+    else if (!specs[i].style)
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h * 3 / 10, lit ? ui_lit_colour() : ui_card_colour());
+    else if (lit)
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h * 3 / 10, ui_lit_colour());
+    text_draw(s, r.x + (r.w - text_width(specs[i].label, st)) / 2, r.y + (r.h - text_height(st)) / 2, specs[i].label,
+              st, specs[i].style == 1 ? t->fg_dim : t->fg);
 }
+
+static void draw_nothing(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)s, (void)r, (void)arg, (void)lit;
+}
+
+static void pill(struct gfx_rect r, int id, const char *label, enum ui_pill style)
+{
+    ui_target(&list, r, id, draw_pill, spec(label, (int)style));
+}
+
+/* Two pills side by side in one row. */
+static void pills2(int id_left, const char *left, enum ui_pill ls, int id_right, const char *right, enum ui_pill rs)
+{
+    struct gfx_rect r = ui_space(&list, PILL_H);
+    int w = (r.w - 24) / 2;
+    pill((struct gfx_rect){ r.x, r.y, w, r.h }, id_left, left, ls);
+    pill((struct gfx_rect){ r.x + w + 24, r.y, r.w - w - 24, r.h }, id_right, right, rs);
+}
+
+/* --- alarms ----------------------------------------------------------------------------------- */
+
+static int alarm_h(void)
+{
+    return 16 + text_height(TEXT_LARGE) + 4 + text_height(TEXT_SMALL) + 16;
+}
+
+static void draw_alarm(struct gfx_surface *s, struct gfx_rect r, int i, int lit)
+{
+    const struct theme *t = theme_get();
+    if (lit)
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, UI_RADIUS, ui_lit_colour());
+    char hm[8];
+    hm_text(hm, alarms[i].h, alarms[i].m);
+    text_draw(s, r.x + UI_PAD, r.y + 16, hm, TEXT_LARGE, alarms[i].on ? t->fg : t->fg_dim);
+    text_draw(s, r.x + UI_PAD, r.y + 16 + text_height(TEXT_LARGE) + 4, alarms[i].on ? "Every day" : "Off", TEXT_SMALL,
+              t->fg_dim);
+    ui_switch(s, r.x + r.w - UI_PAD, r.y + r.h / 2, alarms[i].on);
+}
+
+static char next_text[48];
+
+/* "The next one goes off in 8 h 14 min." */
+static const char *next_alarm(void)
+{
+    if (!have_time)
+        return 0;
+    int best = -1, here = now.hour * 60 + now.minute;
+    for (int i = 0; i < nalarms; i++) {
+        if (!alarms[i].on)
+            continue;
+        int d = (alarms[i].h * 60 + alarms[i].m - here + 1440) % 1440;
+        if (!d)
+            d = 1440;
+        if (best < 0 || d < best)
+            best = d;
+    }
+    if (best < 0)
+        return 0;
+    char *p = next_text;
+    copy(p, "The next one goes off in ", sizeof(next_text));
+    p += strlen(p);
+    if (best >= 60) {
+        if (best / 60 >= 10)
+            *p++ = (char)('0' + best / 600);
+        *p++ = (char)('0' + best / 60 % 10);
+        copy(p, " h ", 4);
+        p += 3;
+    }
+    if (best % 60 >= 10)
+        *p++ = (char)('0' + best % 60 / 10);
+    *p++ = (char)('0' + best % 10);
+    copy(p, " min.", 6);
+    return next_text;
+}
+
+static void build_alarms(void)
+{
+    if (!nalarms)
+        ui_caption(&list, "No alarms yet. Tap Add.");
+    for (int i = 0; i < nalarms; i++) {
+        struct gfx_rect r = ui_block(&list, alarm_h());
+        ui_target(&list, r, B_ALARM + i, draw_alarm, i);
+        ui_target(&list, (struct gfx_rect){ r.x + r.w - 160, r.y, 160, r.h }, B_SWITCH + i, draw_nothing, 0);   /* a big target round the switch */
+        list.y -= 12;                   /* cards closer than the page's usual gap */
+    }
+    const char *next = next_alarm();
+    if (snoozing) {
+        static char line[40];
+        copy(line, "Snoozed until ", sizeof(line));
+        hm_text(line + 14, snooze_h, snooze_m);
+        ui_note(&list, line, 0);
+    }
+    if (next)
+        ui_note(&list, next, 0);
+}
+
+/* --- the editor ------------------------------------------------------------------------------- */
+
+static int pick_h(void)
+{
+    return 20 + text_height(TEXT_BOLD) + 24 + KEY_H + 12 + big_height() + 12 + (KEY_H - 20) + 24;
+}
+
+static void draw_picker(struct gfx_surface *s, struct gfx_rect r, int c, int lit)
+{
+    (void)lit;
+    const struct theme *t = theme_get();
+    static const char *const heads[2] = { "Hour", "Minute" };
+    int v = c ? edit_m : edit_h;
+    text_draw(s, r.x + (r.w - text_width(heads[c], TEXT_BOLD)) / 2, r.y + 20, heads[c], TEXT_BOLD, t->fg_dim);
+    char d[4];
+    two(d, v);
+    big_text(s, d, r.x + r.w / 2, r.y + 20 + text_height(TEXT_BOLD) + 24 + KEY_H + 12, t->fg, ui_card_colour());
+}
+
+static void build_editor(void)
+{
+    struct gfx_rect r = ui_block(&list, pick_h());
+    int cw = (r.w - 3 * UI_PAD) / 2;
+    for (int c = 0; c < 2; c++) {
+        int x = r.x + UI_PAD + c * (cw + UI_PAD);
+        struct gfx_rect col = { x, r.y, cw, pick_h() };
+        ui_target(&list, col, UI_NONE, draw_picker, c);
+        int top = r.y + 20 + text_height(TEXT_BOLD) + 24;
+        ui_target(&list, (struct gfx_rect){ x, top, cw, KEY_H - 20 }, c ? B_M_UP : B_H_UP, draw_key, spec("+", 2));
+        ui_target(&list, (struct gfx_rect){ x, top + KEY_H + 12 + big_height() + 12, cw, KEY_H - 20 },
+                  c ? B_M_DOWN : B_H_DOWN, draw_key, spec(TEXT_MINUS, 2));
+    }
+    struct gfx_rect sv = ui_space(&list, PILL_H);
+    pill(sv, B_SAVE, "Save", UI_PILL_PRIMARY);
+    if (editing < MAX_ALARMS)
+        ui_add(&list, (struct ui_row){ .kind = UI_DANGER, .id = B_DELETE, .label = "Delete alarm" });
+}
+
+/* --- the timer -------------------------------------------------------------------------------- */
 
 /* The typed digits as seconds: "130" is 1 min 30 s. */
 static uint32_t tm_typed_secs(void)
@@ -331,8 +418,10 @@ static uint32_t tm_left_ms(void)
     return tm_state == TM_PAUSED ? tm_left : 0;
 }
 
-static void draw_timer(void)
+/* The timer's card: what's typed ("00h 05m 00s") while it's set, else what's left. */
+static void draw_timer_card(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
 {
+    (void)arg, (void)lit;
     const struct theme *t = theme_get();
     char text[24];
     if (tm_state == TM_SETTING) {
@@ -343,163 +432,142 @@ static void draw_timer(void)
         char *p = text;                     /* "00h 05m 00s" */
         *p++ = d[0], *p++ = d[1], *p++ = 'h', *p++ = ' ', *p++ = d[2], *p++ = d[3], *p++ = 'm', *p++ = ' ';
         *p++ = d[4], *p++ = d[5], *p++ = 's', *p = '\0';
-        text_draw(&canvas, (canvas.w - text_width(text, TEXT_LARGE)) / 2, 60, text, TEXT_LARGE, n ? t->fg : t->fg_dim);
-        int top = 60 + text_height(TEXT_LARGE) + 48, kw = (canvas.w - 2 * MARGIN - 2 * 24) / 3, kh = 120;
+        text_draw(s, r.x + (r.w - text_width(text, TEXT_LARGE)) / 2, r.y + (r.h - text_height(TEXT_LARGE)) / 2, text,
+                  TEXT_LARGE, n ? t->fg : t->fg_dim);
+        return;
+    }
+    int done = tm_state == TM_DONE;
+    hms_text(text, (tm_left_ms() + 999) / 1000);
+    big_text(s, done ? "00:00:00" : text, r.x + r.w / 2, r.y + 32, done ? t->accent : t->fg, ui_card_colour());
+    if (done)
+        text_draw(s, r.x + (r.w - text_width("Time's up", TEXT_HEADING)) / 2, r.y + 32 + big_height() + 16, "Time's up",
+                  TEXT_HEADING, t->fg);
+}
+
+static void build_timer(void)
+{
+    if (tm_state == TM_SETTING) {
+        ui_target(&list, ui_block(&list, 150), UI_NONE, draw_timer_card, 0);
         static const char *const labels[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "Del" };
+        struct gfx_rect pad = ui_space(&list, 4 * KEY_H + 3 * 16);
+        int kw = (pad.w - 2 * 16) / 3;
         for (int k = 0; k < 12; k++) {
             if (k == 9)
                 continue;
-            struct gfx_rect r = { MARGIN + k % 3 * (kw + 24), top + k / 3 * (kh + 20), kw, kh };
+            struct gfx_rect r = { pad.x + k % 3 * (kw + 16), pad.y + k / 3 * (KEY_H + 16), kw, KEY_H };
             int id = k == 11 ? B_DEL : B_DIGIT + (k == 10 ? 0 : k + 1);
-            pill(id, r, labels[k], k == 11 ? S_QUIET : S_PLAIN, k == 11 ? TEXT_BOLD : TEXT_LARGE);
+            ui_target(&list, r, id, draw_key, spec(labels[k], k == 11));
         }
-        int y = top + 4 * (kh + 20) + 12;
-        if (n)
-            pill(B_START, (struct gfx_rect){ MARGIN, y, canvas.w - 2 * MARGIN, PILL_H }, "Start", S_ACCENT, TEXT_HEADING);
+        if (strlen(tm_digits))
+            pill(ui_space(&list, PILL_H), B_START, "Start", UI_PILL_PRIMARY);
         return;
     }
-    uint32_t left = tm_left_ms();
-    hms_text(text, (left + 999) / 1000);
-    int done = tm_state == TM_DONE;
-    big_text(done ? "00:00:00" : text, canvas.w / 2, 200, done ? t->accent_bg : t->fg, t->window_bg);
-    if (done)
-        text_draw(&canvas, (canvas.w - text_width("Time's up", TEXT_HEADING)) / 2, 200 + big_height() + 24,
-                  "Time's up", TEXT_HEADING, t->fg);
-    int y = 200 + big_height() + 120, bw = (canvas.w - 2 * MARGIN - 24) / 2;
-    if (done) {
-        pill(B_DISMISS, (struct gfx_rect){ MARGIN, y, canvas.w - 2 * MARGIN, PILL_H }, "Stop", S_RED, TEXT_HEADING);
+    ui_target(&list, ui_block(&list, 2 * 32 + big_height() + (tm_state == TM_DONE ? 16 + text_height(TEXT_HEADING) : 0)),
+              UI_NONE, draw_timer_card, 0);
+    if (tm_state == TM_DONE)
+        pill(ui_space(&list, PILL_H), B_DISMISS, "Stop", UI_PILL_DANGER);
+    else
+        pills2(B_CANCEL, "Cancel", UI_PILL_SECONDARY, B_PAUSE, tm_state == TM_RUNNING ? "Pause" : "Resume",
+               UI_PILL_PRIMARY);
+}
+
+/* --- the stopwatch ---------------------------------------------------------------------------- */
+
+static void draw_sw_card(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    uint32_t ms = sw_base + (sw_running ? k86_uptime_ms() - sw_started : 0);
+    char text[24];
+    sw_text(text, ms);
+    big_text(s, text, r.x + r.w / 2, r.y + 32, theme_get()->fg, ui_card_colour());
+}
+
+static char lap_names[SHOWN_LAPS][12], lap_times[SHOWN_LAPS][24];
+
+static void build_stopwatch(void)
+{
+    ui_target(&list, ui_block(&list, 2 * 32 + big_height()), UI_NONE, draw_sw_card, 0);
+    uint32_t ms = sw_base + (sw_running ? k86_uptime_ms() - sw_started : 0);
+    pills2(B_SW_LEFT, sw_running ? "Lap" : "Reset", UI_PILL_SECONDARY, B_SW_RIGHT,
+           sw_running ? "Stop" : ms ? "Resume" : "Start", sw_running ? UI_PILL_DANGER : UI_PILL_PRIMARY);
+    int shown = 0;
+    for (int i = nlaps - 1; i >= 0 && shown < SHOWN_LAPS; i--, shown++) {
+        char *name = lap_names[shown];
+        copy(name, "Lap ", 12);
+        int n = 4;
+        if (i + 1 >= 10)
+            name[n++] = (char)('0' + (i + 1) / 10);
+        name[n++] = (char)('0' + (i + 1) % 10);
+        name[n] = '\0';
+        sw_text(lap_times[shown], laps[i] - (i ? laps[i - 1] : 0));
+        ui_add(&list, (struct ui_row){ .kind = UI_VALUE, .id = UI_NONE, .label = name, .value = lap_times[shown], .quiet = 1 });
+    }
+}
+
+/* --- the page ---------------------------------------------------------------------------------- */
+
+static int bar_key = -1;                /* what the bar says now, so it's set again only when that changes */
+
+static void set_bar(void)
+{
+    int key = editing >= 0 ? 1 + (editing == MAX_ALARMS) : tab == T_ALARM && nalarms < MAX_ALARMS ? 3 : 4;
+    if (key == bar_key)
         return;
-    }
-    pill(B_CANCEL, (struct gfx_rect){ MARGIN, y, bw, PILL_H }, "Cancel", S_PLAIN, TEXT_HEADING);
-    pill(B_PAUSE, (struct gfx_rect){ MARGIN + bw + 24, y, bw, PILL_H }, tm_state == TM_RUNNING ? "Pause" : "Resume",
-         S_ACCENT, TEXT_HEADING);
-}
-
-static void draw_switch(struct gfx_rect r, int on)
-{
-    const struct theme *t = theme_get();
-    gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, r.h / 2, on ? t->accent_bg : t->button_bg);
-    gfx_fill_circle(&canvas, on ? r.x + r.w - r.h / 2 : r.x + r.h / 2, r.y + r.h / 2, r.h / 2 - 6, 0xffffff);
-}
-
-static void draw_alarms(void)
-{
-    const struct theme *t = theme_get();
-    int y = 32;
-    if (have_time) {
-        static const char *const days[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-        char hm[8];
-        hm_text(hm, now.hour, now.minute);
-        text_draw(&canvas, MARGIN, y, hm, TEXT_LARGE, t->fg);
-        text_draw(&canvas, MARGIN + text_width(hm, TEXT_LARGE) + 20, y + text_height(TEXT_LARGE) - text_height(TEXT_BODY) - 6,
-                  days[now.weekday % 7], TEXT_BODY, t->fg_dim);
-        y += text_height(TEXT_LARGE) + 32;
-    }
-    int rh = 132;
-    if (!nalarms)
-        text_draw(&canvas, MARGIN, y + 24, "No alarms yet.", TEXT_BODY, t->fg_dim);
-    for (int i = 0; i < nalarms && y + rh < canvas.h - TAB_H - PILL_H - 40; i++, y += rh + 16) {
-        struct gfx_rect r = { MARGIN, y, canvas.w - 2 * MARGIN, rh };
-        gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, 24, pressed == B_ALARM + i ? t->button_active : t->button_bg);
-        add(B_ALARM + i, r);
-        char hm[8];
-        hm_text(hm, alarms[i].h, alarms[i].m);
-        text_draw(&canvas, r.x + 32, r.y + 14, hm, TEXT_LARGE, alarms[i].on ? t->fg : t->fg_dim);
-        text_draw(&canvas, r.x + 32, r.y + 14 + text_height(TEXT_LARGE), alarms[i].on ? "Every day" : "Off", TEXT_SMALL,
-                  t->fg_dim);
-        struct gfx_rect sw = { r.x + r.w - 32 - 104, r.y + (rh - 56) / 2, 104, 56 };
-        draw_switch(sw, alarms[i].on);
-        add(B_SWITCH + i, (struct gfx_rect){ sw.x - 24, r.y, sw.w + 56, rh });    /* a big target round it */
-    }
-    if (snoozing) {
-        char line[40] = "Snoozed until ";
-        hm_text(line + 14, snooze_h, snooze_m);
-        text_draw(&canvas, MARGIN, canvas.h - TAB_H - PILL_H - 40 - text_height(TEXT_BODY) - 12, line, TEXT_BODY, t->fg_dim);
-    }
-    if (nalarms < MAX_ALARMS)
-        pill(B_ADD, (struct gfx_rect){ MARGIN, canvas.h - TAB_H - PILL_H - 24, canvas.w - 2 * MARGIN, PILL_H },
-             "+ Add alarm", S_ACCENT, TEXT_HEADING);
-}
-
-static void draw_editor(void)
-{
-    const struct theme *t = theme_get();
-    int cw = (canvas.w - 2 * MARGIN - 40) / 2, top = 80;
-    static const char *const heads[2] = { "Hour", "Minute" };
-    for (int c = 0; c < 2; c++) {
-        int x = MARGIN + c * (cw + 40), v = c ? edit_m : edit_h;
-        text_draw(&canvas, x + (cw - text_width(heads[c], TEXT_BOLD)) / 2, top, heads[c], TEXT_BOLD, t->fg_dim);
-        pill(c ? B_M_UP : B_H_UP, (struct gfx_rect){ x, top + 60, cw, PILL_H }, "+", S_PLAIN, TEXT_LARGE);
-        char d[4];
-        two(d, v);
-        big_text(d, x + cw / 2, top + 60 + PILL_H + 24, t->fg, t->window_bg);
-        pill(c ? B_M_DOWN : B_H_DOWN, (struct gfx_rect){ x, top + 60 + PILL_H + 48 + big_height(), cw, PILL_H }, "-",
-             S_PLAIN, TEXT_LARGE);
-    }
-    int y = top + 60 + 2 * PILL_H + 48 + big_height() + 80;
-    pill(B_SAVE, (struct gfx_rect){ MARGIN, y, canvas.w - 2 * MARGIN, PILL_H }, "Save", S_ACCENT, TEXT_HEADING);
-    if (editing < MAX_ALARMS)
-        pill(B_DELETE, (struct gfx_rect){ MARGIN, y + PILL_H + 24, canvas.w - 2 * MARGIN, PILL_H }, "Delete alarm", S_QUIET,
-             TEXT_HEADING);
+    bar_key = key;
+    ui_bar_set(editing < 0 ? "Clock" : editing == MAX_ALARMS ? "New Alarm" : "Edit Alarm", editing >= 0);
+    if (key == 3)
+        ui_bar_action("Add");
 }
 
 static void draw_ringing(void)
 {
     const struct theme *t = theme_get();
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->accent_bg);
+    gfx_fill_rect(&whole, 0, 0, whole.w, whole.h, t->accent_bg);
     char hm[8];
     if (ringing == 1)
         hm_text(hm, ring_h, ring_m);
     else
         copy(hm, "00:00", sizeof(hm));
     const char *what = ringing == 1 ? "Alarm" : "Time's up";
-    text_draw(&canvas, (canvas.w - text_width(what, TEXT_HEADING)) / 2, 200, what, TEXT_HEADING, t->accent_fg);
-    big_text(hm, canvas.w / 2, 280, t->accent_fg, t->accent_bg);
-    int y = canvas.h - 2 * PILL_H - 120;
+    text_draw(&whole, (whole.w - text_width(what, TEXT_HEADING)) / 2, 200, what, TEXT_HEADING, t->accent_fg);
+    big_text(&whole, hm, whole.w / 2, 280, t->accent_fg, t->accent_bg);
+    int y = whole.h - 2 * PILL_H - 120;
     if (ringing == 1)
-        pill(B_SNOOZE, (struct gfx_rect){ MARGIN, y, canvas.w - 2 * MARGIN, PILL_H }, "Snooze 5 min", S_PLAIN, TEXT_HEADING);
-    pill(B_STOP_RING, (struct gfx_rect){ MARGIN, y + PILL_H + 32, canvas.w - 2 * MARGIN, PILL_H }, "Stop", S_RED,
-         TEXT_HEADING);
-}
-
-static void header(void)
-{
-    struct k86_header h;
-    memset(&h, 0, sizeof(h));
-    copy(h.title, ringing ? "Clock" : editing >= 0 ? (editing == MAX_ALARMS ? "New Alarm" : "Edit Alarm") : "Clock",
-         sizeof(h.title));
-    if (editing >= 0 && !ringing) {
-        h.nbuttons = 1;
-        h.buttons[0].icon = 1;              /* back */
-        h.buttons[0].id = BACK_ID;
-    }
-    k86_header(&h);
+        ui_pill_draw(&whole, (struct gfx_rect){ UI_SIDE, y, whole.w - 2 * UI_SIDE, PILL_H }, "Snooze 5 min",
+                     UI_PILL_SECONDARY, 0);
+    ui_pill_draw(&whole, (struct gfx_rect){ UI_SIDE, y + PILL_H + 32, whole.w - 2 * UI_SIDE, PILL_H }, "Stop",
+                 UI_PILL_DANGER, 0);
+    k86_present(0, 0, whole.w, whole.h);
 }
 
 static void draw(void)
 {
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, theme_get()->window_bg);
-    nbuttons = 0;
     if (ringing) {
         draw_ringing();
-    } else if (editing >= 0) {
-        draw_editor();
-    } else {
-        if (tab == T_ALARM)
-            draw_alarms();
-        else if (tab == T_TIMER)
-            draw_timer();
-        else
-            draw_stopwatch();
-        draw_tabs();
+        return;
     }
-    k86_present(0, 0, canvas.w, canvas.h);
+    set_bar();
+    ui_clear(&list, canvas.w);
+    nspecs = 0;
+    if (editing >= 0) {
+        build_editor();
+    } else {
+        ui_tabs(&list, tab_names, NTABS, (int)tab, B_TAB);
+        if (tab == T_ALARM)
+            build_alarms();
+        else if (tab == T_TIMER)
+            build_timer();
+        else
+            build_stopwatch();
+    }
+    ui_draw(&list, &canvas);
+    ui_present_page(0);
 }
 
 /* Fast while something counts, held or flashes; once a second for the alarms. */
 static void set_rate(void)
 {
-    uint32_t want = sw_running || tm_state == TM_RUNNING || (pressed >= 0 && repeats(pressed)) ? 40 : 1000;
+    uint32_t want = ui_gliding(&list) ? 16 : sw_running || tm_state == TM_RUNNING || hold_id >= 0 ? 40 : 1000;
     if (want != rate) {
         rate = want;
         k86_timer_set(rate);
@@ -514,14 +582,13 @@ static void ring(int what, int h, int m)
     ring_h = h;
     ring_m = m;
     editing = -1;
-    pressed = -1;
+    hold_id = -1;
     char hm[8];
     hm_text(hm, h, m);
     k86_logf("clock: %s", what == 1 ? "alarm rings" : "timer done");
     if (what == 1)
         k86_logf("clock: alarm %s", hm);
     k86_notify(what == 1 ? "Alarm" : "Timer", what == 1 ? hm : "Time's up");
-    header();
 }
 
 static void check_alarms(void)
@@ -557,13 +624,13 @@ static void edit(int i)
         edit_m = alarms[i].m;
     }
     k86_logf("clock: %s alarm", i == MAX_ALARMS ? "new" : "edit");
-    header();
+    ui_reset(&list);
 }
 
 static void stop_editing(void)
 {
     editing = -1;
-    header();
+    ui_reset(&list);
 }
 
 static void step(int id)
@@ -583,6 +650,7 @@ static void act(int id)
     char text[24];
     if (id >= B_TAB && id < B_TAB + NTABS) {
         tab = (enum tab)(id - B_TAB);
+        ui_reset(&list);
         k86_logf("clock: tab %s", tab_names[tab]);
     } else if (id == B_SW_RIGHT) {
         if (sw_running) {
@@ -622,6 +690,7 @@ static void act(int id)
         tm_state = TM_RUNNING;
         hms_text(text, secs);
         k86_logf("clock: timer start %s", text);
+        ui_reset(&list);
     } else if (id == B_PAUSE) {
         if (tm_state == TM_RUNNING) {
             tm_left = tm_left_ms();
@@ -633,6 +702,7 @@ static void act(int id)
         k86_logf("clock: timer %s", tm_state == TM_RUNNING ? "resume" : "pause");
     } else if (id == B_CANCEL || id == B_DISMISS) {
         tm_state = TM_SETTING;
+        ui_reset(&list);
         k86_log(id == B_CANCEL ? "clock: timer cancel" : "clock: timer stop");
     } else if (id >= B_ALARM && id < B_ALARM + MAX_ALARMS) {
         edit(id - B_ALARM);
@@ -674,40 +744,66 @@ static void act(int id)
         ringing = 0;
         hm_text(text, snooze_h, snooze_m);
         k86_logf("clock: snooze until %s", text);
-        header();
     } else if (id == B_STOP_RING) {
         if (ringing == 2)
             tm_state = TM_SETTING;
         ringing = 0;
         k86_log("clock: alarm stopped");
-        header();
     }
 }
 
 /* --- events ------------------------------------------------------------------------------------ */
 
-static void pointer(const struct k86_event *ev)
+/* The ringing screen's two buttons: the same places draw_ringing puts them. */
+static void ring_pointer(const struct k86_event *ev)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
-    if (p.down) {
-        pressed = button_at(p.x, p.y);
-        pressed_ms = k86_uptime_ms();
-        repeat_at = pressed_ms + REPEAT_DELAY_MS;
-        if (repeats(pressed))
-            step(pressed);                  /* at once, then it repeats while held */
-        set_rate();
-        if (pressed >= 0)
-            draw();
+    if (!p.up)
+        return;
+    int y = whole.h - 2 * PILL_H - 120;
+    if (ringing == 1 && p.y >= y && p.y < y + PILL_H)
+        act(B_SNOOZE);
+    else if (p.y >= y + PILL_H + 32 && p.y < y + 2 * PILL_H + 32)
+        act(B_STOP_RING);
+    else
+        return;
+    set_rate();
+    draw();
+}
+
+static void pointer(struct k86_event *ev)
+{
+    if (ringing) {
+        ring_pointer(ev);
         return;
     }
-    if (!p.up || pressed < 0)
+    enum ui_tapped tapped;
+    if (ui_bar_pointer(ev, &tapped)) {
+        if (tapped == UI_TAPPED_BACK && editing >= 0)
+            stop_editing();
+        else if (tapped == UI_TAPPED_ACTION)
+            act(B_ADD);
+        else
+            return;
+        set_rate();
+        draw();
         return;
-    int was = pressed;
-    pressed = -1;
+    }
+    struct wg_pointer p = wg_pointer_make(ev->x, ev->y - UI_BAR_H, ev->buttons, ev->changed, ev->time_ms);
+    ev->y -= UI_BAR_H;
+    int id = ui_pointer(&list, ev);
+    if (p.down && list.pressed != UI_NONE && repeats(list.item[list.pressed].row.id)) {
+        hold_id = list.item[list.pressed].row.id;
+        step(hold_id);                      /* at once, then it repeats while held */
+        repeat_at = k86_uptime_ms() + REPEAT_DELAY_MS;
+    }
+    if (!p.held)
+        hold_id = -1;
+    if (id != UI_NONE && !repeats(id))
+        act(id);
     set_rate();
-    if (was == button_at(p.x, p.y) && !repeats(was))
-        act(was);
-    draw();
+    if (id != UI_NONE || list.dirty || ui_gliding(&list) || hold_id >= 0)
+        draw();
 }
 
 static void key(const struct key_event *k)
@@ -752,29 +848,42 @@ static void tick(void)
         ring(2, 0, 0);
     }
     uint32_t t = k86_uptime_ms();
-    if (pressed >= 0 && repeats(pressed) && (int32_t)(t - repeat_at) >= 0) {
-        step(pressed);
+    if (hold_id >= 0 && (int32_t)(t - repeat_at) >= 0) {
+        step(hold_id);
         repeat_at = t + REPEAT_MS;
     }
+    int gliding = ui_gliding(&list);
+    if (gliding)
+        ui_tick(&list, t);
     set_rate();
-    int moving = sw_running || tm_state == TM_RUNNING || (pressed >= 0 && repeats(pressed));
+    int moving = sw_running || tm_state == TM_RUNNING || hold_id >= 0 || gliding;
     if (moving || ringing || (tab == T_ALARM && now.minute != before))
         draw();
+}
+
+static void resize(int w, int h)
+{
+    whole.w = w;
+    whole.h = h;
+    ui_bind(&whole);
+    canvas = ui_body();
+    bar_key = -1;
 }
 
 int main(void)
 {
     if (k86_window_open(&win))
         return 1;
-    canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
-    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
+    whole = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar of the shell's: ui.c draws ours */
+    resize(win.w, win.h);
     home_vol = k86_home(home_dir);
     if (home_vol < 0)
         home_vol = -1;
     read_time();
     load_alarms();
     sort_alarms();
-    header();
+    ui_reset(&list);
     set_rate();
     draw();
     k86_log("clock: open");
@@ -787,14 +896,13 @@ int main(void)
         case K86_EVENT_POINTER: pointer(&ev); break;
         case K86_EVENT_KEY:     key(&ev.key); break;
         case K86_EVENT_TIMER:   tick(); break;
-        case K86_EVENT_HEADER:
-            if (ev.id == BACK_ID) {
-                stop_editing();
+        case K86_EVENT_SCROLL:
+            ui_wheel(&list, ev.id);
+            if (list.dirty)
                 draw();
-            }
             break;
         case K86_EVENT_THEME:   draw(); break;
-        case K86_EVENT_RESIZE:  canvas.w = ev.x; canvas.h = ev.y; draw(); break;
+        case K86_EVENT_RESIZE:  resize(ev.x, ev.y); draw(); break;
         case K86_EVENT_CLOSE:   return 0;
         default:                break;
         }

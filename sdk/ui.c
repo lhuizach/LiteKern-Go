@@ -197,8 +197,9 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
         gfx_fill_round_rect(s, x, by, fw > 12 ? fw : 12, 12, 6, t->accent_bg);
     }
     if (row->icon_px) {
+        int side = row->icon_side ? row->icon_side : K86_ICON;
         gfx_blit_alpha_scaled(s, (struct gfx_rect){ x, cy - UI_ICON_SIZE / 2, UI_ICON_SIZE, UI_ICON_SIZE }, row->icon_px,
-                              K86_ICON, K86_ICON, K86_ICON, 255);
+                              side, side, side, 255);
         x += UI_ICON_SIZE + 24;
     } else if (row->icon != UI_ICON_NONE) {
         ui_icon_draw(s, row->icon, x, cy - UI_ICON_SIZE / 2);
@@ -251,6 +252,97 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
             vw = room;
         if (vw > 0)
             text_draw_fit(s, right - vw, ty, row->value, vw, TEXT_BODY, t->fg_dim);
+    }
+}
+
+/* --- tabs and buttons ---------------------------------------------------------------------- */
+
+static const char *const *tab_names;
+static int tab_selected;
+
+static void draw_tabs_back(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h / 2, ui_card_colour());
+}
+
+static void draw_tab(struct gfx_surface *s, struct gfx_rect r, int i, int lit)
+{
+    const struct theme *t = theme_get();
+    int on = tab_selected == i;
+    if (on || lit)
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h / 2, on ? t->accent_bg : ui_lit_colour());
+    text_draw_fit(s, r.x + (r.w - text_width(tab_names[i], TEXT_BOLD)) / 2, r.y + (r.h - text_height(TEXT_BOLD)) / 2,
+                  tab_names[i], r.w, TEXT_BOLD, on ? t->accent_fg : t->fg);
+}
+
+void ui_tabs(struct ui_list *l, const char *const *names, int n, int selected, int id_base)
+{
+    tab_names = names;
+    tab_selected = selected;
+    struct gfx_rect bar = ui_space(l, UI_TABS_H);
+    ui_target(l, bar, UI_NONE, draw_tabs_back, 0);
+    for (int i = 0; i < n; i++)
+        ui_target(l, (struct gfx_rect){ bar.x + 6 + i * (bar.w - 12) / n, bar.y + 6, (bar.w - 12) / n, bar.h - 12 },
+                  id_base + i, draw_tab, i);
+}
+
+void ui_pill_draw(struct gfx_surface *s, struct gfx_rect r, const char *label, enum ui_pill style, int lit)
+{
+    const struct theme *t = theme_get();
+    uint32_t bg = style == UI_PILL_PRIMARY ? t->accent_bg : style == UI_PILL_DANGER ? t->destructive : ui_card_colour();
+    uint32_t fg = style == UI_PILL_SECONDARY ? t->fg : t->accent_fg;
+    if (lit)
+        bg = style == UI_PILL_SECONDARY ? ui_lit_colour() : gfx_mix(t->fg, bg, 50);
+    gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, r.h / 2, bg);
+    text_draw(s, r.x + (r.w - text_width(label, TEXT_HEADING)) / 2, r.y + (r.h - text_height(TEXT_HEADING)) / 2, label,
+              TEXT_HEADING, fg);
+}
+
+/* A triangle pointing right (dir 1) or left (dir -1), h tall, its tip at x + dir * w. */
+static void triangle(struct gfx_surface *s, int x, int cy, int w, int h, int dir, uint32_t c)
+{
+    for (int i = 0; i < h; i++) {
+        int yy = cy - h / 2 + i, d = i < h / 2 ? i : h - 1 - i;        /* how far from the top or bottom edge */
+        int len = 1 + w * 2 * d / h;
+        if (dir > 0)
+            gfx_fill_rect(s, x, yy, len, 1, c);
+        else
+            gfx_fill_rect(s, x - len + 1, yy, len, 1, c);
+    }
+}
+
+void ui_round_button(struct gfx_surface *s, int cx, int cy, int d, enum ui_glyph glyph, int primary, int lit)
+{
+    const struct theme *t = theme_get();
+    uint32_t bg = primary ? t->accent_bg : t->light ? 0xdededf : 0x44444a;
+    uint32_t fg = primary ? t->accent_fg : t->fg;
+    if (lit)
+        bg = gfx_mix(t->fg, bg, 40);
+    ui_disc(s, cx, cy, d / 2, bg);
+    ui_glyph_draw(s, cx, cy, d, glyph, fg);
+}
+
+void ui_glyph_draw(struct gfx_surface *s, int cx, int cy, int d, enum ui_glyph glyph, uint32_t fg)
+{
+    int g = d * 3 / 10;                 /* the symbol's half height */
+    int bar = g / 3 + 2;                /* previous and next: a bar and a triangle, 2 g across together */
+    switch (glyph) {
+    case UI_GLYPH_PLAY:
+        triangle(s, cx - g / 2, cy, g * 3 / 2, 2 * g, 1, fg);
+        break;
+    case UI_GLYPH_PAUSE:
+        gfx_fill_rect(s, cx - g * 2 / 3 - g / 3, cy - g, g * 2 / 3, 2 * g, fg);
+        gfx_fill_rect(s, cx + g / 3, cy - g, g * 2 / 3, 2 * g, fg);
+        break;
+    case UI_GLYPH_PREV:
+        gfx_fill_rect(s, cx - g, cy - g, bar, 2 * g, fg);
+        triangle(s, cx + g - 1, cy, 2 * g - bar - 2, 2 * g, -1, fg);
+        break;
+    case UI_GLYPH_NEXT:
+        gfx_fill_rect(s, cx + g - bar, cy - g, bar, 2 * g, fg);
+        triangle(s, cx - g, cy, 2 * g - bar - 2, 2 * g, 1, fg);
+        break;
     }
 }
 

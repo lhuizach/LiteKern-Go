@@ -302,9 +302,9 @@ check "Calculator runs as a Linux process: keys in, its window drawn" \
     '^screen: has ffffff in 330,60,700,480: yes$' \
     '!crashed|stopped|PANIC'
 
-# Clock (the 4th icon): its tabs along the bottom (y 1220: Alarm 120, Timer
-# 360, Stopwatch 600). The timer: 5 typed (5 s), Enter starts it; it goes off.
-path; open_app "Clock"; go 360 1220; click; add sleep:0.5 5 ret sleep:6.5
+# Clock (the 4th icon): its tabs under the bar (y 208: Alarm 140, Timer
+# 360, Stopwatch 580). The timer: 5 typed (5 s), Enter starts it; it goes off.
+path; open_app "Clock"; go 360 208; click; add sleep:0.5 5 ret sleep:6.5
 run $SHELL_BIN build-linux/test/disk.img "$P" --keyboard qwerty
 check "Clock: the timer counts down and goes off, with a notification" \
     '^user: clock: tab Timer$' \
@@ -313,9 +313,9 @@ check "Clock: the timer counts down and goes off, with a notification" \
     '^notify: Clock: Timer$' \
     '!crashed|stopped|PANIC'
 
-# The stopwatch: Start (524,440), a lap (196,440), Stop, Reset.
-path; open_app "Clock"; go 600 1220; click; add sleep:0.5; go 524 440; click; add sleep:1.2; go 196 440; click
-add sleep:0.3; go 524 440; click; add sleep:0.3; go 196 440; click; add sleep:0.3
+# The stopwatch: Start (534,568), a lap (186,568), Stop, Reset.
+path; open_app "Clock"; go 580 208; click; add sleep:0.5; go 534 568; click; add sleep:1.2; go 186 568; click
+add sleep:0.3; go 534 568; click; add sleep:0.3; go 186 568; click; add sleep:0.3
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "Clock: the stopwatch's Start, Lap, Stop and Reset" \
     '^user: clock: stopwatch start$' \
@@ -323,17 +323,17 @@ check "Clock: the stopwatch's Start, Lap, Stop and Reset" \
     '^user: clock: stopwatch stop$' \
     '^user: clock: stopwatch reset$'
 
-# An alarm: + Add alarm (360,1088), the hour's + (186,244: an hour from now, so it can't ring during the test), Save (360,812):
+# An alarm: Add in the bar (644,111), the hour's + (198,297: an hour from now, so it can't ring during the test), Save (360,728):
 # saved in Clock/alarms.txt. After a restart it's still there; its switch
-# (604,264) turns it off.
+# (624,345) turns it off.
 cp build/litekernx.img build-linux/test/clock.img
-path; open_app "Clock"; go 360 1088; click; add sleep:0.5; go 186 244; click; go 360 720; click; add sleep:0.5
+path; open_app "Clock"; go 644 111; click; add sleep:0.5; go 198 297; click; go 360 728; click; add sleep:0.5
 run $SHELL_BIN build-linux/test/clock.img "$P"
 check "Clock: an alarm made and saved" \
     '^user: clock: new alarm$' \
     '^user: clock: alarm set [0-9]{2}:[0-9]{2}$' \
     '^user: clock: alarms saved \(1\): done$'
-path; open_app "Clock"; go 604 264; click; add sleep:0.5
+path; open_app "Clock"; go 624 345; click; add sleep:0.5
 run $SHELL_BIN build-linux/test/clock.img "$P"
 check "Clock: the alarm kept across a restart; its switch turns it off" \
     '^user: clock: 1 alarm$' \

@@ -5,6 +5,9 @@
 #   bash tools/push-music.sh song.wav "another song.mp3" ...
 #   bash tools/push-music.sh ~/Music/album/*
 #
+# An MP3's own cover picture is shown. For a song without one, send a .jpg or .png of the same name
+# (or cover.jpg for them all).
+#
 # The Music app plays WAV and MP3 as they are. Anything else (FLAC, M4A, ...) is turned into 16 bit stereo
 # 48 kHz WAV first, which needs ffmpeg on this PC (apt install ffmpeg in WSL). No admin on the phone.
 # Songs stay across restarts (they're in the extras area, not the system).
@@ -19,7 +22,7 @@ for f in "$@"; do
     [ -f "$f" ] || { echo "skip (not a file): $f" >&2; continue; }
     base=$(basename "$f"); ext=${base##*.}; ext=${ext,,}; stem=${base%.*}
     case "$ext" in
-        wav|mp3) src=$f; out="$stem.$ext" ;;
+        wav|mp3|jpg|jpeg|png) src=$f; out="$stem.$ext" ;;     # a picture: the cover of the song with its name
         *)
             command -v ffmpeg >/dev/null || { echo "skip (needs ffmpeg to convert): $f" >&2; continue; }
             ffmpeg -loglevel error -y -i "$f" -ac 2 -ar 48000 -c:a pcm_s16le "$tmp/$stem.wav"

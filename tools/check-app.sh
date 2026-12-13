@@ -34,5 +34,5 @@ if grep -qE "crashed|stopped|PANIC|Segmentation" <<<"$out"; then
 else
     echo "PASS  nothing crashed"
 fi
-grep -E "^user: $name:" <<<"$out" | head -5 | sed 's/^/      /'
+grep -E "^user: $name:" <<<"$out" | head -5 | sed 's/^/      /' || true   # an app may log nothing
 [ "$fail" = 0 ] && echo "check: ok" || { echo "check: FAILED"; exit 1; }

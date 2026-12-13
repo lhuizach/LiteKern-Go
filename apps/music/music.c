@@ -1,6 +1,8 @@
 /* Music: plays the .wav and .mp3 files in the music folder, /extras/music on the phone (the big storage
  * area; copy files there over ssh for now). A list of tracks, and below it the player: the title,
  * the time, a bar to tap or drag to seek, Previous / Play-Pause / Next. The next track starts by itself.
+ * A tap on the player opens the whole-screen one: the song's picture, shuffle and repeat (swipe down or
+ * Back to leave; swipe the picture sideways for the next song). Pictures: art.h.
  *
  * The sound goes out through sdk/audio.h (the loudspeaker, or the headphones when they're in),
  * at the volume of the volume keys. It keeps playing when you go to another app.
@@ -24,6 +26,8 @@
 #include "kernel/widget.h"
 #include "sdk/audio.h"
 #include "sdk/kern86.h"
+#include "sdk/ui.h"
+#include "apps/music/art.h"
 #include "apps/music/mp3dec.h"
 #include "apps/music/online.h"
 
@@ -32,10 +36,11 @@
 #define RBUF_FRAMES 8192                        /* source frames read from the file at a time */
 #define OUT_RATE 48000
 #define CHUNK 1024                              /* frames made at a time */
-#define PLAYER_H 300                            /* the player's panel, at the bottom */
+#define CARD_H 340                              /* the player's card, at the bottom */
+#define PLAYER_H (CARD_H + 48)                  /* and the room round it */
 
 static struct k86_window win;
-static struct gfx_surface canvas;
+static struct gfx_surface whole, canvas;        /* the window; what's under the bar */
 static const char *folder = MUSIC_DIR;
 
 struct track {
@@ -47,7 +52,6 @@ static struct track files[MAX_TRACKS + 1];      /* the last is the song that's s
 #define STREAM_FILE "/dev/shm/lkx-music-stream.mp3"          /* the .wav files, sorted */
 static int ntracks;
 static int view;                                /* 0: the files, 1: the Online tab */
-static struct wg_button b_tab_lib, b_tab_online;
 static pid_t dl_pid;                            /* the helper downloading the streaming song, or 0 */
 static int stream_state;                        /* 0 none, 1 getting the first part, 2 playing it */
 static int stream_done, stream_stalled, stream_final;
@@ -56,8 +60,26 @@ static struct online_pick stream_pick;
 static int mp3_starved;                         /* the next part of the streaming song hasn't come yet */
 static int mp3_kbps;
 static void stream_kill(void);
-static struct wg_list list;
-static struct wg_button b_prev, b_play, b_next, b_refresh;
+
+/* Pictures: a small one for each song's row, and the big one for the whole-screen player. */
+#define THUMB 72
+#define ART_MAX 624
+#define ART_FILE "/dev/shm/lkx-music-art"                /* a streaming song's picture */
+static uint32_t thumbs[MAX_TRACKS + 1][THUMB * THUMB];   /* the last is the streaming song's */
+static int thumb_next;                          /* songs before this have their real picture and artist */
+static uint32_t big[ART_MAX * ART_MAX];
+static int big_side, big_for = -1;              /* what `big` holds (-1: load it again) */
+static uint32_t big_tint;
+static struct art_tags now_tags;                /* the loaded song's artist and album */
+static pid_t art_pid;                           /* the helper downloading a picture */
+static int full;                                /* the whole-screen player is open */
+static int shuffle, repeat = 1;                 /* repeat: 0 off, 1 all, 2 this one */
+static int history[32], nhistory;               /* what shuffle played before, for Previous */
+static int run_count;                           /* songs shuffle has played, for repeat off */
+static struct ui_list page_list;                /* the tabs, and the library under them */
+static int page_h;                              /* the page above the player */
+static int selected = -1;                       /* the song last picked in the library */
+static char titles[MAX_TRACKS][K86_NAME_MAX], sizes[MAX_TRACKS][16], artists[MAX_TRACKS][64];
 
 /* The track that's loaded (-1: none) and where it is. */
 static int cur = -1;
@@ -78,6 +100,13 @@ static int ends_audio(const char *n)
 {
     size_t l = strlen(n);
     return l > 4 && (!strcasecmp(n + l - 4, ".wav") || !strcasecmp(n + l - 4, ".mp3"));
+}
+
+static void title_of(int i, char *out, int max);
+
+static void song_path(int i, char *out, int max)
+{
+    snprintf(out, (size_t)max, "%s/%s", folder, files[i].name);
 }
 
 static void scan(void)
@@ -115,8 +144,17 @@ static void scan(void)
         fp = 0;
     }
     cur = -1;
+    selected = -1;
     playing = draining = 0;
-    wg_list_set_count(&list, ntracks);
+    for (int i = 0; i < ntracks; i++) {         /* what the rows say */
+        title_of(i, titles[i], K86_NAME_MAX);
+        snprintf(sizes[i], sizeof(sizes[i]), "%u MB", (unsigned)((files[i].size + 524288) / 1048576));
+        art_placeholder(titles[i], thumbs[i], THUMB);
+        artists[i][0] = '\0';
+    }
+    thumb_next = 0;                             /* the real pictures come one a tick */
+    big_for = -1;
+    nhistory = 0;
 }
 
 /* "Some Song.wav" -> "Some Song" */
@@ -126,17 +164,6 @@ static void title_of(int i, char *out, int max)
     size_t l = strlen(out);
     if (l > 4)
         out[l - 4] = '\0';
-}
-
-static void row(void *ctx, int i, struct wg_row *out)
-{
-    static char name[K86_NAME_MAX], detail[16];
-    (void)ctx;
-    title_of(i, name, sizeof(name));
-    snprintf(detail, sizeof(detail), "%u MB", (unsigned)((files[i].size + 524288) / 1048576));
-    out->name = name;
-    out->detail = detail;
-    out->icon = i == cur && playing ? WG_ICON_FILE : WG_ICON_NONE;
 }
 
 /* --- a WAV file ------------------------------------------------------------------------------- */
@@ -449,6 +476,10 @@ static int load(int i)
     }
     note[0] = '\0';
     rb_count = 0;
+    if (i == STREAM_SLOT)
+        now_tags.artist[0] = now_tags.album[0] = '\0';
+    else
+        art_read_tags(path, &now_tags);
     cur = i;
     pos = 0;
     step = ((uint64_t)src_rate << 32) / OUT_RATE;
@@ -488,7 +519,8 @@ static void set_timer(void)
 {
     publish();
     /* Idle it still wakes now and then, to take a command from the widget. */
-    int ms = playing || mic_state ? 40 : wg_list_gliding(&list) ? 16 : (stream_state == 1 || stream_stalled || (view == 1 && online_busy())) ? 100 : 300;
+    int ms = playing || mic_state ? 40 : ui_gliding(&page_list) || thumb_next < ntracks ? 16
+             : (stream_state == 1 || stream_stalled || art_pid > 0 || (view == 1 && online_busy())) ? 100 : 300;
     k86_timer_set((uint32_t)ms);
 }
 
@@ -511,7 +543,7 @@ static void start(int i)
     k86_audio_flush();
     playing = 1;
     if (i != STREAM_SLOT)
-        wg_list_select(&list, i);
+        selected = i;
     k86_logf("music: playing %s (%u Hz, %d ch, %d bit)", files[i].name, (unsigned)src_rate, src_channels, src_bits);
     set_timer();
 }
@@ -520,7 +552,7 @@ static void pause_play(void)
 {
     if (cur < 0) {
         if (ntracks)
-            start(list.selected >= 0 ? list.selected : 0);
+            start(selected >= 0 ? selected : 0);
         return;
     }
     if (playing) {                              /* back to where it's heard, and stop at once */
@@ -537,23 +569,60 @@ static void pause_play(void)
 
 static void stream_begin(const struct online_pick *pk);
 
+static void halt(void)                          /* the end: stopped, at the start */
+{
+    stop_sound();
+    pos = 0;
+}
+
 static void go_next(int dir)
 {
-    if (cur == STREAM_SLOT) {           /* the song before or after in the Online results */
+    if (cur == STREAM_SLOT) {           /* another song in the Online results */
         struct online_pick pk;
-        if (online_neighbour(stream_pick.id, dir, &pk)) {
+        if (shuffle ? online_random(stream_pick.id, &pk) : online_neighbour(stream_pick.id, dir, &pk))
             stream_begin(&pk);
-        } else {
-            playing = 0;
-            pos = 0;
-            stop_sound();
-        }
+        else
+            halt();
         return;
     }
     if (!ntracks)
         return;
     int i = cur < 0 ? 0 : (cur + dir + ntracks) % ntracks;
+    if (shuffle && ntracks > 1) {
+        if (dir < 0 && nhistory) {
+            i = history[--nhistory];
+        } else {
+            if (nhistory == 32)
+                memmove(history, history + 1, sizeof(history[0]) * (size_t)--nhistory);
+            if (cur >= 0)
+                history[nhistory++] = cur;
+            i = rand() % (ntracks - 1);
+            if (i >= cur && cur >= 0)
+                i++;
+            run_count++;
+        }
+    }
     start(i);
+}
+
+/* A song played to its end. */
+static void song_ended(void)
+{
+    if (repeat == 2) {
+        stream_final = 0;
+        start(cur);
+    } else if (cur == STREAM_SLOT) {
+        go_next(1);
+    } else if (!repeat && (shuffle ? run_count >= ntracks - 1 : cur >= ntracks - 1)) {
+        run_count = 0;
+        halt();
+    } else if (ntracks > 1) {
+        go_next(1);
+    } else if (repeat) {
+        start(cur);
+    } else {
+        halt();
+    }
 }
 
 static void seek_to(int x, int x0, int w)
@@ -616,7 +685,6 @@ static int16_t mic_buf[MIC_RATE * MIC_SECS];
 static int mic_state;                           /* 0 idle, 1 recording, 2 playing it back */
 static int mic_len, mic_pos, mic_peak, mic_gain;
 static uint32_t mic_t0;
-static struct wg_button b_mic;
 
 static void mic_stop_now(void);
 
@@ -722,31 +790,53 @@ static void mic_tick(void)
 
 /* --- drawing ---------------------------------------------------------------------------------- */
 
+static struct gfx_rect card_rect(void)
+{
+    return (struct gfx_rect){ UI_SIDE, canvas.h - 24 - CARD_H, canvas.w - 2 * UI_SIDE, CARD_H };
+}
+
+/* The seek bar: the slider's track in the player's card. */
 static struct gfx_rect bar_rect(void)
 {
-    return (struct gfx_rect){ 36, canvas.h - PLAYER_H + 112, canvas.w - 72, 16 };
+    struct gfx_rect c = card_rect();
+    return (struct gfx_rect){ c.x + 36, c.y + 122 - 7, c.w - 72, 14 };
 }
+
+/* Previous, play and pause, next: round buttons along the foot of the card. */
+static const int btn_d[3] = { 88, 112, 88 };
+static int btn_x(int i)
+{
+    struct gfx_rect c = card_rect();
+    return c.x + c.w / 2 + (i - 1) * 176;
+}
+static int btn_y(void)
+{
+    struct gfx_rect c = card_rect();
+    return c.y + CARD_H - 24 - 56;
+}
+static int btn_lit = -1;
+
+static int btn_at(int x, int y)
+{
+    for (int i = 0; i < 3; i++) {
+        int dx = x - btn_x(i), dy = y - btn_y(), r = btn_d[i] / 2 + 8;
+        if (dx * dx + dy * dy <= r * r)
+            return i;
+    }
+    return -1;
+}
+
+#define ONLINE_TOP 112                          /* where the Online tab's own part starts: under the tabs */
+#define ID_VIEW 100
+#define ID_TRACK 1000
+#define ID_MIC 10
+#define ID_RESCAN 11
+static const char *const view_names[2] = { "Library", "Online" };
 
 static void layout(void)
 {
-    const struct theme *t = theme_get();
-    int bh = t->button_size * 3 / 2, gap = 16, w = (canvas.w - 48 - 2 * gap) / 3;
-    int y = canvas.h - bh - 28;
-    b_prev = (struct wg_button){ .r = { 24, y, w, bh }, .label = "Previous" };
-    b_play = (struct wg_button){ .r = { 24 + w + gap, y, w, bh }, .label = playing ? "Pause" : "Play",
-                                 .style = WG_BUTTON_SUGGESTED };
-    b_next = (struct wg_button){ .r = { 24 + 2 * (w + gap), y, w, bh }, .label = "Next" };
-    b_mic = (struct wg_button){ .r = { canvas.w - 24 - 140 - 12 - 140, 20, 140, t->button_size },
-                               .label = mic_state ? "Stop" : "Mic test", .style = WG_BUTTON_FLAT };
-    b_refresh = (struct wg_button){ .r = { canvas.w - 24 - 140, 20, 140, t->button_size }, .label = "Refresh",
-                                    .style = WG_BUTTON_FLAT };
-    b_tab_lib = (struct wg_button){ .r = { 24, 20, 150, t->button_size }, .label = "Library",
-                                    .style = view == 0 ? WG_BUTTON_SUGGESTED : WG_BUTTON_FLAT };
-    b_tab_online = (struct wg_button){ .r = { 24 + 150 + 12, 20, 150, t->button_size }, .label = "Online",
-                                       .style = view == 1 ? WG_BUTTON_SUGGESTED : WG_BUTTON_FLAT };
-    int top = 20 + t->button_size + 20;
-    list.r = (struct gfx_rect){ 24, top, canvas.w - 48, canvas.h - PLAYER_H - top - 8 };
-    online_layout(top, canvas.h - PLAYER_H - 8);
+    page_h = canvas.h - PLAYER_H;
+    online_layout(ONLINE_TOP, page_h - 8);
 }
 
 static void fmt_time(char *out, int max, uint32_t sec)
@@ -754,70 +844,274 @@ static void fmt_time(char *out, int max, uint32_t sec)
     snprintf(out, (size_t)max, "%u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
 }
 
+static void draw_full(void);
+static void draw_all(void);
+
+/* The loaded song's name and artist, as the players show them. */
+static void now_names(char *title, int tmax, const char **artist)
+{
+    if (cur == STREAM_SLOT) {
+        snprintf(title, (size_t)tmax, "%s", stream_pick.title);
+        *artist = stream_pick.artist;
+    } else {
+        title_of(cur, title, tmax);
+        *artist = now_tags.artist;
+    }
+}
+
+static void draw_art(struct gfx_surface *s, int x, int y, const uint32_t *px, int side)
+{
+    gfx_blit_alpha(s, x, y, px, side, side, side);
+}
+
 static void draw_player(void)
 {
+    if (full) {
+        if (cur >= 0)
+            draw_full();
+        else
+            draw_all();                 /* the next song wouldn't load: back to the list */
+        return;
+    }
     const struct theme *t = theme_get();
-    int top = canvas.h - PLAYER_H;
-    gfx_fill_rect(&canvas, 0, top, canvas.w, PLAYER_H, t->window_bg);
-    gfx_fill_rect(&canvas, 0, top, canvas.w, 1, t->border);
+    struct gfx_rect c = card_rect();
+    gfx_fill_rect(&canvas, 0, page_h, canvas.w, PLAYER_H, ui_bg());
+    gfx_fill_round_rect(&canvas, c.x, c.y, c.w, c.h, UI_RADIUS, ui_card_colour());
 
     char title[K86_NAME_MAX];
-    if (cur >= 0)
-        title_of(cur, title, sizeof(title));
-    else
+    const char *artist = "";
+    int tx = c.x + UI_PAD;
+    if (cur >= 0) {
+        now_names(title, sizeof(title), &artist);
+        draw_art(&canvas, tx, c.y + 20, thumbs[cur], THUMB);
+        tx += THUMB + 20;
+    } else {
         snprintf(title, sizeof(title), "%s", note[0] ? note : ntracks ? "Pick a track" : "No music yet");
-    gfx_fill_rect(&canvas, 0, top + 24, canvas.w, 40, t->window_bg);
-    int tw = wg_label_width(title, WG_TEXT_TITLE);
-    if (tw > canvas.w - 48)
-        wg_text_fit(&canvas, 24, top + 24, title, canvas.w - 48, t->fg);
-    else
-        wg_label_centred(&canvas, canvas.w / 2, top + 24, title, WG_TEXT_TITLE);
-    if (cur >= 0 && note[0])
-        wg_label_centred(&canvas, canvas.w / 2, top + 64, note, WG_TEXT_DIM);
+    }
+    int room = c.x + c.w - UI_PAD - tx;
+    text_draw_fit(&canvas, tx, c.y + 24, title, room, TEXT_BOLD, t->fg);
+    const char *sub = cur >= 0 ? (note[0] ? note : artist[0] ? artist : playing ? "Playing" : "Paused") : "";
+    if (sub[0])
+        text_draw_fit(&canvas, tx, c.y + 24 + text_height(TEXT_BOLD) + 4, sub, room, TEXT_SMALL, t->fg_dim);
 
     struct gfx_rect br = bar_rect();
     uint32_t total = cur >= 0 ? nframes : 0, at = scrubbing && total ? 0 : heard_frame();
-    int fill = 0;
+    int percent = 0;
     if (scrubbing && br.w > 0) {
         int d = scrub_x - br.x;
-        fill = d < 0 ? 0 : d > br.w ? br.w : d;
-        at = (uint32_t)((uint64_t)total * (uint64_t)fill / (uint64_t)br.w);
+        d = d < 0 ? 0 : d > br.w ? br.w : d;
+        percent = d * 100 / br.w;
+        at = (uint32_t)((uint64_t)total * (uint64_t)d / (uint64_t)br.w);
     } else if (total) {
-        fill = (int)((uint64_t)br.w * at / total);
+        percent = (int)((uint64_t)100 * at / total);
     }
-    gfx_fill_round_rect(&canvas, br.x, br.y, br.w, br.h, br.h / 2, gfx_mix(t->fg, t->window_bg, 40));
-    if (fill > br.h)
-        gfx_fill_round_rect(&canvas, br.x, br.y, fill, br.h, br.h / 2, t->accent_bg);
-    else if (fill > 0)
-        gfx_fill_round_rect(&canvas, br.x, br.y, br.h, br.h, br.h / 2, t->accent_bg);
+    ui_slider(&canvas, br.x, br.y + br.h / 2, br.w, percent, scrubbing);
 
     char a[16], b[16];
     uint32_t rate = src_rate ? src_rate : 1;
     shown_sec = at / rate;
     fmt_time(a, sizeof(a), cur >= 0 ? at / rate : 0);
     fmt_time(b, sizeof(b), cur >= 0 ? total / rate : 0);
-    wg_label(&canvas, br.x, br.y + 28, a, WG_TEXT_SMALL);
-    wg_label(&canvas, br.x + br.w - wg_label_width(b, WG_TEXT_SMALL), br.y + 28, b, WG_TEXT_SMALL);
+    text_draw(&canvas, c.x + UI_PAD, br.y + 14 + 24, a, TEXT_SMALL, t->fg_dim);
+    text_draw(&canvas, c.x + c.w - UI_PAD - text_width(b, TEXT_SMALL), br.y + 14 + 24, b, TEXT_SMALL, t->fg_dim);
 
-    b_play.label = playing ? "Pause" : "Play";
-    wg_button_draw(&canvas, &b_prev);
-    wg_button_draw(&canvas, &b_play);
-    wg_button_draw(&canvas, &b_next);
+    ui_round_button(&canvas, btn_x(0), btn_y(), btn_d[0], UI_GLYPH_PREV, 0, btn_lit == 0);
+    ui_round_button(&canvas, btn_x(1), btn_y(), btn_d[1], playing ? UI_GLYPH_PAUSE : UI_GLYPH_PLAY, 1, btn_lit == 1);
+    ui_round_button(&canvas, btn_x(2), btn_y(), btn_d[2], UI_GLYPH_NEXT, 0, btn_lit == 2);
+}
+
+/* --- the whole-screen player ------------------------------------------------------------------- */
+
+#define F_DIM 0xb3b3b3
+enum { F_NONE = -1, F_CLOSE, F_SHUFFLE, F_PREV, F_PLAY, F_NEXT, F_REPEAT, F_SEEK, F_SWIPE };
+static int f_down = F_NONE, f_x0, f_y0;
+
+struct full_at {
+    int side, ax, ay, title_y, bar_x, bar_y, bar_w, ctl_y;
+};
+
+static struct full_at full_at(void)
+{
+    struct full_at f;
+    f.side = whole.w - 96;
+    if (f.side > whole.h - 560)
+        f.side = whole.h - 560;
+    if (f.side > ART_MAX)
+        f.side = ART_MAX;
+    f.side = f.side < 64 ? 64 : f.side;
+    f.ax = (whole.w - f.side) / 2;
+    int spare = whole.h - f.side - 560;                 /* shared out above and below the picture */
+    f.ay = UI_BAR_H + 8 + (spare > 0 ? spare / 3 : 0);
+    f.title_y = f.ay + f.side + 44 + (spare > 0 ? spare / 3 : 0);
+    f.bar_x = 48;
+    f.bar_w = whole.w - 96;
+    f.bar_y = f.title_y + 140;
+    f.ctl_y = whole.h - 132;
+    return f;
+}
+
+static int ctl_x(int b)
+{
+    return b == F_SHUFFLE ? 76 : b == F_PREV ? whole.w / 2 - 168 : b == F_PLAY ? whole.w / 2
+           : b == F_NEXT ? whole.w / 2 + 168 : whole.w - 76;
+}
+
+/* The big picture of what's loaded, and the colour the page takes from it. */
+static void big_load(int side)
+{
+    if (big_for == cur && big_side == side)
+        return;
+    big_for = cur;
+    big_side = side;
+    char title[K86_NAME_MAX], path[K86_PATH_MAX + K86_NAME_MAX + 8];
+    const char *artist;
+    now_names(title, sizeof(title), &artist);
+    int bad;
+    if (cur == STREAM_SLOT) {
+        bad = art_pid > 0 || art_load_file(ART_FILE, big, side);
+    } else {
+        song_path(cur, path, sizeof(path));
+        bad = art_load_song(path, big, side);
+    }
+    if (bad)
+        art_placeholder(title, big, side);
+    uint32_t r = 0, g = 0, b = 0, n = 0;
+    for (int i = 0; i < side * side; i += 97, n++) {
+        r += big[i] >> 16 & 255;
+        g += big[i] >> 8 & 255;
+        b += big[i] & 255;
+    }
+    big_tint = n ? (r / n) << 16 | (g / n) << 8 | b / n : 0x404040;
+    big_tint = gfx_mix(big_tint, 0x101010, 150);        /* dark enough for white writing */
+}
+
+static void draw_shuffle(int x, int y, uint32_t c)
+{
+    for (int up = -1; up <= 1; up += 2) {
+        gfx_thick_line(&whole, x - 22, y - 12 * up, x - 10, y - 12 * up, 4, c);
+        gfx_thick_line(&whole, x - 10, y - 12 * up, x + 8, y + 12 * up, 4, c);
+        gfx_thick_line(&whole, x + 8, y + 12 * up, x + 22, y + 12 * up, 4, c);
+        gfx_thick_line(&whole, x + 14, y + 12 * up - 8, x + 22, y + 12 * up, 4, c);
+        gfx_thick_line(&whole, x + 14, y + 12 * up + 8, x + 22, y + 12 * up, 4, c);
+    }
+}
+
+static void draw_repeat(int x, int y, uint32_t c, int one)
+{
+    gfx_thick_line(&whole, x - 22, y + 2, x - 22, y - 8, 4, c);
+    gfx_thick_line(&whole, x - 22, y - 8, x - 16, y - 13, 4, c);
+    gfx_thick_line(&whole, x - 16, y - 13, x + 18, y - 13, 4, c);
+    gfx_thick_line(&whole, x + 11, y - 21, x + 19, y - 13, 4, c);
+    gfx_thick_line(&whole, x + 11, y - 5, x + 19, y - 13, 4, c);
+    gfx_thick_line(&whole, x + 22, y - 2, x + 22, y + 8, 4, c);
+    gfx_thick_line(&whole, x + 22, y + 8, x + 16, y + 13, 4, c);
+    gfx_thick_line(&whole, x + 16, y + 13, x - 18, y + 13, 4, c);
+    gfx_thick_line(&whole, x - 11, y + 5, x - 19, y + 13, 4, c);
+    gfx_thick_line(&whole, x - 11, y + 21, x - 19, y + 13, 4, c);
+    if (one)
+        text_draw(&whole, x - text_width("1", TEXT_SMALL) / 2, y - text_height(TEXT_SMALL) / 2, "1", TEXT_SMALL, c);
+}
+
+static void draw_full(void)
+{
+    if (cur < 0)
+        return;
+    const struct theme *t = theme_get();
+    struct full_at f = full_at();
+    big_load(f.side);
+    for (int y = 0; y < whole.h; y++)
+        gfx_fill_rect(&whole, 0, y, whole.w, 1, gfx_mix(0x121212, big_tint, (uint32_t)(y * 255 / whole.h)));
+
+    int cy = UI_BAR_H / 2;                              /* the chevron that closes it, and the album */
+    gfx_thick_line(&whole, 40, cy - 7, 56, cy + 9, 5, 0xffffff);
+    gfx_thick_line(&whole, 56, cy + 9, 72, cy - 7, 5, 0xffffff);
+    const char *head = now_tags.album[0] ? now_tags.album : cur == STREAM_SLOT ? "Audius" : "Now Playing";
+    int room = whole.w - 224, hw = text_width(head, TEXT_BOLD);
+    hw = hw > room ? room : hw;
+    text_draw_fit(&whole, (whole.w - hw) / 2, cy - text_height(TEXT_BOLD) / 2, head, room, TEXT_BOLD, 0xffffff);
+
+    draw_art(&whole, f.ax, f.ay, big, f.side);
+
+    char title[K86_NAME_MAX];
+    const char *artist;
+    now_names(title, sizeof(title), &artist);
+    text_draw_fit(&whole, f.bar_x, f.title_y, title, f.bar_w, TEXT_HEADING, 0xffffff);
+    const char *sub = note[0] ? note : artist[0] ? artist : "Unknown artist";
+    text_draw_fit(&whole, f.bar_x, f.title_y + text_height(TEXT_HEADING) + 8, sub, f.bar_w, TEXT_BODY, F_DIM);
+
+    uint32_t total = nframes, at = heard_frame(), rate = src_rate ? src_rate : 1;
+    if (scrubbing) {
+        int d = scrub_x - f.bar_x;
+        d = d < 0 ? 0 : d > f.bar_w ? f.bar_w : d;
+        at = (uint32_t)((uint64_t)total * (uint64_t)d / (uint64_t)f.bar_w);
+    }
+    int done = total ? (int)((uint64_t)f.bar_w * at / total) : 0;
+    gfx_fill_round_rect(&whole, f.bar_x, f.bar_y - 4, f.bar_w, 8, 4, gfx_mix(0xffffff, 0x121212, 70));
+    gfx_fill_round_rect(&whole, f.bar_x, f.bar_y - 4, done < 8 ? 8 : done, 8, 4, 0xffffff);
+    ui_disc(&whole, f.bar_x + done, f.bar_y, scrubbing ? 18 : 13, 0xffffff);
+
+    char a[16], b[16];
+    shown_sec = at / rate;
+    fmt_time(a, sizeof(a), at / rate);
+    fmt_time(b, sizeof(b), total / rate);
+    text_draw(&whole, f.bar_x, f.bar_y + 28, a, TEXT_SMALL, F_DIM);
+    text_draw(&whole, f.bar_x + f.bar_w - text_width(b, TEXT_SMALL), f.bar_y + 28, b, TEXT_SMALL, F_DIM);
+
+    uint32_t on = gfx_mix(t->accent_bg, 0xffffff, 190);
+    draw_shuffle(ctl_x(F_SHUFFLE), f.ctl_y, shuffle ? on : F_DIM);
+    draw_repeat(ctl_x(F_REPEAT), f.ctl_y, repeat ? on : F_DIM, repeat == 2);
+    if (shuffle)
+        ui_disc(&whole, ctl_x(F_SHUFFLE), f.ctl_y + 34, 4, on);
+    if (repeat)
+        ui_disc(&whole, ctl_x(F_REPEAT), f.ctl_y + 34, 4, on);
+    ui_glyph_draw(&whole, ctl_x(F_PREV), f.ctl_y, 112, UI_GLYPH_PREV, f_down == F_PREV ? F_DIM : 0xffffff);
+    ui_glyph_draw(&whole, ctl_x(F_NEXT), f.ctl_y, 112, UI_GLYPH_NEXT, f_down == F_NEXT ? F_DIM : 0xffffff);
+    ui_disc(&whole, ctl_x(F_PLAY), f.ctl_y, 68, f_down == F_PLAY ? F_DIM : 0xffffff);
+    ui_glyph_draw(&whole, ctl_x(F_PLAY), f.ctl_y, 120, playing ? UI_GLYPH_PAUSE : UI_GLYPH_PLAY, 0x121212);
+}
+
+static void draw_empty(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg, (void)lit;
+    const struct theme *t = theme_get();
+    const char *lines[3] = { "No music yet", "Put .wav or .mp3 files in", MUSIC_DIR };
+    int y = r.y + (r.h - text_height(TEXT_HEADING) - 2 * text_height(TEXT_SMALL) - 24) / 2;
+    text_draw(s, r.x + (r.w - text_width(lines[0], TEXT_HEADING)) / 2, y, lines[0], TEXT_HEADING, t->fg);
+    y += text_height(TEXT_HEADING) + 12;
+    for (int i = 1; i < 3; i++, y += text_height(TEXT_SMALL) + 6)
+        text_draw(s, r.x + (r.w - text_width(lines[i], TEXT_SMALL)) / 2, y, lines[i], TEXT_SMALL, t->fg_dim);
+}
+
+static void build_page(void)
+{
+    ui_clear(&page_list, canvas.w);
+    ui_tabs(&page_list, view_names, 2, view, ID_VIEW);
+    if (view != 0)
+        return;                                 /* the Online tab draws the rest itself */
+    if (!ntracks) {
+        ui_target(&page_list, ui_block(&page_list, 200), UI_NONE, draw_empty, 0);
+    } else {
+        for (int i = 0; i < ntracks; i++)
+            ui_add(&page_list, (struct ui_row){ .kind = UI_CHOICE, .id = ID_TRACK + i, .label = titles[i],
+                                                .sub = artists[i][0] ? artists[i] : sizes[i], .on = i == cur,
+                                                .icon_px = thumbs[i], .icon_side = THUMB });
+    }
+    ui_caption(&page_list, "Tools");
+    ui_add(&page_list, (struct ui_row){ .kind = UI_ACTION, .id = ID_MIC,
+                                        .label = mic_state ? "Stop the test" : "Test the microphone" });
+    ui_add(&page_list, (struct ui_row){ .kind = UI_ACTION, .id = ID_RESCAN, .label = "Look for songs again" });
 }
 
 static void draw_list(void)
 {
-    const struct theme *t = theme_get();
-    int top = list.r.y;
-    gfx_fill_rect(&canvas, 0, top, canvas.w, canvas.h - PLAYER_H - top, t->window_bg);
+    if (full)
+        return;
+    struct gfx_surface pg = gfx_sub(&canvas, (struct gfx_rect){ 0, 0, canvas.w, page_h });
+    build_page();
+    ui_draw(&page_list, &pg);
     if (view == 1) {
+        gfx_fill_rect(&canvas, 0, ONLINE_TOP - 8, canvas.w, page_h - ONLINE_TOP + 8, ui_bg());
         online_draw();
-    } else if (ntracks) {
-        wg_list_draw(&canvas, &list);
-    } else {
-        wg_label_centred(&canvas, canvas.w / 2, top + 80, "No music yet", WG_TEXT_TITLE);
-        wg_label_centred(&canvas, canvas.w / 2, top + 130, "Put .wav or .mp3 files in", WG_TEXT_DIM);
-        wg_label_centred(&canvas, canvas.w / 2, top + 160, MUSIC_DIR, WG_TEXT_DIM);
     }
 }
 
@@ -829,29 +1123,32 @@ static void loading_show(void)
 
 static void draw_all(void)
 {
-    const struct theme *t = theme_get();
     loading_show();
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, list.r.y, t->window_bg);
-    wg_button_draw(&canvas, &b_tab_lib);
-    wg_button_draw(&canvas, &b_tab_online);
-    if (view == 0) {
-        b_mic.label = mic_state ? "Stop" : "Mic test";
-        wg_button_draw(&canvas, &b_mic);
-        wg_button_draw(&canvas, &b_refresh);
+    if (full && cur >= 0) {
+        draw_full();
+        k86_present(0, 0, whole.w, whole.h);
+        return;
     }
+    full = 0;
     draw_list();
     draw_player();
-    k86_present(0, 0, canvas.w, canvas.h);
+    ui_present_page(0);
 }
 
 static void present_player(void)
 {
-    k86_present(0, canvas.h - PLAYER_H, canvas.w, PLAYER_H);
+    if (full) {
+        k86_present(0, 0, whole.w, whole.h);
+        return;
+    }
+    ui_present(0, page_h, canvas.w, PLAYER_H);
 }
 
 static void present_list(void)
 {
-    k86_present(0, list.r.y, canvas.w, canvas.h - PLAYER_H - list.r.y);
+    if (full)
+        return;
+    ui_present(0, 0, canvas.w, page_h);
 }
 
 /* --- events ----------------------------------------------------------------------------------- */
@@ -887,6 +1184,98 @@ static int poll_commands(void)
     return 1;
 }
 
+static void open_full(int on)
+{
+    full = on;
+    f_down = F_NONE;
+    scrubbing = 0;
+    k86_keyboard_wanted(0);
+    draw_all();
+}
+
+/* A finger on the whole-screen player (window coordinates). */
+static void full_pointer(const struct wg_pointer *p)
+{
+    struct full_at f = full_at();
+    if (p->down) {
+        f_x0 = p->x;
+        f_y0 = p->y;
+        f_down = F_NONE;
+        if (p->y < UI_BAR_H && p->x < 128)
+            f_down = F_CLOSE;
+        else if (p->y >= f.bar_y - 40 && p->y < f.bar_y + 40)
+            f_down = F_SEEK;
+        else if (p->y >= f.ay && p->y < f.ay + f.side)
+            f_down = F_SWIPE;
+        else
+            for (int b = F_SHUFFLE; b <= F_REPEAT; b++) {
+                int dx = p->x - ctl_x(b), dy = p->y - f.ctl_y;
+                if (dx * dx + dy * dy <= 76 * 76)
+                    f_down = b;
+            }
+        scrubbing = f_down == F_SEEK;
+    }
+    if (f_down == F_SEEK)
+        scrub_x = p->x;
+    if (p->up) {
+        int b = f_down, dx = p->x - f_x0, dy = p->y - f_y0;
+        f_down = F_NONE;
+        if (b == F_SEEK) {
+            scrubbing = 0;
+            seek_to(p->x, f.bar_x, f.bar_w);
+        } else if (b == F_SWIPE) {
+            if (dy > 160 && dy > (dx < 0 ? -dx : dx))
+                full = 0;
+            else if (dx < -140 || dx > 140)
+                go_next(dx < 0 ? 1 : -1);
+        } else if (b != F_NONE && dx > -48 && dx < 48 && dy > -48 && dy < 48) {
+            if (b == F_CLOSE)
+                full = 0;
+            else if (b == F_SHUFFLE)
+                shuffle = !shuffle, nhistory = 0, run_count = 0;
+            else if (b == F_REPEAT)
+                repeat = (repeat + 1) % 3;
+            else if (b == F_PLAY)
+                pause_play();
+            else
+                go_next(b == F_PREV ? -1 : 1);
+        }
+        layout();
+        draw_all();
+    } else if (p->down || f_down == F_SEEK) {
+        draw_all();
+    }
+}
+
+/* One song's real picture and artist, for its row. */
+static void thumb_tick(void)
+{
+    if (thumb_next >= ntracks)
+        return;
+    int i = thumb_next++;
+    char path[K86_PATH_MAX + K86_NAME_MAX + 8];
+    song_path(i, path, sizeof(path));
+    struct art_tags tg;
+    art_read_tags(path, &tg);
+    snprintf(artists[i], sizeof(artists[i]), "%s", tg.artist);
+    int got = !art_load_song(path, thumbs[i], THUMB);
+    if (!got)
+        art_placeholder(titles[i], thumbs[i], THUMB);
+    if (view == 0 && !full && (got || tg.artist[0] || thumb_next == ntracks)) {
+        draw_list();
+        present_list();
+    }
+}
+
+static void art_kill(void)
+{
+    if (art_pid > 0) {
+        kill(art_pid, SIGKILL);
+        waitpid(art_pid, 0, 0);
+        art_pid = 0;
+    }
+}
+
 /* --- the Online tab's song: downloaded into a file as it plays ---------------------------------------- */
 
 static void stream_kill(void)
@@ -908,6 +1297,12 @@ static void stream_begin(const struct online_pick *pk)
     stream_kill();
     unlink(STREAM_FILE);
     stream_pick = *pk;
+    now_tags.artist[0] = now_tags.album[0] = '\0';
+    art_kill();
+    unlink(ART_FILE);
+    art_placeholder(pk->title, thumbs[STREAM_SLOT], THUMB);
+    big_for = -1;
+    art_pid = pk->art[0] ? online_art(pk->art, ART_FILE) : 0;
     snprintf(files[STREAM_SLOT].name, sizeof(files[STREAM_SLOT].name), "%.34s - %.20s.mp3", pk->title, pk->artist);
     files[STREAM_SLOT].size = 0;
     dl_pid = online_download(pk->id, STREAM_FILE);
@@ -927,6 +1322,16 @@ static void stream_begin(const struct online_pick *pk)
 static int stream_tick(void)
 {
     int changed = 0;
+    if (art_pid > 0) {
+        int st = 0;
+        if (waitpid(art_pid, &st, WNOHANG) == art_pid) {
+            art_pid = 0;
+            if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && !art_load_file(ART_FILE, thumbs[STREAM_SLOT], THUMB)) {
+                big_for = -1;
+                changed = 1;
+            }
+        }
+    }
     if (dl_pid > 0) {
         int st = 0;
         if (waitpid(dl_pid, &st, WNOHANG) == dl_pid) {
@@ -982,11 +1387,12 @@ static void on_timer(void)
             draw_all();
         }
     }
-    if (wg_list_gliding(&list)) {
-        wg_list_tick(&list, k86_uptime_ms());
+    if (ui_gliding(&page_list)) {
+        ui_tick(&page_list, k86_uptime_ms());
         draw_list();
         present_list();
     }
+    thumb_tick();
     if (playing) {
         if (!draining && feed()) {
             draining = 1;                       /* all of it is in the ring: wait for it to play */
@@ -1007,13 +1413,7 @@ static void on_timer(void)
         }
         if (draining && k86_audio_space() >= k86_audio_buffer() - 64) {
             draining = 0;
-            if (cur == STREAM_SLOT || ntracks > 1) {
-                go_next(1);
-            } else {
-                playing = 0;
-                pos = 0;
-                stop_sound();
-            }
+            song_ended();
             layout();
             draw_list();
             draw_player();
@@ -1031,102 +1431,150 @@ static void on_timer(void)
     set_timer();
 }
 
-static void on_pointer(const struct k86_event *ev)
-{
-    struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
-    int redraw_player = 0, redraw_list = 0;
+enum owner { O_NONE, O_PAGE, O_ONLINE, O_SEEK, O_BUTTON, O_CARD };
+static enum owner owner;
+static int btn_down = -1;
 
-    /* The seek bar: a finger down on it (a taller target than the bar), dragging, lifted. */
+static void set_view(int v)
+{
+    if (view == v)
+        return;
+    view = v;
+    if (!v)
+        k86_keyboard_wanted(0);
+    ui_reset(&page_list);
+    layout();
+    draw_all();
+}
+
+/* Something on the page was tapped. */
+static void tapped(int id)
+{
+    if (id >= ID_VIEW && id < ID_VIEW + 2) {
+        set_view(id - ID_VIEW);
+    } else if (id >= ID_TRACK && id < ID_TRACK + ntracks) {
+        start(id - ID_TRACK);
+        draw_list();
+        draw_player();
+        ui_present_page(0);
+    } else if (id == ID_MIC) {
+        if (mic_state)
+            mic_stop();
+        else
+            mic_start();
+        draw_all();
+    } else if (id == ID_RESCAN) {
+        scan();
+        layout();
+        draw_all();
+    }
+}
+
+static void press_button(int i)
+{
+    if (i == 1) {
+        pause_play();
+    } else {
+        go_next(i == 0 ? -1 : 1);
+    }
+    layout();
+    draw_list();
+    present_list();
+    draw_player();
+    present_player();
+}
+
+static void on_pointer(struct k86_event *ev)
+{
+    if (full) {
+        struct wg_pointer fp_ = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
+        full_pointer(&fp_);
+        set_timer();
+        return;
+    }
+    enum ui_tapped bar;
+    if (ui_bar_pointer(ev, &bar))
+        return;
+    ev->y -= UI_BAR_H;                          /* from here, the body's own coordinates */
+    struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
     struct gfx_rect br = bar_rect();
-    if (cur >= 0 && p.down && p.x >= br.x - 12 && p.x < br.x + br.w + 12 && p.y >= br.y - 28 && p.y < br.y + br.h + 28) {
-        scrubbing = 1;
-        scrub_x = p.x;
-        redraw_player = 1;
-    } else if (scrubbing) {
+
+    if (p.down) {                               /* who gets this finger */
+        int b = btn_at(p.x, p.y);
+        owner = O_NONE;
+        if (cur >= 0 && p.x >= br.x - 28 && p.x < br.x + br.w + 28 && p.y >= br.y - 36 && p.y < br.y + br.h + 36) {
+            owner = O_SEEK;
+            scrubbing = 1;
+            scrub_x = p.x;
+            draw_player();
+            present_player();
+        } else if (b >= 0) {
+            owner = O_BUTTON;
+            btn_down = btn_lit = b;
+            draw_player();
+            present_player();
+        } else if (p.y < page_h) {
+            owner = view == 1 && p.y >= ONLINE_TOP ? O_ONLINE : O_PAGE;
+        } else if (cur >= 0 && p.y >= card_rect().y) {
+            owner = O_CARD;
+        }
+    }
+    if (owner == O_SEEK) {
         scrub_x = p.x;
         if (p.up) {
             scrubbing = 0;
             seek_to(p.x, br.x, br.w);
+            owner = O_NONE;
         }
-        redraw_player = 1;
-    } else {
-        if (wg_button_pointer(&b_tab_lib, &p)) {
-            if (view != 0) {
-                view = 0;
-                k86_keyboard_wanted(0);
-                layout();
-                draw_all();
-            }
-            set_timer();
-            return;
-        }
-        if (wg_button_pointer(&b_tab_online, &p)) {
-            if (view != 1) {
-                view = 1;
-                layout();
-                draw_all();
-            }
-            set_timer();
-            return;
-        }
-        if (view == 0 && wg_button_pointer(&b_refresh, &p)) {
-            scan();
-            layout();
-            draw_all();
-            k86_present(0, 0, canvas.w, canvas.h);
-            set_timer();
-            return;
-        }
-        if (view == 0 && wg_button_pointer(&b_mic, &p)) {
-            if (mic_state)
-                mic_stop();
-            else
-                mic_start();
-            layout();
-            draw_all();
-            set_timer();
-            return;
-        }
-        if (wg_button_pointer(&b_play, &p)) {
-            pause_play();
-            layout();
-            redraw_player = redraw_list = 1;
-        }
-        if (wg_button_pointer(&b_prev, &p)) {
-            go_next(-1);
-            redraw_player = redraw_list = 1;
-        }
-        if (wg_button_pointer(&b_next, &p)) {
-            go_next(1);
-            redraw_player = redraw_list = 1;
-        }
-        if (view == 1) {
-            if (online_pointer(&p))
-                redraw_list = 1;
-            struct online_pick pk;
-            if (online_take_pick(&pk)) {
-                stream_begin(&pk);
-                redraw_player = redraw_list = 1;
-            }
-        } else if (ntracks) {
-            enum wg_list_result r = wg_list_pointer(&list, &p);
-            if (r == WG_LIST_ACTIVATE && list.selected >= 0) {
-                start(list.selected);
-                redraw_player = 1;
-            }
-            if (r != WG_LIST_NONE || list.dirty)
-                redraw_list = 1;
-        }
-        if (b_play.dirty || b_prev.dirty || b_next.dirty)
-            redraw_player = 1;
-    }
-    if (redraw_list) {
-        draw_list();
-        present_list();
-    }
-    if (redraw_player) {
         draw_player();
         present_player();
+    } else if (owner == O_CARD) {
+        if (p.up) {
+            owner = O_NONE;
+            if (p.y >= card_rect().y && cur >= 0)
+                open_full(1);
+        }
+    } else if (owner == O_BUTTON) {
+        int over = btn_at(p.x, p.y) == btn_down;
+        int lit = p.held && over ? btn_down : -1;
+        if (lit != btn_lit) {
+            btn_lit = lit;
+            draw_player();
+            present_player();
+        }
+        if (p.up) {
+            int fire = over ? btn_down : -1;
+            btn_lit = btn_down = -1;
+            owner = O_NONE;
+            if (fire >= 0)
+                press_button(fire);
+            else {
+                draw_player();
+                present_player();
+            }
+        }
+    } else if (owner == O_ONLINE) {
+        int redraw = online_pointer(&p);
+        struct online_pick pk;
+        if (online_take_pick(&pk)) {
+            stream_begin(&pk);
+            draw_all();
+        } else if (redraw) {
+            draw_list();
+            present_list();
+        }
+        if (p.up)
+            owner = O_NONE;
+    } else if (owner == O_PAGE) {
+        int id = ui_pointer(&page_list, ev);
+        if (p.up)
+            owner = O_NONE;
+        if (id != UI_NONE) {
+            tapped(id);
+        } else if (page_list.dirty || ui_gliding(&page_list)) {
+            draw_list();
+            present_list();
+        }
     }
     set_timer();
 }
@@ -1138,10 +1586,17 @@ int main(int argc, char **argv)
         return helper;                  /* `music --api ...` / `music --dl ...`: no window */
     if (k86_window_open(&win))
         return 1;
-    canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
-    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
-    list = (struct wg_list){ .selected = -1, .hover = -1, .row = row, .last_click_row = -1 };
+    const char *dir = getenv("LKX_MUSIC_DIR");      /* a test folder on the PC, which has no /extras */
+    if (dir && *dir)
+        folder = dir;
+    whole = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar of the shell's: ui.c draws ours */
+    ui_bind(&whole);
+    canvas = ui_body();
+    ui_bar_set("Music", 0);
+    ui_reset(&page_list);
     online_init(&canvas);
+    srand(k86_uptime_ms());
     layout();
     scan();
     layout();
@@ -1150,7 +1605,8 @@ int main(int argc, char **argv)
     set_timer();                        /* publishes the state, and wakes now and then for the widget */
     for (;;) {
         struct k86_event ev;
-        k86_keyboard_wanted(view == 1 && online_wants_keyboard());
+        k86_keyboard_wanted(!full && view == 1 && online_wants_keyboard());
+        k86_back_wanted(full);
         if (k86_wait_event(&ev))
             return 1;
         switch (ev.type) {
@@ -1158,7 +1614,10 @@ int main(int argc, char **argv)
             on_pointer(&ev);
             break;
         case K86_EVENT_KEY:
-            if (view == 1 && online_key(&ev.key)) {
+            if (full) {
+                if (ev.key.key == KEY_ESC)
+                    open_full(0);
+            } else if (view == 1 && online_key(&ev.key)) {
                 draw_list();
                 present_list();
             }
@@ -1167,9 +1626,20 @@ int main(int argc, char **argv)
             on_timer();
             break;
         case K86_EVENT_SCROLL:
-            if (view == 1 ? online_scroll(ev.x, ev.y, ev.id) : ntracks && wg_list_scroll(&list, ev.x, ev.y, ev.id)) {
-                draw_list();
-                present_list();
+            if (full)
+                break;
+            ev.y -= UI_BAR_H;
+            if (view == 1) {
+                if (online_scroll(ev.x, ev.y, ev.id)) {
+                    draw_list();
+                    present_list();
+                }
+            } else {
+                ui_wheel(&page_list, ev.id);
+                if (page_list.dirty) {
+                    draw_list();
+                    present_list();
+                }
             }
             break;
         case K86_EVENT_THEME:
@@ -1177,8 +1647,10 @@ int main(int argc, char **argv)
             draw_all();
             break;
         case K86_EVENT_RESIZE:
-            canvas.w = ev.x;
-            canvas.h = ev.y;
+            whole.w = ev.x;
+            whole.h = ev.y;
+            ui_bind(&whole);
+            canvas = ui_body();
             layout();
             draw_all();
             break;
@@ -1186,6 +1658,8 @@ int main(int argc, char **argv)
             stop_sound();
             mic_stop();
             stream_kill();
+            art_kill();
+            unlink(ART_FILE);
             unlink(STREAM_FILE);
             unlink(STATE_FILE);
             return 0;

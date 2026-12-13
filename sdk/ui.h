@@ -25,7 +25,7 @@
 #define UI_ROW_H 96
 #define UI_ROW2_H 112                   /* a row with a second line */
 #define UI_METER_H 24                   /* what a meter adds to a row */
-#define UI_ITEMS 64
+#define UI_ITEMS 144                    /* Music's library may have 128 songs */
 #define UI_RADIUS 28
 #define UI_NONE (-1)
 /* How much wg_dialog_show darkens what's behind it, at a dialog's `appear` (0..256):
@@ -60,6 +60,21 @@ void ui_present(int x, int y, int w, int h);        /* part of the body */
 enum ui_tapped { UI_TAPPED_NOTHING, UI_TAPPED_BACK, UI_TAPPED_ACTION };
 int ui_bar_pointer(const struct k86_event *ev, enum ui_tapped *tapped);
 
+struct ui_list;
+/* --- tabs and buttons, drawn on a page --- */
+#define UI_TABS_H 72
+/* A pill of tabs along the page (a space of UI_TABS_H); each tab is tapped by id_base + its place. */
+void ui_tabs(struct ui_list *l, const char *const *names, int n, int selected, int id_base);
+enum ui_pill { UI_PILL_PRIMARY, UI_PILL_SECONDARY, UI_PILL_DANGER };
+/* A full-height round-ended button: the accent, the card's colour, or red; lit: under a finger. */
+void ui_pill_draw(struct gfx_surface *s, struct gfx_rect r, const char *label, enum ui_pill style, int lit);
+
+/* A round button d across, centred on cx, cy: a symbol in it; primary: in the accent. */
+enum ui_glyph { UI_GLYPH_PREV, UI_GLYPH_NEXT, UI_GLYPH_PLAY, UI_GLYPH_PAUSE };
+void ui_round_button(struct gfx_surface *s, int cx, int cy, int d, enum ui_glyph glyph, int primary, int lit);
+/* The symbol alone, sized for a button d across: for a page with colours of its own. */
+void ui_glyph_draw(struct gfx_surface *s, int cx, int cy, int d, enum ui_glyph glyph, uint32_t colour);
+
 /* --- rows --- */
 enum ui_icon { UI_ICON_NONE, UI_ICON_WIFI, UI_ICON_DISPLAY, UI_ICON_LOCK, UI_ICON_BATTERY, UI_ICON_CLOCK,
                UI_ICON_PHONE, UI_ICON_PICTURE };
@@ -91,6 +106,7 @@ struct ui_row {
     int meter;                          /* 1 to 100: a thin bar that full under it (the row is taller) */
     int quiet;                          /* it doesn't light under a finger */
     const uint32_t *icon_px;            /* an app's own icon (K86_ICON square, ARGB) in place of `icon`: Task Manager */
+    int icon_side;                      /* icon_px's size, if not K86_ICON: Music's album art */
 };
 
 /* A row's contents in r, on a card already drawn. */

@@ -188,6 +188,7 @@ struct track {
     char title[64];
     char artist[40];
     int dur;
+    char art[256];
 };
 
 static int key_is(const char *p, const char *name)  /* the key at p ("...") is name */
@@ -223,6 +224,20 @@ static int parse_tracks(const char *js, struct track *out, int max)
                 t.dur = atoi(q);
             } else if (key_is(key, "is_streamable")) {
                 streamable = !strncmp(q, "true", 4);
+            } else if (key_is(key, "artwork") && *q == '{') {
+                const char *u = skip_ws(q + 1);
+                while (*u && *u != '}') {
+                    const char *uk = skip_ws(u);
+                    u = skip_ws(skip_string(uk));
+                    if (*u == ':')
+                        u++;
+                    u = skip_ws(u);
+                    if (key_is(uk, "480x480") && *u == '"')
+                        read_string(u, t.art, sizeof(t.art));
+                    u = skip_ws(skip_value(u));
+                    if (*u == ',')
+                        u = skip_ws(u + 1);
+                }
             } else if (key_is(key, "user") && *q == '{') {
                 const char *u = skip_ws(q + 1);
                 while (*u && *u != '}') {
@@ -491,6 +506,7 @@ int online_pointer(const struct wg_pointer *p)
             snprintf(pick.title, sizeof(pick.title), "%s", tracks[rlist.selected].title);
             snprintf(pick.artist, sizeof(pick.artist), "%s", tracks[rlist.selected].artist);
             pick.dur = tracks[rlist.selected].dur;
+            snprintf(pick.art, sizeof(pick.art), "%s", tracks[rlist.selected].art);
             have_pick = 1;
             return 1;
         }
@@ -539,8 +555,30 @@ int online_neighbour(const char *id, int dir, struct online_pick *out)
             snprintf(out->title, sizeof(out->title), "%s", tracks[j].title);
             snprintf(out->artist, sizeof(out->artist), "%s", tracks[j].artist);
             out->dur = tracks[j].dur;
+            snprintf(out->art, sizeof(out->art), "%s", tracks[j].art);
             wg_list_select(&rlist, j);
             return 1;
         }
     return 0;
+}
+
+int online_random(const char *id, struct online_pick *out)
+{
+    if (ntracks < 2)
+        return 0;
+    int j = rand() % ntracks;
+    if (!strcmp(tracks[j].id, id))
+        j = (j + 1) % ntracks;
+    snprintf(out->id, sizeof(out->id), "%s", tracks[j].id);
+    snprintf(out->title, sizeof(out->title), "%s", tracks[j].title);
+    snprintf(out->artist, sizeof(out->artist), "%s", tracks[j].artist);
+    out->dur = tracks[j].dur;
+    snprintf(out->art, sizeof(out->art), "%s", tracks[j].art);
+    wg_list_select(&rlist, j);
+    return 1;
+}
+
+pid_t online_art(const char *url, const char *file)
+{
+    return strncmp(url, "https://", 8) ? -1 : spawn("--api", url, file);
 }
