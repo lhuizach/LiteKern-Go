@@ -164,6 +164,7 @@ static void sw_forget(struct wm_window *w);
 static int sw_open;                     /* the app switcher (the Recent apps key) */
 static int qs_shown(void);
 static void draw_note_icons(int x, int cy, uint32_t bg);
+static void draw_mode_icon(int mode, int cx, int cy, int r, uint32_t c, uint32_t bg);
 static int home_shown(void);
 static void draw_topbar(void);
 static void draw_menu(void);
@@ -2229,6 +2230,10 @@ static void draw_topbar(void)
     }
     if (battery_present())
         draw_battery(battery_rect(), &machine_shown, bg);
+    if (machine_sound_mode() != MODE_SOUND) {   /* Vibrate or Silent: its sign just left of the battery */
+        int right = battery_present() ? battery_rect().x : (net_present() ? net_rect().x : power_rect().x) - 4;
+        draw_mode_icon(machine_sound_mode(), right - 22, t->topbar_h / 2, 13, bar_fg, bg);
+    }
     bar_fg = SHELL_FG;
 }
 
@@ -6115,13 +6120,10 @@ static void draw_qs(void)
 }
 
 /* The status bar's share: up to 4 notifying apps' icons after the time, a
- * dot for more; before them, the sound mode's sign unless it's Sound. */
+ * dot for more. (The sound mode's sign is on the other side, by the battery.) */
 static void draw_note_icons(int x, int cy, uint32_t bg)
 {
-    if (machine_sound_mode() != MODE_SOUND) {
-        draw_mode_icon(machine_sound_mode(), x + 14, cy, 13, bar_fg, bg);
-        x += 44;
-    }
+    (void)bg;
     const struct app *shown[4];
     int n = 0, more = 0;
     for (int k = 0; k < nnotes; k++) {
