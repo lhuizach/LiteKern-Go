@@ -1,6 +1,6 @@
 # UI overhaul: plan
 
-Status: **approved by the owner (8 Dec 2026). Phase 1 is built and checked on the PC; not on the phone. Phases 2 to 7 not started.**
+Status: **approved by the owner (8 Dec 2026). Phase 1 is built and checked on the PC; not on the phone. Phase 2 (Calculator, Task Manager, Weather) is built, checked on the PC and pushed to the phone over Wi-Fi 13 Dec 2026 (RAM only); the owner says it's all good. Not yet in the system image. Phases 3 to 6 not started.**
 
 Goal: every app and shell screen looks like it belongs to one system, the Settings look the owner already likes (cards, rows, flat Adwaita dark, solid surfaces), in the order the owner chose: **first the apps still in the old look, then the home screen, dock, lock screen, control centre, notifications and app switcher.** Every feature and setting that exists today stays.
 
@@ -13,7 +13,7 @@ Three generations of look sit side by side:
 | Look | Apps |
 |---|---|
 | **New** (own top bar, cards, rows) | Settings, Files, Family |
-| **Old** (no title, loose buttons and plain text, each app its own colours and radii) | Calculator, Clock, Gallery, Camera, Music, Weather, R3lay (not set up), Task Manager, LiteConnekt, LiteSuite, Blocksmith, Browser |
+| **Old** (no title, loose buttons and plain text, each app its own colours and radii) | Calculator, Clock, Gallery, Camera, Music, Weather, R3lay (not set up), Task Manager, LiteConnekt, LiteSuite, Browser |
 | **Own art** (games) | Snake, Brickfit, Stackfall, Melon Knife, Traffic Racer |
 
 What an eye sees on the old ones:
@@ -21,7 +21,7 @@ What an eye sees on the old ones:
 1. **No titles.** Since 27 Nov most apps have no header bar, so Clock, Gallery, Music and Weather open on a bare screen. Only the content says where you are.
 2. **Loose controls.** Music's top row is four plain words (Library, Online, Mic test, Refresh) and its Previous/Play/Next are wide pills. Weather has "London / Change / Refresh" as plain text. Clock has a big blue pill at the bottom and tabs under it.
 3. **Cards that don't match.** Weather's and Task Manager's cards are a different grey and radius from Settings' (`#323237`, radius 28).
-4. **Blocksmith is a landscape layout squeezed into portrait.** The toolbar is cut off ("Bl..."), the stage and the palette fight for width.
+4. **Blocksmith is a landscape layout squeezed into portrait.** (Dropped from the overhaul, 13 Dec 2026: left as it is.) The toolbar is cut off ("Bl..."), the stage and the palette fight for width.
 5. **Browser's bar** is the shell's 92 px header with small icons and a cramped address field.
 6. **Empty states** are one line of small grey text, in different places on each screen.
 7. **Shell:** the dock's icons sit straight on the wallpaper; the pulled-down panel is only lightly dimmed, so the home screen's icon names read through behind the tiles (and the brightness slider's label is clipped); the app switcher shows a single card.
@@ -37,7 +37,7 @@ What is already fine and stays: the home screen, the lock screen, the apps menu,
 | Dock | **Floating rounded card** with the page dots above it. |
 | Pull-down panel | **Stays see-through** (same layout as now, tidier tiles), not a solid sheet. |
 
-Defaults taken without asking (say if you disagree): Blocksmith is re-laid for portrait; the apps menu gets a search field (a new small feature); everything keeps working in the light style and the six accents.
+Defaults taken without asking (say if you disagree): Blocksmith is left out of the overhaul (owner, 13 Dec 2026); the apps menu gets a search field (a new small feature); everything keeps working in the light style and the six accents.
 
 ## The design
 
@@ -58,7 +58,7 @@ The kit is Settings' (`apps/settings/ui.c`): top bar 112 px, cards radius 28 on 
 | New part | Used by |
 |---|---|
 | Centred title in the bar (replaces the left-aligned one) | every app, Settings, Files, Family included |
-| Full-width pill button (primary: accent, secondary: card) | LiteConnekt, Blocksmith's Run |
+| Full-width pill button (primary: accent, secondary: card) | LiteConnekt |
 | Round button (back, play, previous, next) | Music, Camera |
 | Big-number card | Weather, Task Manager (memory) |
 | Row with the app's icon | Task Manager |
@@ -80,7 +80,7 @@ The kit is Settings' (`apps/settings/ui.c`): top bar 112 px, cards radius 28 on 
 | **Task Manager** | Cards in another grey, no title | Bar; the memory card; Running as rows with the app's icon, its state and **End** as an action. | Memory numbers, per-app CPU and memory, ending an app. |
 | **R3lay** | Draws its own bar | The kit's bar, back button and **Me / + / Save** as its action; chat bubbles stay. Not seen configured on the PC. | All of text chat. |
 | **Browser** | The shell's 92 px header bar, small buttons | Same header bar, restyled in `kernel/wm.c`: round back, forward and reload buttons, one big address pill, tabs count, a ⋮ menu for the rest. | Everything it does today. This one touches shell code (`wm.c`, `headerbar_h`). |
-| **Blocksmith** | Landscape layout in portrait | Portrait: the stage on top (4:3), Script and Stage log as tabs, the script workspace under it, and the **palette as a bottom sheet** (category chips and blocks) so the script gets the room. **Run** is a pill in the bar; New, Open, Save, Stop move into the bar's back menu. | Every block, saving and opening programs, run and stop. The biggest rewrite of the apps. |
+| ~~**Blocksmith**~~ | Dropped from the overhaul (owner, 13 Dec 2026): stays as it is. | | |
 | **LiteSuite** | Four big pills, empty text | Bar; three tiles (Document, Spreadsheet, Text file); **Open from Files** as a row; a Recent list. Its editors keep their own toolbars. | Everything. |
 | **LiteConnekt** | Two lines of text | Bar; a status card; a primary **Pair with a computer** pill. What it shows once paired is kept and gets the kit's cards (not seen on the PC, which has no paired computer). | Pairing, send both ways. |
 | **Settings, Files, Family** | Title on the left | Title centred (one line in the kit). | Everything. |
@@ -111,25 +111,24 @@ Each phase ends with: a strict build, `bash tools/check-app.sh NAME` for each ap
 | 3 | Clock, Music | None |
 | 4 | Gallery, Camera, LiteConnekt, LiteSuite's start page | None |
 | 5 | R3lay's bar, Browser's header (restyle) | `kernel/wm.c` |
-| 6 | Blocksmith portrait rebuild | None |
-| 7 | Shell: dock card, lock screen notification cards, control centre tidy, apps menu search, app switcher carousel | `kernel/desktop.c`, `kernel/lockscreen.c` |
+| 6 | Shell: dock card, lock screen notification cards, control centre tidy, apps menu search, app switcher carousel | `kernel/desktop.c`, `kernel/lockscreen.c` |
 
-The order puts the cheap, visible apps first and the risky pieces (Browser's shell header, the Blocksmith rewrite, the shell) last, so the owner sees progress early and a problem in phase 6 doesn't block phases 1 to 5.
+The order puts the cheap, visible apps first and the risky pieces (Browser's shell header, the shell) last, so the owner sees progress early and a problem in phase 6 doesn't block phases 1 to 5.
 
 ## Risks
 
-- **The family-controls session also edits `kernel/desktop.c` and `apps/family`.** Phase 7 touches `desktop.c`: check `git status` and recent commits before editing, keep edits small and commit as I go. Phase 1 touches `apps/family` only to change its include and its Makefile line.
+- **The family-controls session also edits `kernel/desktop.c` and `apps/family`.** Phase 6 touches `desktop.c`: check `git status` and recent commits before editing, keep edits small and commit as I go. Phase 1 touches `apps/family` only to change its include and its Makefile line.
 - **Tests tap by position.** Every layout that moves moves tests (Settings did in all its phases). The home screen tests (`appslot.py` positions) are the most fragile: the dock moves to y 1188 inside a card, but its tap centres stay put on purpose.
 - **Memory and speed.** The kit in each app costs a little code. Cards, rounded rects and the carousel's rounded thumbnails are CPU work on a Cortex-A53: the switcher keeps one kept copy of the home screen and only moves the cards. Not measured on the phone; the Settings remake had the same worry and it was fine.
 - **Only the PC was seen.** Camera, Browser, R3lay and the real Gallery are not seen on the PC. Their phases need a look on the phone before they count as done.
 - **Centred title in Settings** changes screens the owner already approved on the phone (Settings, Files, Family): it's one line in the kit, and easy to revert.
-- **The Browser's bar lives in the shell** (`kernel/wm.c`): a mistake there shows in every window using the header bar (Browser and Blocksmith). Both get checked.
+- **The Browser's bar lives in the shell** (`kernel/wm.c`): a mistake there shows in every window using the header bar (Browser; Blocksmith also uses it, so check it still looks right).
 - **Light style and accents.** Mockups show dark, plus light for Clock and the control centre. Each phase checks both and two accents, as Settings' phase 6 did.
 - **The repo is public.** The mockups use made-up data only (song names, an alarm, a message). No real details are in them.
 
 ## What must survive
 
-Everything in the table above. Nothing is dropped. Things that move: Music's Mic test and Refresh into a Tools card, Weather's Refresh into a row, Blocksmith's New/Open/Save/Stop into a menu, the Clock's Add button to the top bar. The `user: ...` log lines the tests read stay.
+Everything in the table above. Nothing is dropped. Things that move: Music's Mic test and Refresh into a Tools card, Weather's Refresh into a row, the Clock's Add button to the top bar. The `user: ...` log lines the tests read stay.
 
 ## Open decisions
 
@@ -138,4 +137,4 @@ Each has a default that applies unless the owner says otherwise.
 1. **Calculator's bar.** Default: none (it's a calculator). Alternative: a bar with a "Calculator" title.
 2. **Apps menu search.** Default: add it (new feature, a few dozen lines). Alternative: leave the apps menu as it is.
 3. **Camera's mode names.** The mockup says "Fast" and "Full size"; today's labels are for the 2080x1170 and 4160x2340 modes. Default: "Fast" and "Full size".
-4. **Blocksmith.** Default: the portrait rebuild, last of the apps. Alternative: drop it from the overhaul and leave it as it is.
+4. **Blocksmith.** Decided 13 Dec 2026: dropped from the overhaul, left as it is.

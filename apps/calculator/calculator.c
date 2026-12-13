@@ -14,6 +14,7 @@
 #include "kernel/theme.h"
 #include "kernel/widget.h"
 #include "sdk/kern86.h"
+#include "sdk/ui.h"                 /* only its colours: the page and the cards */
 
 #define SCALE   1000000LL                   /* millionths */
 #define LIMIT   (99999999999LL * SCALE)     /* 11 digits before the point */
@@ -327,14 +328,15 @@ static void draw_key(int i)
     struct wg_button *b = &buttons[i];
     const struct key *k = &keys[i];
     struct gfx_rect r = b->r;
+    uint32_t card = ui_card_colour();
     uint32_t bg = k->style == WG_BUTTON_SUGGESTED ? t->accent_bg
-                : is_op(k->action) ? gfx_mix(t->accent_bg, t->button_bg, 70)
-                : k->style == WG_BUTTON_DESTRUCTIVE ? gfx_mix(t->destructive, t->button_bg, 60) : t->button_bg;
+                : is_op(k->action) ? gfx_mix(t->accent_bg, card, 70)
+                : k->style == WG_BUTTON_DESTRUCTIVE ? gfx_mix(t->destructive, card, 60) : card;
     uint32_t fg = k->style == WG_BUTTON_SUGGESTED ? t->accent_fg : t->fg;
     if (b->pressed)
         bg = gfx_mix(t->fg, bg, 50);
-    gfx_fill_rect(&canvas, r.x, r.y, r.w, r.h, t->window_bg);
-    gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, (r.h < r.w ? r.h : r.w) / 2, bg);
+    gfx_fill_rect(&canvas, r.x, r.y, r.w, r.h, ui_bg());
+    gfx_fill_round_rect(&canvas, r.x, r.y, r.w, r.h, (r.h < r.w ? r.h : r.w) * 3 / 10, bg);
     enum text_style st = (k->action >= '0' && k->action <= '9') || is_op(k->action) || k->action == '=' ||
                          k->action == '.' ? TEXT_LARGE : TEXT_HEADING;     /* words smaller: C, Del, % */
     text_draw(&canvas, r.x + (r.w - text_width(k->label, st)) / 2, r.y + (r.h - text_height(st)) / 2, k->label,
@@ -346,8 +348,7 @@ static void draw_display(void)
 {
     const struct theme *t = theme_get();
     struct gfx_rect d = display;
-    gfx_fill_rect(&canvas, d.x - 2, d.y - 2, d.w + 4, d.h + 4, t->window_bg);
-    gfx_fill_round_rect(&canvas, d.x, d.y, d.w, d.h, 24, t->light ? t->view_bg : gfx_mix(t->ink, t->window_bg, 20));
+    gfx_fill_rect(&canvas, d.x - 2, d.y - 2, d.w + 4, d.h + 4, ui_bg());      /* no card: the sum and the answer on the page */
     char value[40];
     if (error)
         memcpy(value, "Error", 6);
@@ -370,18 +371,17 @@ static void draw_display(void)
             *end++ = '0';
         *end = '\0';
     }
-    int pad = 28;
-    text_draw_fit(&canvas, d.x + d.w - pad - text_width(expr, TEXT_HEADING), d.y + 24, expr,
-                  d.w - 2 * pad, TEXT_HEADING, t->fg_dim);
+    int pad = 8, vy = d.y + d.h - text_height(TEXT_LARGE) - 24;
+    text_draw_fit(&canvas, d.x + d.w - pad - text_width(expr, TEXT_BODY), vy - text_height(TEXT_BODY) - 12, expr,
+                  d.w - 2 * pad, TEXT_BODY, t->fg_dim);
     int vw = text_width(value, TEXT_LARGE);
-    text_draw(&canvas, d.x + d.w - pad - vw, d.y + d.h - text_height(TEXT_LARGE) - 24, value,
-              TEXT_LARGE, error ? t->destructive : t->fg);
+    text_draw(&canvas, d.x + d.w - pad - vw, vy, value, TEXT_LARGE, error ? t->destructive : t->fg);
     k86_present(d.x - 2, d.y - 2, d.w + 4, d.h + 4);
 }
 
 static void draw_all(void)
 {
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, theme_get()->window_bg);
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, ui_bg());
     for (int i = 0; i < NKEYS; i++)
         draw_key(i);
     k86_present(0, 0, canvas.w, canvas.h);

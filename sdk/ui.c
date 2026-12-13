@@ -196,7 +196,11 @@ void ui_row_draw(struct gfx_surface *s, struct gfx_rect r, const struct ui_row *
         gfx_fill_round_rect(s, x, by, bw, 12, 6, t->light ? 0xe2e2e6 : 0x55555a);
         gfx_fill_round_rect(s, x, by, fw > 12 ? fw : 12, 12, 6, t->accent_bg);
     }
-    if (row->icon != UI_ICON_NONE) {
+    if (row->icon_px) {
+        gfx_blit_alpha_scaled(s, (struct gfx_rect){ x, cy - UI_ICON_SIZE / 2, UI_ICON_SIZE, UI_ICON_SIZE }, row->icon_px,
+                              K86_ICON, K86_ICON, K86_ICON, 255);
+        x += UI_ICON_SIZE + 24;
+    } else if (row->icon != UI_ICON_NONE) {
         ui_icon_draw(s, row->icon, x, cy - UI_ICON_SIZE / 2);
         x += UI_ICON_SIZE + 24;
     }
@@ -411,7 +415,7 @@ void ui_draw(struct ui_list *l, struct gfx_surface *s)
                 if ((k == l->pressed || k == l->focus) && !l->item[k].row.quiet)
                     gfx_fill_rect(s, r.x, r.y, r.w, r.h, ui_lit_colour());
                 if (k > i) {            /* a divider, from where the text starts */
-                    int in = UI_PAD + (l->item[k].row.icon != UI_ICON_NONE ? UI_ICON_SIZE + 24 : 0);
+                    int in = UI_PAD + (l->item[k].row.icon != UI_ICON_NONE || l->item[k].row.icon_px ? UI_ICON_SIZE + 24 : 0);
                     gfx_fill_rect(s, r.x + in, r.y, r.w - in, 1, ui_divider_colour());
                 }
                 ui_row_draw(s, r, &l->item[k].row);

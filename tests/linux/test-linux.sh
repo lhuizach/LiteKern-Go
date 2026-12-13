@@ -382,11 +382,11 @@ check "Gallery: a video's tile, opened, played and paused" \
 
 
 # The Task Manager (the 7th icon): Calculator opened first, then Home; it
-# lists both (itself marked), with their memory; Calculator's Stop
-# (597,518) asks, Enter stops it.
-path; open_app "Calculator"; add phone_home sleep:0.8; tap_app "Task Manager"; add sleep:1.5; go 597 518; click; add sleep:0.8 ret sleep:1.5
+# lists both (itself marked), with their memory; Calculator's row
+# (360,560) asks to end it, Enter ends it.
+path; open_app "Calculator"; add phone_home sleep:0.8; tap_app "Task Manager"; add sleep:1.5; go 360 560; click; add sleep:0.8 ret sleep:1.5
 run $SHELL_BIN build-linux/test/disk.img "$P"
-check "Task Manager: the running apps, and Stop ends one" \
+check "Task Manager: the running apps, and a tap on one ends it" \
     '^user: taskmgr: open, 2 apps running$' \
     '^user: taskmgr: stop Calculator: done$' \
     '^lkx: Calculator was stopped from the Task Manager$' \

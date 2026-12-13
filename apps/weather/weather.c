@@ -1,5 +1,5 @@
 /* Weather: today's weather and the next three days for a city, from open-meteo.com (no key, no account).
- * Change picks the city from a list; Refresh asks again. The numbers come from a small helper, this same
+ * Change (in the bar) picks the city from a list; Refresh asks again. Drawn with the apps' kit (sdk/ui.h). The numbers come from a small helper, this same
  * program started as `weather --fetch` (no window): it asks the internet, writes /dev/shm/lkx-weather and
  * exits, so a slow network never holds the screen. The home screen's Weather widget starts it the same way
  * and shows what it left there. The city is kept in /extras/weather.cfg.
@@ -23,6 +23,7 @@
 #include "kernel/widget.h"
 #include "kernel/wxicon.h"
 #include "sdk/kern86.h"
+#include "sdk/ui.h"
 
 #define STATE_FILE "/dev/shm/lkx-weather"
 #define STATE_TMP "/dev/shm/lkx-weather.tmp"
@@ -297,27 +298,24 @@ static int fetch_main(void)
 
 /* --- the window ------------------------------------------------------------------------------------ */
 
+#define CARD_H 300
+#define ID_REFRESH 1
+#define ID_CITY 100                     /* a city's row: ID_CITY + its place in cities[] */
+
 static struct k86_window win;
-static struct gfx_surface canvas;
+static struct gfx_surface whole, canvas;        /* the window; what's under the bar */
+static struct ui_list list;
 static struct wx wx;
 static pid_t fetch_pid;                 /* the helper that's asking, or 0 */
 static uint32_t fetch_started;
 static int picking;                     /* the city list is up */
-static struct wg_list list;
-static struct wg_button b_change, b_refresh;
 static int fetch_failed;
+static char bar_shown[48];              /* what the bar says now, so it's set again only when that changes */
+static int bar_back_shown = -1;
 
 static const char *const day_names[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
 
-static void row(void *ctx, int i, struct wg_row *out)
-{
-    (void)ctx;
-    out->name = cities[i].name;
-    out->detail = 0;
-    out->icon = WG_ICON_NONE;
-}
-
-static int whole(int tenths)            /* tenths of a degree -> whole degrees, rounded */
+static int whole_deg(int tenths)        /* tenths of a degree -> whole degrees, rounded */
 {
     return tenths >= 0 ? (tenths + 5) / 10 : -((-tenths + 5) / 10);
 }
@@ -345,79 +343,121 @@ static void start_fetch(void)
     fetch_failed = 0;
 }
 
-static void layout(void)
+/* Today: the icon, the temperature, the sky and the day's high and low, on the card. */
+static void draw_now(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
 {
+    (void)arg;
+    (void)lit;
     const struct theme *t = theme_get();
-    int bw = 168;
-    b_refresh = (struct wg_button){ .r = { canvas.w - 24 - bw, 20, bw, t->button_size }, .label = "Refresh",
-                                    .style = WG_BUTTON_FLAT };
-    b_change = (struct wg_button){ .r = { canvas.w - 24 - 2 * bw - 12, 20, bw, t->button_size }, .label = "Change",
-                                   .style = WG_BUTTON_FLAT };
-    int top = 20 + t->button_size + 20;
-    list.r = (struct gfx_rect){ 24, top, canvas.w - 48, canvas.h - top - 24 };
+    int cat = wx_category(wx.code);
+    if (t->light)                       /* a white cloud wouldn't show on a white card: a sky colour */
+        gfx_fill_round_rect(s, r.x, r.y, r.w, r.h, UI_RADIUS, 0xc6d6ee);
+    wx_draw(s, r.x + 166, r.y + r.h / 2, 100, cat, !wx.day);
+    char deg[24];
+    snprintf(deg, sizeof(deg), "%d\xb0", whole_deg(wx.temp));
+    text_draw(s, r.x + 336, r.y + 36, deg, TEXT_LARGE, t->fg);
+    text_draw_fit(s, r.x + 336, r.y + 116, wx_text(cat), r.w - 336 - UI_PAD, TEXT_HEADING, t->fg);
+    char hl[64];
+    snprintf(hl, sizeof(hl), "High %d\xb0   Low %d\xb0", whole_deg(wx.hi[0]), whole_deg(wx.lo[0]));
+    text_draw_fit(s, r.x + 336, r.y + 180, hl, r.w - 336 - UI_PAD, TEXT_BODY, t->fg_dim);
 }
 
-static void draw_temp(int x, int y, int tenths, enum text_style st, uint32_t col)
+/* The next days: the name, a small icon, the high and the low, as rows in one card. */
+static void draw_days(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
 {
-    char s[24];
-    snprintf(s, sizeof(s), "%d\xb0", whole(tenths));
-    text_draw(&canvas, x, y, s, st, col);
+    (void)arg;
+    (void)lit;
+    const struct theme *t = theme_get();
+    struct k86_time now;
+    int wd = k86_time(&now) ? 0 : now.weekday;
+    for (int i = 1; i < DAYS; i++) {
+        int y = r.y + (i - 1) * UI_ROW_H, cy = y + UI_ROW_H / 2;
+        if (i > 1)
+            gfx_fill_rect(s, r.x + UI_PAD, y, r.w - UI_PAD, 1, ui_divider_colour());
+        text_draw(s, r.x + UI_PAD, cy - text_height(TEXT_BODY) / 2, i == 1 ? "Tomorrow" : day_names[(wd + i) % 7],
+                  TEXT_BODY, t->fg);
+        wx_draw(s, r.x + r.w / 2 + 20, cy, 34, wx_category(wx.dcode[i]), 0);
+        char hi[24], lo[24];
+        snprintf(hi, sizeof(hi), "%d\xb0", whole_deg(wx.hi[i]));
+        snprintf(lo, sizeof(lo), "%d\xb0", whole_deg(wx.lo[i]));
+        int right = r.x + r.w - UI_PAD;
+        text_draw(s, right - text_width(lo, TEXT_BODY), cy - text_height(TEXT_BODY) / 2, lo, TEXT_BODY, t->fg_dim);
+        text_draw(s, right - 90 - text_width(hi, TEXT_BODY), cy - text_height(TEXT_BODY) / 2, hi, TEXT_BODY, t->fg);
+    }
+}
+
+/* Nothing to show yet: a card with the reason. */
+static void draw_empty(struct gfx_surface *s, struct gfx_rect r, int arg, int lit)
+{
+    (void)arg;
+    (void)lit;
+    const struct theme *t = theme_get();
+    const char *title = fetch_pid > 0 ? "Getting the weather" : "No weather yet";
+    const char *line = fetch_pid > 0 ? "One moment." : fetch_failed ? "Check the Wi-Fi, then Refresh." : "Refresh to ask for it.";
+    int y = r.y + (r.h - text_height(TEXT_HEADING) - 12 - text_height(TEXT_BODY)) / 2;
+    text_draw(s, r.x + (r.w - text_width(title, TEXT_HEADING)) / 2, y, title, TEXT_HEADING, t->fg);
+    text_draw(s, r.x + (r.w - text_width(line, TEXT_BODY)) / 2, y + text_height(TEXT_HEADING) + 12, line, TEXT_BODY,
+              t->fg_dim);
+}
+
+static char foot[96];
+
+static void build_main(void)
+{
+    ui_clear(&list, canvas.w);
+    if (wx.ok) {
+        ui_target(&list, ui_block(&list, CARD_H), UI_NONE, draw_now, 0);
+        ui_caption(&list, "Next days");
+        ui_target(&list, ui_block(&list, (DAYS - 1) * UI_ROW_H), UI_NONE, draw_days, 0);
+    } else {
+        ui_target(&list, ui_block(&list, 220), UI_NONE, draw_empty, 0);
+    }
+    ui_add(&list, (struct ui_row){ .kind = UI_ACTION, .id = ID_REFRESH, .label = "Refresh" });
+    if (wx.ok) {
+        long age = (long)time(0) - wx.when;
+        if (age < 90)
+            snprintf(foot, sizeof(foot), "Updated just now. Weather from open-meteo.com.");
+        else
+            snprintf(foot, sizeof(foot), "Updated %ld min ago. Weather from open-meteo.com.", age / 60);
+        ui_note(&list, foot, 0);
+    }
+}
+
+static void build_cities(void)
+{
+    ui_clear(&list, canvas.w);
+    for (int i = 0; i < NCITIES; i++)
+        ui_add(&list, (struct ui_row){ .kind = UI_CHOICE, .id = ID_CITY + i, .label = cities[i].name,
+                                       .on = !strcmp(cities[i].name, cur_city) });
+}
+
+/* The bar says the city and has Change; on the city list it says so and has a back button. */
+static void set_bar(void)
+{
+    char title[48];
+    if (picking)
+        snprintf(title, sizeof(title), "Choose a city");
+    else
+        snprintf(title, sizeof(title), "%s", wx.ok ? wx.city : cur_city);
+    if (strcmp(title, bar_shown) || bar_back_shown != picking) {
+        snprintf(bar_shown, sizeof(bar_shown), "%s", title);
+        bar_back_shown = picking;
+        ui_bar_set(title, picking);
+        if (!picking)
+            ui_bar_action("Change");
+    }
 }
 
 static void draw_all(void)
 {
-    const struct theme *t = theme_get();
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
     k86_loading(!picking && fetch_pid > 0);
-    if (picking) {
-        wg_label(&canvas, 24, 24, "Choose a city", WG_TEXT_HEADING);
-        wg_list_draw(&canvas, &list);
-        k86_present(0, 0, canvas.w, canvas.h);
-        return;
-    }
-    char title[48];
-    snprintf(title, sizeof(title), "%s", wx.ok ? wx.city : cur_city);
-    wg_text_fit(&canvas, 24, 24, title, canvas.w - 24 - 2 * 168 - 36 - 24, t->fg);
-    wg_button_draw(&canvas, &b_change);
-    wg_button_draw(&canvas, &b_refresh);
-    if (!wx.ok) {
-        if (fetch_pid <= 0)
-            wg_label_centred(&canvas, canvas.w / 2, 300, "No weather yet", WG_TEXT_TITLE);
-        if (fetch_failed)
-            wg_label_centred(&canvas, canvas.w / 2, 360, "Check the Wi-Fi, then Refresh", WG_TEXT_DIM);
-        k86_present(0, 0, canvas.w, canvas.h);
-        return;
-    }
-    int cat = wx_category(wx.code);
-    gfx_fill_round_rect(&canvas, 24, 120, canvas.w - 48, 400, 40, t->button_bg);
-    wx_draw(&canvas, 190, 290, 100, cat, !wx.day);
-    draw_temp(360, 190, wx.temp, TEXT_LARGE, t->fg);
-    text_draw(&canvas, 360, 270, wx_text(cat), TEXT_HEADING, t->fg);
-    char hl[64];
-    snprintf(hl, sizeof(hl), "High %d\xb0   Low %d\xb0", whole(wx.hi[0]), whole(wx.lo[0]));
-    text_draw(&canvas, 360, 330, hl, TEXT_BODY, gfx_mix(t->fg, t->button_bg, 170));
-    struct k86_time now;
-    int wd = k86_time(&now) ? 0 : now.weekday;
-    for (int i = 1; i < DAYS; i++) {
-        int y = 560 + (i - 1) * 120;
-        gfx_fill_round_rect(&canvas, 24, y, canvas.w - 48, 104, 28, t->button_bg);
-        text_draw(&canvas, 56, y + 30, i == 1 ? "Tomorrow" : day_names[(wd + i) % 7], TEXT_HEADING, t->fg);
-        wx_draw(&canvas, 400, y + 52, 34, wx_category(wx.dcode[i]), 0);
-        char hi[24], lo[24];
-        snprintf(hi, sizeof(hi), "%d\xb0", whole(wx.hi[i]));
-        snprintf(lo, sizeof(lo), "%d\xb0", whole(wx.lo[i]));
-        text_draw(&canvas, canvas.w - 56 - text_width(lo, TEXT_HEADING), y + 30, lo, TEXT_HEADING,
-                  gfx_mix(t->fg, t->button_bg, 150));
-        text_draw(&canvas, canvas.w - 56 - 90 - text_width(hi, TEXT_HEADING), y + 30, hi, TEXT_HEADING, t->fg);
-    }
-    char foot[64];
-    long age = (long)time(0) - wx.when;
-    if (age < 90)
-        snprintf(foot, sizeof(foot), "Updated just now");
+    set_bar();
+    if (picking)
+        build_cities();
     else
-        snprintf(foot, sizeof(foot), "Updated %ld min ago", age / 60);
-    wg_label_centred(&canvas, canvas.w / 2, canvas.h - 60, foot, WG_TEXT_SMALL);
-    k86_present(0, 0, canvas.w, canvas.h);
+        build_main();
+    ui_draw(&list, &canvas);
+    ui_present_page(0);
 }
 
 static void reload(void)
@@ -434,7 +474,7 @@ static void need_fresh(void)
 
 static void set_timer(void)
 {
-    k86_timer_set(fetch_pid > 0 ? 500 : wg_list_gliding(&list) ? 16 : 30000);
+    k86_timer_set(fetch_pid > 0 ? 500 : ui_gliding(&list) ? 16 : 30000);
 }
 
 static void on_timer(void)
@@ -449,17 +489,24 @@ static void on_timer(void)
             kill(fetch_pid, SIGKILL);
             fetch_failed = 1;
         }
-        layout();
         draw_all();
-    } else if (picking && wg_list_gliding(&list)) {
-        wg_list_tick(&list, k86_uptime_ms());
+    } else if (ui_gliding(&list)) {
+        ui_tick(&list, k86_uptime_ms());
         draw_all();
-    } else {
+    } else if (!picking) {
         reload();
         need_fresh();
-        layout();
         draw_all();
     }
+    set_timer();
+}
+
+static void show_cities(int on)
+{
+    picking = on;
+    ui_reset(&list);
+    k86_back_wanted(on);
+    draw_all();
     set_timer();
 }
 
@@ -469,42 +516,43 @@ static void choose(int i)
     cur_lon = cities[i].lon;
     snprintf(cur_city, sizeof(cur_city), "%s", cities[i].name);
     save_config();
-    picking = 0;
-    k86_back_wanted(0);
     memset(&wx, 0, sizeof(wx));
     unlink(STATE_FILE);
     start_fetch();
-    layout();
-    draw_all();
-    set_timer();
+    show_cities(0);
 }
 
-static void on_pointer(const struct k86_event *ev)
+static void resize(int w, int h)
 {
-    struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
-    if (picking) {
-        enum wg_list_result r = wg_list_pointer(&list, &p);
-        if (r == WG_LIST_ACTIVATE && list.selected >= 0) {
-            choose(list.selected);
-            return;
-        }
-        if (r != WG_LIST_NONE || list.dirty)
-            draw_all();
-        set_timer();
+    whole.w = w;
+    whole.h = h;
+    ui_bind(&whole);
+    canvas = ui_body();
+    bar_back_shown = -1;                /* the bar is drawn again */
+}
+
+static void on_pointer(struct k86_event *ev)
+{
+    enum ui_tapped tapped;
+    if (ui_bar_pointer(ev, &tapped)) {
+        if (tapped == UI_TAPPED_ACTION && !picking)
+            show_cities(1);
+        else if (tapped == UI_TAPPED_BACK && picking)
+            show_cities(0);
         return;
     }
-    if (wg_button_pointer(&b_change, &p)) {
-        picking = 1;
-        k86_back_wanted(1);
-        draw_all();
-    } else if (wg_button_pointer(&b_refresh, &p)) {
+    ev->y -= UI_BAR_H;
+    int id = ui_pointer(&list, ev);
+    if (id == ID_REFRESH) {
         start_fetch();
-        layout();
         draw_all();
-        set_timer();
-    } else if (b_change.dirty || b_refresh.dirty) {
+    } else if (id >= ID_CITY && id < ID_CITY + NCITIES) {
+        choose(id - ID_CITY);
+        return;
+    } else if (list.dirty || ui_gliding(&list)) {
         draw_all();
     }
+    set_timer();
 }
 
 int main(int argc, char **argv)
@@ -513,14 +561,13 @@ int main(int argc, char **argv)
         return fetch_main();
     if (k86_window_open(&win))
         return 1;
-    canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
-    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
-    list = (struct wg_list){ .selected = -1, .hover = -1, .row = row, .last_click_row = -1 };
-    wg_list_set_count(&list, NCITIES);
+    whole = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    k86_window_bare(1);                         /* no header bar of the shell's: ui.c draws ours */
+    resize(win.w, win.h);
+    ui_reset(&list);
     load_config();
     read_state(&wx);
     need_fresh();
-    layout();
     draw_all();
     set_timer();
     for (;;) {
@@ -535,25 +582,19 @@ int main(int argc, char **argv)
             on_timer();
             break;
         case K86_EVENT_SCROLL:
-            if (picking && wg_list_scroll(&list, ev.x, ev.y, ev.id))
+            ui_wheel(&list, ev.id);
+            if (list.dirty)
                 draw_all();
             break;
         case K86_EVENT_KEY:
-            if (picking && ev.key.pressed && ev.key.key == KEY_ESC) {
-                picking = 0;
-                k86_back_wanted(0);
-                layout();
-                draw_all();
-            }
+            if (picking && ev.key.pressed && ev.key.key == KEY_ESC)
+                show_cities(0);
             break;
         case K86_EVENT_THEME:
-            layout();
             draw_all();
             break;
         case K86_EVENT_RESIZE:
-            canvas.w = ev.x;
-            canvas.h = ev.y;
-            layout();
+            resize(ev.x, ev.y);
             draw_all();
             break;
         case K86_EVENT_CLOSE:

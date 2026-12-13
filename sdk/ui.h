@@ -90,6 +90,7 @@ struct ui_row {
     int busy;                           /* UI_NETWORK: being joined: the loading ring, not the bars */
     int meter;                          /* 1 to 100: a thin bar that full under it (the row is taller) */
     int quiet;                          /* it doesn't light under a finger */
+    const uint32_t *icon_px;            /* an app's own icon (K86_ICON square, ARGB) in place of `icon`: Task Manager */
 };
 
 /* A row's contents in r, on a card already drawn. */
