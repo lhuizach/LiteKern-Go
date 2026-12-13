@@ -47,9 +47,9 @@ Not planned:
 | Trick | Answer |
 |---|---|
 | Restart to reset the count | Save the count at least once a minute |
-| Change the time zone to dodge bedtime | Time zone needs the parent PIN while controls are on |
+| Change the time zone to dodge bedtime | The time zone is locked while controls are on (Run Setup Again skips that page) |
 | Let the clock go wrong while offline | Count use with the uptime clock; never give a new day when the date goes backwards. **Checked 2 Dec 2026: the phone does not keep the date when off**, see "The phone's clock" below; phase 2 needs an answer for bedtime |
-| Switch user, add a user, run setup again | The limits belong to the phone, not the user account |
+| Switch user, add a user | The limits belong to the phone, not the user account |
 | Airplane mode to avoid new rules | The last rules stay in force offline |
 | Cover screen | Time keeps counting, and a lock still applies |
 | Another way into a blocked app (open a file from Files, a widget's helper) | Check where the shell starts and opens apps, not just the home screen icon |
@@ -228,7 +228,7 @@ Each ends with PC tests passing, then a push to the phone with the owner's yes. 
 - **2 more minutes** (asked 3 Dec 2026, for when he's in the middle of something): a button on the "time's up" screen, no PIN. Once a day for each limit: the screen time, the games together, and each app that has its own limit. Not for bedtime, lock now or a blocked app (decided 3 Dec). While it can still be had, the app that was in front isn't closed at once: it is put aside for a minute and comes back as it was if the button is pressed; OK, Home, Back or the minute running out closes it. Taken ones are kept in the rules file, so a restart doesn't give them again. So the most it adds in a day is 2 minutes for each limit that is set.
 - **Daily limit** is the whole day's screen time (any app, the home screen too). Time spent looking at the "time's up" screen isn't counted.
 - **Bonus time** (15, 30, 60 minutes) lifts the daily limit and bedtime and ends "lock now". It is used up only while it is what keeps the phone open, and ends with the day or with the bedtime it was given in. It doesn't lift one app's limit or a block.
-- **Locked while the controls are on:** the time zone (Settings is refused, and a change made some other way is put back) and Run Setup Again. Turning the controls off (rules and PIN are kept) opens both.
+- **Locked while the controls are on:** the time zone (Settings is refused, and a change made some other way is put back). Turning the controls off (rules and PIN are kept) opens it. Run Setup Again is allowed (owner, 13 Dec 2026); while the controls are on it skips its time zone page.
 - **The date after a restart:** saved with the counts as "date minus the clock's counter". With no date, it is worked out from the counter. A counter lower than the saved one isn't trusted.
 
 Limits, known:

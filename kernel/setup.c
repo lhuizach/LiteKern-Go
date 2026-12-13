@@ -3,6 +3,7 @@
 #include "kernel/setup.h"
 #include "kernel/desktop.h"
 #include "kernel/errno.h"
+#include "kernel/famrules.h"
 #include "kernel/input.h"
 #include "kernel/kern86_abi.h"
 #include "kernel/lockscreen.h"
@@ -62,10 +63,11 @@ static struct {
     char padc[12];
 } su;
 
-/* The name and PIN pages are for the first run; "Run Setup Again" leaves who you are alone. */
+/* The name and PIN pages are for the first run; "Run Setup Again" leaves who you are alone, and with the
+ * family controls on the time zone too (the parents' bedtime goes by it). */
 static int hidden(int page)
 {
-    return !su.first && (page == P_NAME || page == P_PIN);
+    return !su.first && (page == P_NAME || page == P_PIN || (page == P_ZONE && famrules_on()));
 }
 
 static int step(int page, int dir)
@@ -827,7 +829,7 @@ static void tap(int x, int y)
             return;
         }
         if (inside(su.btn, x, y))
-            go(P_ZONE);
+            go(step(P_WIFI, 1));
         return;
     }
     if (su.page == P_ZONE) {

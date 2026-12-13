@@ -689,8 +689,6 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
         wm_set_back_wanted(lkx_window(), a1 != 0);
         return 0;
     case SYS_SETUP_RUN:
-        if (famrules_on())
-            return -EPERM;              /* it changes the time zone */
         if (!setup_active())
             setup_start(0);
         return 0;

@@ -1264,12 +1264,12 @@ check "family rules: the reset file wipes the controls and is taken away" \
 famrun reset 1 "$FAMNOON" "sleep:2"
 check "family rules: ... and they stay wiped" '^family: rules off$'
 
-# The calls an app might try: without the PIN nothing changes, and the time zone and setup stay shut.
+# The calls an app might try: without the PIN nothing changes, and the time zone stays shut. The setup may run.
 cp build/test-apps/litekernx.img $FAM/fam-spy2.img
 python3 tests/linux/family-rules.py $FAM/fam-spy2.img app=Snake,1,-1
 path; add sleep:1; APPSET=tests tap_app FamilySpy; add sleep:3
 famrun spy2 1 "$FAMNOON" "$P"
-check "family rules: without the PIN an app can't change them, the time zone or run the setup" \
+check "family rules: without the PIN an app can't change them or the time zone" \
     '^user: familyspy: change 1 without the PIN: -1, controls on$' \
     '^user: familyspy: change 2 without the PIN: -1, controls on$' \
     '^user: familyspy: change 3 without the PIN: -(1|16), controls on$' \
@@ -1279,7 +1279,7 @@ check "family rules: without the PIN an app can't change them, the time zone or 
     '^user: familyspy: change 12 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: change 13 without the PIN: -(1|16), controls on$' \
     '^user: familyspy: change 14 without the PIN: -(1|16), controls on$' \
-    '^user: familyspy: time zone: -1$' '^user: familyspy: setup: -1$' \
+    '^user: familyspy: time zone: -1$' '^user: familyspy: setup: 0$' \
     '^user: familyspy: all refused$' '!^family: rules changed' '!crashed|PANIC'
 
 # Family controls, phase 3 (platform/famlink.c): the link to the parents' phones, against a made-up
