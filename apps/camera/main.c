@@ -33,6 +33,12 @@
 static struct k86_window win;
 static struct gfx_surface canvas;
 static int have_camera, shoot, busy;
+/* Video's two kinds. Smooth: the picture is drawn at SMOOTH_W wide and shown enlarged, for near 30 a second.
+ * Quality: drawn at the screen's size and shrunk to 576 x 1024, sharper and about half as many. */
+#define SMOOTH_W 432
+static int quality;
+static uint32_t *small_pic;             /* the picture while recording Smooth */
+static int small_h;                     /* 0: not recording Smooth */
 static int zoom = 1;                    /* 1, 2 or 3 */
 static struct photo_job *job;           /* a photo being made in the background */
 static uint32_t job_began;
@@ -114,6 +120,42 @@ static void pill_draw(void)
     }
 }
 
+/* Under Photo / Video, in Video: Smooth / Quality. */
+static int kind_y(void)
+{
+    return pill_y() + PILL_H + 16;
+}
+
+static void kind_draw(void)
+{
+    static const char *const names[2] = { "Smooth", "Quality" };
+    if (!video_mode || rec_active())
+        return;
+    gfx_fill_round_rect(&canvas, pill_x(), kind_y(), PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
+    for (int i = 0; i < 2; i++) {
+        int x = pill_x() + i * PILL_W, on = i == quality;
+        if (on)
+            gfx_fill_round_rect(&canvas, x + 4, kind_y() + 4, PILL_W - 8, PILL_H - 8, (PILL_H - 8) / 2, 0xffffff);
+        text_draw(&canvas, x + (PILL_W - text_width(names[i], TEXT_BOLD)) / 2,
+                  kind_y() + (PILL_H - text_height(TEXT_BOLD)) / 2, names[i], TEXT_BOLD, on ? 0x202020 : 0xffffff);
+    }
+}
+
+static int start_recording(void)
+{
+    if (quality)
+        return rec_start(576, 1024);
+    int h = (int)((int64_t)SMOOTH_W * canvas.h / canvas.w) & ~15;    /* the screen's shape, whole JPEG blocks */
+    small_pic = malloc((size_t)SMOOTH_W * (size_t)h * 4);
+    if (!small_pic || rec_start(SMOOTH_W, h)) {
+        free(small_pic);
+        small_pic = 0;
+        return -1;
+    }
+    small_h = h;
+    return 0;
+}
+
 static int thumb_x(void)
 {
     return 56;
@@ -155,6 +197,7 @@ static void overlay(void)
     if (!rec_active())
         switch_draw();
     pill_draw();
+    kind_draw();
     if (have_thumb) {
         struct gfx_surface t = { thumb, THUMB, THUMB, THUMB };
         gfx_fill_rect(&canvas, thumb_x() - 3, thumb_y() - 3, THUMB + 6, THUMB + 6, 0xffffff);
@@ -260,6 +303,7 @@ static void take(const uint8_t *frame)
 /* End the recording and save it (the file is written whole, which takes a moment: the note says so first). */
 static void stop_recording(void)
 {
+    int smooth = small_h;
     char name[64];
     say("Saving" TEXT_ELLIPSIS);
     note_until = k86_uptime_ms() + 60000;
@@ -267,6 +311,11 @@ static void stop_recording(void)
     k86_present(0, 0, canvas.w, canvas.h);
     uint32_t began = k86_uptime_ms();
     int err = rec_stop(name);
+    if (smooth) {
+        free(small_pic);
+        small_pic = 0;
+        small_h = 0;
+    }
     if (err) {
         k86_log("camera: couldn't save the video");
         say("Couldn't save the video");
@@ -305,11 +354,24 @@ static void timer(void)
     uint32_t t0 = k86_uptime_ms();
     int draw = !job || frames % 3 == 0 || rec_active();          /* while a photo is made, the live picture takes a third of the CPU */
     photo_zoom_set(zoom);
-    if (draw)
+    static uint32_t made, pictures;                 /* while recording: where the time goes, for the log */
+    if (rec_active() && small_h) {                  /* Smooth: drawn at the video's size, shown enlarged */
+        photo_preview_sized(frame, red, blue, small_pic, SMOOTH_W, small_h, SMOOTH_W, canvas.w, canvas.h);
+        rec_frame(small_pic, SMOOTH_W, small_h, SMOOTH_W);
+        struct gfx_surface src = { small_pic, SMOOTH_W, small_h, SMOOTH_W };
+        gfx_blit_scaled(&canvas, (struct gfx_rect){ 0, 0, canvas.w, canvas.h }, &src,
+                        (struct gfx_rect){ 0, 0, SMOOTH_W, small_h }, 255, 0);
+    } else if (draw) {
         photo_preview(frame, red, blue, canvas.px, canvas.w, canvas.h, canvas.stride);
-    if (rec_active()) {
-        if (draw)
+        if (rec_active())
             rec_frame(canvas.px, canvas.w, canvas.h, canvas.stride);   /* before the buttons are drawn over it */
+    }
+    if (rec_active()) {
+        made += k86_uptime_ms() - t0;
+        if (++pictures == 60) {
+            k86_logf("camera: recording: %u ms to draw each picture", made / 60);
+            made = pictures = 0;
+        }
         if (rec_full() || rec_ms() >= 180000u)
             stop_recording();
     }
@@ -421,11 +483,15 @@ static void pointer(const struct k86_event *ev)
         if (video_mode) {
             if (rec_active())
                 stop_recording();
-            else if (rec_start())
+            else if (start_recording())
                 say("Couldn't start recording");
         } else if (!job) {
             shoot = 1;
         }
+    } else if (video_mode && !rec_active() && p.y >= kind_y() - 6 && p.y < kind_y() + PILL_H + 12 && p.x >= pill_x() &&
+               p.x < pill_x() + PILL_W * 2) {
+        quality = p.x >= pill_x() + PILL_W;
+        k86_logf("camera: %s video", quality ? "quality" : "smooth");
     } else if (!rec_active() && p.y >= pill_y() - 12 && p.y < pill_y() + PILL_H + 12 && p.x >= pill_x() &&
                p.x < pill_x() + PILL_W * 2) {
         video_mode = p.x >= pill_x() + PILL_W;

@@ -60,7 +60,7 @@ int video_save(const uint8_t *avi, size_t len, const uint32_t *rgb, int w, int h
 /* Video (record.c): rec_start() begins one (-1 if it can't); rec_frame() is called each time the live picture has
  * been drawn into px (w x h, rows `stride` pixels apart) and takes the frames and the sound; rec_stop() ends it
  * and saves it to Pictures/Camera, the name in name (64 bytes): 0, or -1 (nothing recorded, or no room). */
-int rec_start(void);
+int rec_start(int w, int h);      /* the video's size; a bigger live picture is shrunk to it */
 int rec_active(void);
 uint32_t rec_ms(void);             /* how long it's been going (after the end: how long it was) */
 int rec_full(void);                /* the file's reached its size limit: time to stop */
@@ -80,6 +80,9 @@ void focus_frame(const uint8_t *frame);
 /* The preview: frame rotated upright, 2 screen pixels to a Bayer cell, filling
  * out (0x00RRGGBB, w x h, rows `stride` pixels apart) from the middle. */
 void photo_preview(const uint8_t *frame, int red, int blue, uint32_t *out, int w, int h, int stride);
+/* The same picture as a view_w x view_h preview shows, drawn w x h (Camera's Smooth video). */
+void photo_preview_sized(const uint8_t *frame, int red, int blue, uint32_t *out, int w, int h, int stride,
+                         int view_w, int view_h);
 /* The preview's zoom: 1 (all of it) to 4 (the middle quarter across). photo_screen_to_sensor() says where a
  * point of the screen is on the sensor, as the preview was last drawn. */
 void photo_zoom_set(int zoom);

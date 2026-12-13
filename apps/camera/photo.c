@@ -120,7 +120,7 @@ static struct {
  * columns and the other way (it's a quarter turn), and zoom 1 shows all of it, 1 to 1. The map from a
  * screen row to a sensor column (xrow) and a screen column to a sensor row (ycol) is made when the
  * size or the zoom changes. */
-static int zoom_now = 1, map_w, map_h, map_zoom;
+static int zoom_now = 1, map_w, map_h, map_zoom, map_vw, map_vh;
 static int xrow[1400], ycol[800];
 
 static int fdiv(int a, int b)           /* a / b, rounded down (b > 0) */
@@ -128,15 +128,18 @@ static int fdiv(int a, int b)           /* a / b, rounded down (b > 0) */
     return a >= 0 ? a / b : -((-a + b - 1) / b);
 }
 
-static void build_map(int w, int h)
+/* w x h pictures of what a vw x vh screen shows (the same numbers: one screen pixel for each sensor pixel). */
+static void build_map(int w, int h, int vw, int vh)
 {
     int z = zoom_now;
     for (int dy = 0; dy < h && dy < 1400; dy++)
-        xrow[dy] = CAM_W / 2 + fdiv(2 * dy - h, 2 * z);
+        xrow[dy] = CAM_W / 2 + fdiv((2 * dy - h) * vh, 2 * z * h);
     for (int dx = 0; dx < w && dx < 800; dx++)
-        ycol[dx] = CAM_H / 2 - 1 - fdiv(2 * dx - w, 2 * z);
+        ycol[dx] = CAM_H / 2 - 1 - fdiv((2 * dx - w) * vw, 2 * z * w);
     map_w = w;
     map_h = h;
+    map_vw = vw;
+    map_vh = vh;
     map_zoom = z;
 }
 
@@ -148,10 +151,10 @@ void photo_zoom_set(int z)
 /* Where a point of the screen is on the sensor (for focusing). */
 void photo_screen_to_sensor(int sx, int sy, int *x, int *y)
 {
-    sx = sx < 0 ? 0 : sx >= map_w ? map_w - 1 : sx;
-    sy = sy < 0 ? 0 : sy >= map_h ? map_h - 1 : sy;
-    *x = map_w ? xrow[sy] : CAM_W / 2;
-    *y = map_w ? ycol[sx] : CAM_H / 2;
+    sx = sx < 0 ? 0 : sx >= map_vw ? map_vw - 1 : sx;      /* the screen's point, whatever size was drawn */
+    sy = sy < 0 ? 0 : sy >= map_vh ? map_vh - 1 : sy;
+    *x = map_vw ? CAM_W / 2 + fdiv(2 * sy - map_vh, 2 * map_zoom) : CAM_W / 2;
+    *y = map_vw ? CAM_H / 2 - 1 - fdiv(2 * sx - map_vw, 2 * map_zoom) : CAM_H / 2;
 }
 
 static void preview_matrix(void)
@@ -278,6 +281,12 @@ static void on_all_cores(void *(*fn)(void *))
 
 void photo_preview(const uint8_t *frame, int red, int blue, uint32_t *out, int w, int h, int stride_px)
 {
+    photo_preview_sized(frame, red, blue, out, w, h, stride_px, w, h);
+}
+
+void photo_preview_sized(const uint8_t *frame, int red, int blue, uint32_t *out, int w, int h, int stride_px,
+                         int view_w, int view_h)
+{
     static uint16_t *shade;
     static uint8_t *p8;
     gamma_init();
@@ -301,8 +310,8 @@ void photo_preview(const uint8_t *frame, int red, int blue, uint32_t *out, int w
     pv.w = w;
     pv.h = h;
     pv.stride_px = stride_px;
-    if (map_w != w || map_h != h || map_zoom != zoom_now)
-        build_map(w, h);
+    if (map_w != w || map_h != h || map_vw != view_w || map_vh != view_h || map_zoom != zoom_now)
+        build_map(w, h, view_w, view_h);
     pv.red = red;
     pv.blue = blue;
     on_all_cores(unpack_part);

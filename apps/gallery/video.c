@@ -192,6 +192,8 @@ static int parse(const char **why)
     return 0;
 }
 
+static uint32_t shown_n, shown_from;            /* how playback kept up, for the log */
+
 static int decode(int i, const char **why)
 {
     if (!arena) {
@@ -340,6 +342,8 @@ void video_toggle(void)
         decode(i, &why);
     }
     t_start = k86_uptime_ms() - t_pos;
+    shown_n = 0;
+    shown_from = t_pos;
     playing = 1;
     audio_start(t_pos);
     redraw = 1;
@@ -381,6 +385,8 @@ int video_tick(void)
         return r;
     uint32_t t = clock_ms();
     if (t >= duration_ms()) {                       /* the end: back to the first picture, paused */
+        k86_logf("gallery: showed %u of %u pictures in %u ms", shown_n,
+                 (uint32_t)((uint64_t)(duration_ms() - shown_from) * rate_n / rate_d / 1000), duration_ms() - shown_from);
         video_pause();
         t_pos = 0;
         const char *why;
@@ -397,6 +403,7 @@ int video_tick(void)
             video_pause();
             return 1;
         }
+        shown_n++;
         return 1;
     }
     return r;

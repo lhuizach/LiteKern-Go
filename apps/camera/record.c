@@ -14,9 +14,9 @@
 #include <string.h>
 #include <time.h>
 
-#define REC_W 576
-#define REC_H 1024
-#define REC_EVERY_MS 33                 /* every picture the preview makes (it's slower than this), if the encoder is free */
+#define REC_W_MAX 576                   /* the biggest video: rec_start() says which size */
+#define REC_H_MAX 1024
+#define REC_EVERY_MS 25                 /* every picture the sensor gives (30 a second), if an encoder is free */
 #define REC_QUALITY 80
 #define REC_MAX_BYTES (60u << 20)       /* the shell takes a file whole (Gallery reads up to 64 MB) */
 #define REC_MAX_MS (180u * 1000)
@@ -25,10 +25,10 @@
 #define SOUND_RATE 16000
 #define POP_SAMPLES (MIC_RATE / 5)      /* the microphone's first 200 ms is a pop: silence instead, so the sound stays in step */
 #define JPEG_CAP (512u * 1024)
-#define ENCODERS 2
+#define ENCODERS 3
 
 struct slot {                           /* one picture on its way into the file */
-    uint32_t *canvas, *small;           /* the live picture as it was; shrunk */
+    uint32_t *canvas, *small;           /* the picture as it came; at the video's size */
     uint8_t *jpg;
     size_t jlen;
     pthread_t th;
@@ -36,7 +36,8 @@ struct slot {                           /* one picture on its way into the file 
     uint32_t ms;                        /* how long it took, for the log */
 };
 
-static int map_w, map_h, xs[REC_W], xf[REC_W], ys[REC_H], yf[REC_H];    /* read by the threads */
+static int map_w, map_h, xs[REC_W_MAX], xf[REC_W_MAX], ys[REC_H_MAX], yf[REC_H_MAX];    /* read by the threads */
+static int rec_w, rec_h;                /* the video's size */
 
 static struct {
     struct avi *avi;
@@ -68,14 +69,15 @@ static void *encode_thread(void *arg)
      * were skipped). And no k86_ calls from here: they share the app's one connection with the main thread. */
     struct timespec ta, tb;
     clock_gettime(CLOCK_MONOTONIC, &ta);
-    for (int y = 0; y < REC_H; y++) {            /* bilinear: the canvas a little bigger than the video */
+    int same = map_w == rec_w && map_h == rec_h;
+    for (int y = 0; !same && y < rec_h; y++) {   /* bilinear: the canvas a little bigger than the video */
         const uint32_t *r0 = s->canvas + (size_t)ys[y] * (size_t)map_w, *r1 = r0 + (ys[y] + 1 < map_h ? map_w : 0);
-        for (int x = 0; x < REC_W; x++) {
+        for (int x = 0; x < rec_w; x++) {
             int sx = xs[x], sx1 = sx + 1 < map_w ? sx + 1 : sx;
-            s->small[(size_t)y * REC_W + (size_t)x] = lerp(lerp(r0[sx], r0[sx1], xf[x]), lerp(r1[sx], r1[sx1], xf[x]), yf[y]);
+            s->small[(size_t)y * (size_t)rec_w + (size_t)x] = lerp(lerp(r0[sx], r0[sx1], xf[x]), lerp(r1[sx], r1[sx1], xf[x]), yf[y]);
         }
     }
-    s->jlen = mjpeg_encode(s->small, REC_W, REC_H, REC_W, REC_QUALITY, s->jpg, JPEG_CAP);
+    s->jlen = mjpeg_encode(same ? s->canvas : s->small, rec_w, rec_h, rec_w, REC_QUALITY, s->jpg, JPEG_CAP);
     clock_gettime(CLOCK_MONOTONIC, &tb);
     s->ms = (uint32_t)((tb.tv_sec - ta.tv_sec) * 1000 + (tb.tv_nsec - ta.tv_nsec) / 1000000);
     s->done = 1;
@@ -108,23 +110,26 @@ int rec_full(void)
     return R.full;
 }
 
-int rec_start(void)
+int rec_start(int w, int h)
 {
     if (R.active)
         return 0;
     memset(&R, 0, sizeof(R));
+    rec_w = w < REC_W_MAX ? w : REC_W_MAX;
+    rec_h = h < REC_H_MAX ? h : REC_H_MAX;
+    size_t bytes = (size_t)rec_w * (size_t)rec_h * 4;
     int ok = 1;
     for (int i = 0; i < ENCODERS; i++) {         /* canvas: made at the first picture, when its size is known */
-        R.slot[i].small = malloc((size_t)REC_W * REC_H * 4);
+        R.slot[i].small = malloc(bytes);
         R.slot[i].jpg = malloc(JPEG_CAP);
         ok = ok && R.slot[i].small && R.slot[i].jpg;
     }
-    R.first = malloc((size_t)REC_W * REC_H * 4);
+    R.first = malloc(bytes);
     map_w = map_h = 0;
     R.acap = SOUND_RATE;
     R.aud = malloc((size_t)R.acap * sizeof(int16_t));
     R.mic = k86_mic_open(MIC_RATE) == 0;
-    R.avi = (ok && R.first && R.aud) ? avi_begin(REC_W, REC_H, R.mic ? SOUND_RATE : 0, REC_MAX_BYTES) : 0;
+    R.avi = (ok && R.first && R.aud) ? avi_begin(rec_w, rec_h, R.mic ? SOUND_RATE : 0, REC_MAX_BYTES) : 0;
     if (!R.avi) {
         if (R.mic)
             k86_mic_close();
@@ -135,7 +140,7 @@ int rec_start(void)
     R.t0 = k86_uptime_ms();
     R.last = R.t0 - REC_EVERY_MS;
     R.active = 1;
-    k86_logf("camera: recording %dx%d, sound %s", (uint32_t)REC_W, (uint32_t)REC_H, R.mic ? "on" : "off");
+    k86_logf("camera: recording %dx%d, sound %s", (uint32_t)rec_w, (uint32_t)rec_h, R.mic ? "on" : "off");
     return 0;
 }
 
@@ -177,7 +182,7 @@ static void collect(void)
     if (!s->jlen)
         return;
     if (!avi_frames(R.avi))
-        memcpy(R.first, s->small, (size_t)REC_W * REC_H * 4);
+        memcpy(R.first, map_w == rec_w && map_h == rec_h ? s->canvas : s->small, (size_t)rec_w * (size_t)rec_h * 4);
     if (avi_add_audio(R.avi, R.aud, R.naud) || avi_add_video(R.avi, s->jpg, s->jlen))
         R.full = 1;
     R.naud = 0;
@@ -207,13 +212,13 @@ void rec_frame(const uint32_t *px, int w, int h, int stride)
             if (!R.slot[i].canvas)
                 return;
         }
-        for (int x = 0; x < REC_W; x++) {
-            int p = (int)((int64_t)x * (w - 1) * 256 / (REC_W - 1));
+        for (int x = 0; x < rec_w; x++) {
+            int p = (int)((int64_t)x * (w - 1) * 256 / (rec_w - 1));
             xs[x] = p >> 8;
             xf[x] = p & 255;
         }
-        for (int y = 0; y < REC_H; y++) {
-            int p = (int)((int64_t)y * (h - 1) * 256 / (REC_H - 1));
+        for (int y = 0; y < rec_h; y++) {
+            int p = (int)((int64_t)y * (h - 1) * 256 / (rec_h - 1));
             ys[y] = p >> 8;
             yf[y] = p & 255;
         }
@@ -247,7 +252,7 @@ int rec_stop(char *name)
     uint8_t *file = avi_finish(R.avi, R.ended, &len);
     R.avi = 0;
     if (file) {
-        err = video_save(file, len, R.first, REC_W, REC_H, name);
+        err = video_save(file, len, R.first, rec_w, rec_h, name);
         free(file);
     }
     release();
