@@ -1,6 +1,6 @@
 # UI overhaul: plan
 
-Status: **approved by the owner (8 Dec 2026). Phase 1 is built and checked on the PC; not on the phone. Phase 2 (Calculator, Task Manager, Weather) is built, checked on the PC and pushed to the phone over Wi-Fi 13 Dec 2026 (RAM only); the owner says it's all good. Written to the system image 13 Dec 2026. Phase 3 (Clock, Music) is built and checked on the PC (13 Dec 2026), not on the phone; Music also got a whole-screen player and album art, asked for by the owner. Phases 4 to 6 not started.**
+Status: **approved by the owner (8 Dec 2026). Phase 1 is built and checked on the PC; not on the phone. Phase 2 (Calculator, Task Manager, Weather) is built, checked on the PC and pushed to the phone over Wi-Fi 13 Dec 2026 (RAM only); the owner says it's all good. Written to the system image 13 Dec 2026. Phase 3 (Clock, Music) is built, checked on the PC, tried on the phone over Wi-Fi (owner: all good) and written to the system 13 Dec 2026, not yet seen after a restart; Music also got a whole-screen player and album art, asked for by the owner. Phases 4 to 6 not started.**
 
 Goal: every app and shell screen looks like it belongs to one system, the Settings look the owner already likes (cards, rows, flat Adwaita dark, solid surfaces), in the order the owner chose: **first the apps still in the old look, then the home screen, dock, lock screen, control centre, notifications and app switcher.** Every feature and setting that exists today stays.
 
