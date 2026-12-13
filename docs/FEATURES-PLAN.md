@@ -17,7 +17,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | R3lay (messaging) | Text chat done in `apps/r3lay/` | Calls unlikely. Keep it text-only for now. |
 | Class Charts | Works in the Browser (owner, 5 Dec: pretty smooth); no own client. Now an app of its own showing just the site, with no top bar: tested on the PC with a stand-in engine and written to the phone; the owner says it works (5 Dec) | The sign-in stays after closing the app (owner, 5 Dec). See "Class Charts" below. |
 | Weather | Done | None. |
-| Music (Audius online tab, MP3) | Done (owner, 28 Nov, MP3 playback works) | None. |
+| Music (Audius online tab, MP3, full-screen player, album art) | Done (owner, 28 Nov, MP3 playback); the player and art tried on the phone 13 Dec (owner: all good) and written to the system | Confirm after a restart. |
 
 ### Class Charts (checked 5 Dec 2026, reading only; nothing sent to their service)
 
@@ -89,7 +89,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 | Files over USB (MTP) | Done (27 Nov) | Replug into the PC to confirm it still works. |
 | First-run setup | Done in code | Never tried on a fresh flash. Test on a fresh flash when the owner agrees. |
 | Cover screen | Done (owner, 26 Nov) | None. |
-| UI overhaul (apps in the old look into the Settings look, then home dock, lock screen, control centre, notifications, app switcher) | Approved 8 Dec. Phase 1 built and checked on the PC (kit in `sdk/`, centred titles in Settings, Files, Family); not on the phone | See [UI-OVERHAUL-PLAN.md](UI-OVERHAUL-PLAN.md). Owner chose: centred title, games left alone, floating dock, see-through control centre. Next: phase 2 (Calculator, Task Manager, Weather); the phone only with the owner's yes. |
+| UI overhaul (apps in the old look into the Settings look, then home dock, lock screen, control centre, notifications, app switcher) | Phases 1 to 3 written to the system 13 Dec; phase 3 (Clock, Music) not yet seen after a restart | See [UI-OVERHAUL-PLAN.md](UI-OVERHAUL-PLAN.md). Next: phase 4 (Gallery, Camera, LiteConnekt, LiteSuite's start page). |
 | Settings app remake (new look, titles and back button, Wallpaper page, Wi-Fi switch) | All six phases done. Phases 1 to 5 and the Wi-Fi loading ring work on the phone (owner, 1 Dec); the battery time-left estimate works on the phone (owner, 1 Dec) | See [SETTINGS-PLAN.md](SETTINGS-PLAN.md). Light style and the six accents checked on the PC (1 Dec), nothing to change. Nothing left. |
 | Space between the grid and the dock | Done (owner, 30 Nov) | None. |
 | Battery percentage on the lock screen | Done (owner, 30 Nov) | None. |
