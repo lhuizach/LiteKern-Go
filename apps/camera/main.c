@@ -27,7 +27,7 @@
 #define ZOOM_STEP 104
 #define NZOOMS 3
 #define SWITCH_R 38                     /* the front/back button, top right */
-#define PILL_W 150                      /* the Photo / Video switch, top middle: each half's width and the height */
+#define PILL_W 104                      /* the Photo / Video switch, top middle: each half's width and the height */
 #define PILL_H 64
 #define RED 0xe53935
 #define BACK_R 36                       /* the back button, top left */
@@ -123,10 +123,50 @@ static int pill_y(void)                 /* Photo / Video: above the shutter */
     return canvas.h - BUTTON_BELOW - BUTTON_R - 56 - PILL_H / 2;
 }
 
-/* "Photo" and "Video", the one in use lit; while recording, the time in its place. */
+/* The switches' symbols, centred on x, y: a camera, a camcorder, a bolt (smooth), a sparkle (quality). */
+enum { SYM_PHOTO, SYM_VIDEO, SYM_SMOOTH, SYM_QUALITY };
+
+static void symbol(int which, int x, int y, uint32_t c, uint32_t back)
+{
+    if (which == SYM_PHOTO) {
+        gfx_fill_round_rect(&canvas, x - 10, y - 17, 20, 10, 4, c);
+        gfx_fill_round_rect(&canvas, x - 22, y - 11, 44, 30, 7, c);
+        ui_disc(&canvas, x, y + 4, 10, back);
+        ui_disc(&canvas, x, y + 4, 5, c);
+    } else if (which == SYM_VIDEO) {
+        gfx_fill_round_rect(&canvas, x - 23, y - 14, 32, 28, 7, c);
+        for (int i = 0; i < 12; i++)                    /* the lens: a wedge */
+            gfx_fill_rect(&canvas, x + 12 + i, y - 5 - i * 3 / 4, 1, 10 + i * 3 / 2, c);
+    } else if (which == SYM_SMOOTH) {
+        for (int i = 0; i <= 22; i++)                   /* the bolt's two blades */
+            gfx_fill_rect(&canvas, x + 7 - i * 18 / 22, y - 22 + i, 3 + i * 9 / 22, 1, c);
+        for (int i = 0; i <= 22; i++)
+            gfx_fill_rect(&canvas, x - 5 + i * 1 / 22 - 1, y - 2 + i, 15 - i * 14 / 22, 1, c);
+    } else {
+        for (int i = -20; i <= 20; i++) {               /* four points, the sides curved in */
+            int d = 20 - (i < 0 ? -i : i), w = d * d / 20;
+            gfx_fill_rect(&canvas, x - w, y + i, 2 * w + 1, 1, c);
+        }
+        gfx_fill_rect(&canvas, x - 20, y - 1, 41, 3, c);
+    }
+}
+
+/* A pill of two symbols, the one chosen lit. */
+static void switch_pill(int x, int y, int left, int on)
+{
+    gfx_fill_round_rect(&canvas, x, y, PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
+    for (int i = 0; i < 2; i++) {
+        int px = x + i * PILL_W;
+        uint32_t back = i == on ? 0xffffff : 0x202020;
+        if (i == on)
+            gfx_fill_round_rect(&canvas, px + 4, y + 4, PILL_W - 8, PILL_H - 8, (PILL_H - 8) / 2, back);
+        symbol(left + i, px + PILL_W / 2, y + PILL_H / 2, i == on ? 0x202020 : 0xffffff, back);
+    }
+}
+
+/* Photo and Video, the one in use lit; while recording, the time in its place. */
 static void pill_draw(void)
 {
-    static const char *const names[2] = { "Photo", "Video" };
     if (rec_active()) {
         uint32_t s = rec_ms() / 1000;
         char t[16];
@@ -138,14 +178,7 @@ static void pill_draw(void)
         text_draw(&canvas, x + 56, pill_y() + (PILL_H - text_height(TEXT_BOLD)) / 2, t, TEXT_BOLD, 0xffffff);
         return;
     }
-    gfx_fill_round_rect(&canvas, pill_x(), pill_y(), PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
-    for (int i = 0; i < 2; i++) {
-        int x = pill_x() + i * PILL_W, on = (i == 1) == (video_mode != 0);
-        if (on)
-            gfx_fill_round_rect(&canvas, x + 4, pill_y() + 4, PILL_W - 8, PILL_H - 8, (PILL_H - 8) / 2, 0xffffff);
-        text_draw(&canvas, x + (PILL_W - text_width(names[i], TEXT_BOLD)) / 2,
-                  pill_y() + (PILL_H - text_height(TEXT_BOLD)) / 2, names[i], TEXT_BOLD, on ? 0x202020 : 0xffffff);
-    }
+    switch_pill(pill_x(), pill_y(), SYM_PHOTO, video_mode != 0);
 }
 
 /* Top right, in Video: Smooth / Quality. */
@@ -161,17 +194,8 @@ static int kind_y(void)
 
 static void kind_draw(void)
 {
-    static const char *const names[2] = { "Smooth", "Quality" };
-    if (!video_mode || rec_active())
-        return;
-    gfx_fill_round_rect(&canvas, kind_x(), kind_y(), PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
-    for (int i = 0; i < 2; i++) {
-        int x = kind_x() + i * PILL_W, on = i == quality;
-        if (on)
-            gfx_fill_round_rect(&canvas, x + 4, kind_y() + 4, PILL_W - 8, PILL_H - 8, (PILL_H - 8) / 2, 0xffffff);
-        text_draw(&canvas, x + (PILL_W - text_width(names[i], TEXT_BOLD)) / 2,
-                  kind_y() + (PILL_H - text_height(TEXT_BOLD)) / 2, names[i], TEXT_BOLD, on ? 0x202020 : 0xffffff);
-    }
+    if (video_mode && !rec_active())
+        switch_pill(kind_x(), kind_y(), SYM_SMOOTH, quality);
 }
 
 static int start_recording(void)

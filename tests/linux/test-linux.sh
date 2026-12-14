@@ -341,13 +341,13 @@ check "Clock: the alarm kept across a restart; its switch turns it off" \
 
 # Gallery (the 6th icon): two screenshots first (Power + Volume Down), so
 # there are pictures; its grid, newest first; a tap on the first (118,266)
-# opens it, a swipe left goes to the next; Delete (588,1222) asks, Enter
+# opens it, a swipe left goes to the next; the three dots (660,112) then Delete (486,412) asks, Enter
 # deletes; Back goes back to the grid.
 cp build/litekernx.img build-linux/test/gallery.img
 path; add sleep:1 keydown:phone_power keydown:vol_down keyup:vol_down keyup:phone_power sleep:1.2
 add keydown:phone_power keydown:vol_down keyup:vol_down keyup:phone_power sleep:1; tap_app "Gallery"; add sleep:1
 go 118 266; click; add sleep:1.5 press:1; go 300 700; go 200 700; go 50 700; add release sleep:1.5
-go 588 1222; click; add sleep:0.8 ret sleep:1 phone_back sleep:0.8
+go 660 112; click; add sleep:0.8; go 486 412; click; add sleep:0.8 ret sleep:1 phone_back sleep:0.8
 run $SHELL_BIN build-linux/test/gallery.img "$P"
 check "Gallery: the pictures' grid, one opened, a swipe to the next, Delete" \
     '^user: gallery: 2 pictures$' \

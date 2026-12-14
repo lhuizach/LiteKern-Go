@@ -54,6 +54,7 @@ void ui_round_corners(struct gfx_surface *s, struct gfx_rect r, int rad, uint32_
 void ui_bind(const struct gfx_surface *window);     /* the whole window, and again when it resizes */
 struct gfx_surface ui_body(void);                   /* what's under the bar */
 void ui_bar_set(const char *title, int back);       /* and no action */
+extern const char ui_bar_dots[];        /* as the action: three dots, for a menu */
 void ui_bar_action(const char *label);              /* a word at the bar's right end */
 /* The bar and the whole body. dim: 0..255, as a dialog over the body darkens it. */
 void ui_present_page(int dim);

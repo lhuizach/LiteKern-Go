@@ -116,8 +116,12 @@ void ui_bar_action(const char *label)
     bar_word = label;
 }
 
+const char ui_bar_dots[] = "";
+
 static int action_x(void)
 {
+    if (bar_word == ui_bar_dots)
+        return window.w - UI_SIDE - 48;
     return window.w - UI_SIDE - UI_PAD - text_width(bar_word, TEXT_BODY);
 }
 
@@ -134,7 +138,13 @@ static void bar_draw(void)
         gfx_thick_line(&window, cx - 7, cy, cx + 5, cy + 12, 5, t->fg);
         left = bx + BACK_D + 24;
     }
-    if (bar_word) {
+    if (bar_word == ui_bar_dots) {
+        if (bar_lit == UI_TAPPED_ACTION)
+            ui_disc(&window, window.w - UI_SIDE - BACK_D / 2, UI_BAR_H / 2, BACK_D / 2, t->button_active);
+        for (int i = -1; i <= 1; i++)
+            ui_disc(&window, window.w - UI_SIDE - BACK_D / 2, UI_BAR_H / 2 + 16 * i, 5, t->fg);
+        right = UI_SIDE + BACK_D + 24;
+    } else if (bar_word) {
         text_draw(&window, action_x(), (UI_BAR_H - text_height(TEXT_BODY)) / 2, bar_word, TEXT_BODY,
                   bar_lit == UI_TAPPED_ACTION ? t->fg : t->accent);
         right = window.w - action_x() + 24;
