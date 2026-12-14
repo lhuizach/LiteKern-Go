@@ -20,12 +20,16 @@
 #include "sdk/kern86.h"
 #include "apps/files/picture.h"
 #include "sdk/touch2.h"
+#include "sdk/ui.h"
 #include "video.h"
 
 #define MAX_PICS 96
 #define COLS 3
 #define GAP 6
-#define THUMB 236                       /* a thumbnail's side, as drawn on the phone's 720 px */
+#define SIDE 24                         /* beside the grid */
+#define ROUND 18                        /* a thumbnail's corners */
+#define BTN_H 84
+#define THUMB 220                       /* a thumbnail's side, as drawn on the phone's 720 px */
 #define SLOP 24                         /* px a finger moves before it's a drag */
 #define SWIPE 80                        /* px sideways that turn to the next picture */
 #define FLING_MIN 8                     /* px/s * 256 / 1000 below which a fling stops */
@@ -219,7 +223,7 @@ static void scan(void)
 
 static int tile(void)
 {
-    return (canvas.w - (COLS - 1) * GAP) / COLS;
+    return (canvas.w - 2 * SIDE - (COLS - 1) * GAP) / COLS;
 }
 
 static int content_h(void)
@@ -230,21 +234,25 @@ static int content_h(void)
 
 static int max_scroll(void)
 {
-    int m = content_h() - canvas.h;
+    int m = content_h() - (canvas.h - UI_BAR_H);
     return m > 0 ? m : 0;
 }
 
 static struct gfx_rect tile_rect(int i)
 {
     int t = tile();
-    return (struct gfx_rect){ i % COLS * (t + GAP), i / COLS * (t + GAP) - scroll, t, t };
+    return (struct gfx_rect){ SIDE + i % COLS * (t + GAP), UI_BAR_H + i / COLS * (t + GAP) - scroll, t, t };
 }
 
 static int tile_at(int x, int y)
 {
     int t = tile();
-    int col = x / (t + GAP), row = (y + scroll) / (t + GAP);
-    if (col >= COLS || x % (t + GAP) >= t || (y + scroll) % (t + GAP) >= t)
+    if (x < SIDE || y < UI_BAR_H)
+        return -1;
+    x -= SIDE;
+    y += scroll - UI_BAR_H;
+    int col = x / (t + GAP), row = y / (t + GAP);
+    if (col >= COLS || x % (t + GAP) >= t || y % (t + GAP) >= t)
         return -1;
     int i = row * COLS + col;
     return i < npics ? i : -1;
@@ -253,12 +261,15 @@ static int tile_at(int x, int y)
 static void draw_grid(void)
 {
     const struct theme *t = theme_get();
-    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, t->window_bg);
+    gfx_fill_rect(&canvas, 0, 0, canvas.w, canvas.h, ui_bg());
     if (!npics) {
-        const char *a = "No pictures yet.", *b = "Screenshots (Power and Volume Down) come here.";
-        text_draw(&canvas, (canvas.w - text_width(a, TEXT_HEADING)) / 2, canvas.h / 3, a, TEXT_HEADING, t->fg);
-        text_draw_fit(&canvas, 32, canvas.h / 3 + text_height(TEXT_HEADING) + 16, b, canvas.w - 64, TEXT_BODY,
-                      t->fg_dim);
+        const char *a = "No pictures yet", *b = "Screenshots and photos come here.";
+        int cy = canvas.h / 3;
+        ui_disc(&canvas, canvas.w / 2, cy, 64, ui_card_colour());
+        ui_icon_draw(&canvas, UI_ICON_PICTURE, canvas.w / 2 - UI_ICON_SIZE / 2, cy - UI_ICON_SIZE / 2);
+        text_draw(&canvas, (canvas.w - text_width(a, TEXT_HEADING)) / 2, cy + 96, a, TEXT_HEADING, t->fg);
+        text_draw(&canvas, (canvas.w - text_width(b, TEXT_BODY)) / 2, cy + 96 + text_height(TEXT_HEADING) + 16, b,
+                  TEXT_BODY, t->fg_dim);
     }
     for (int i = 0; i < npics; i++) {
         struct gfx_rect r = tile_rect(i);
@@ -281,14 +292,15 @@ static void draw_grid(void)
         }
         if (i == pressed)
             gfx_darken(&canvas, r.x, r.y, r.w, r.h, 70);
+        ui_round_corners(&canvas, r, ROUND, ui_bg());
     }
     if (max_scroll() > 0) {                 /* where we are */
-        int track = canvas.h - 16, thumb = track * canvas.h / content_h();
+        int track = canvas.h - UI_BAR_H - 16, thumb = track * (canvas.h - UI_BAR_H) / content_h();
         thumb = thumb < 40 ? 40 : thumb;
-        int y = 8 + (track - thumb) * scroll / max_scroll();
-        gfx_fill_round_rect(&canvas, canvas.w - 10, y, 6, thumb, 3, gfx_mix(t->fg, t->window_bg, 110));
+        int y = UI_BAR_H + 8 + (track - thumb) * scroll / max_scroll();
+        gfx_fill_round_rect(&canvas, canvas.w - 14, y, 6, thumb, 3, gfx_mix(t->fg, t->window_bg, 110));
     }
-    k86_present(0, 0, canvas.w, canvas.h);
+    ui_present_page(0);                     /* the bar over the top of the grid, and all of it shown */
 }
 
 /* Make the next missing thumbnail: one on screen first. 1 if there's more to do. */
@@ -326,6 +338,7 @@ static void set_scroll(int s)
 
 static void header(void)
 {
+    ui_bar_set(viewing < 0 ? "Gallery" : pics[viewing].video ? "Video" : "Photo", viewing >= 0);
     struct k86_header h;
     memset(&h, 0, sizeof(h));
     copy(h.title, viewing >= 0 ? pics[viewing].e.name : "Gallery", sizeof(h.title));
@@ -345,15 +358,38 @@ static int is_video(void)
 static void layout_viewer(void)
 {
     const struct theme *t = theme_get();
-    int y = canvas.h - t->button_size - 24, w = (canvas.w - 2 * 24 - 2 * 12) / 3;
-    b_send.r = (struct gfx_rect){ 24, y - t->button_size - 12, canvas.w - 2 * 24, t->button_size };
-    b_lock.r = (struct gfx_rect){ 24, y, w, t->button_size };
-    b_wall.r = (struct gfx_rect){ 24 + w + 12, y, w, t->button_size };
-    b_delete.r = (struct gfx_rect){ 24 + 2 * (w + 12), y, w, t->button_size };
+    int y = canvas.h - BTN_H - 16, w = (canvas.w - 2 * 24 - 2 * 12) / 3;
+    b_send.r = (struct gfx_rect){ 24, y - BTN_H - 12, canvas.w - 2 * 24, BTN_H };
+    b_lock.r = (struct gfx_rect){ 24, y, w, BTN_H };
+    b_wall.r = (struct gfx_rect){ 24 + w + 12, y, w, BTN_H };
+    b_delete.r = (struct gfx_rect){ 24 + 2 * (w + 12), y, w, BTN_H };
+    (void)t;
     if (viewing >= 0 && pics[viewing].video)        /* a video can't be a wallpaper: Delete has the row */
-        b_delete.r = (struct gfx_rect){ 24, y, canvas.w - 2 * 24, t->button_size };
+        b_delete.r = (struct gfx_rect){ 24, y, canvas.w - 2 * 24, BTN_H };
     if (asking)
         wg_dialog_layout(&dialog, canvas.w, canvas.h);
+}
+
+static void button(struct wg_button *b, enum ui_pill style)
+{
+    const struct theme *t = theme_get();
+    if (!b->disabled) {
+        ui_pill_draw(&canvas, b->r, b->label, style, b->pressed);
+        return;
+    }
+    gfx_fill_round_rect(&canvas, b->r.x, b->r.y, b->r.w, b->r.h, b->r.h / 2, ui_card_colour());
+    text_draw(&canvas, b->r.x + (b->r.w - text_width(b->label, TEXT_HEADING)) / 2,
+              b->r.y + (b->r.h - text_height(TEXT_HEADING)) / 2, b->label, TEXT_HEADING, t->fg_dim);
+}
+
+static void buttons(void)
+{
+    button(&b_send, UI_PILL_SECONDARY);
+    if (!is_video()) {
+        button(&b_lock, UI_PILL_SECONDARY);
+        button(&b_wall, UI_PILL_PRIMARY);
+    }
+    button(&b_delete, UI_PILL_DANGER);
 }
 
 static void draw_viewer(void)
@@ -363,21 +399,15 @@ static void draw_viewer(void)
     if (status[0])
         text_draw_fit(&canvas, 24, b_send.r.y - text_height(TEXT_SMALL) - 12, status, canvas.w - 48, TEXT_SMALL,
                       status_bad ? t->destructive : t->fg_dim);
-    wg_button_draw(&canvas, &b_send);
-    if (!is_video()) {
-        wg_button_draw(&canvas, &b_lock);
-        wg_button_draw(&canvas, &b_wall);
-    }
-    wg_button_draw(&canvas, &b_delete);
+    buttons();
     if (asking)
         wg_dialog_show(&canvas, &dialog);
-    k86_present(0, 0, canvas.w, canvas.h);
+    ui_present_page(asking ? WG_DIALOG_DIM(dialog.appear) : 0);
     if (!asking) {
-        struct gfx_rect area = { 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 };
         if (is_video())
-            video_draw(&canvas, area);
+            video_draw(&canvas, pic_area());
         else
-            picture_draw(&canvas, area);
+            picture_draw(&canvas, pic_area());
     }
 }
 
@@ -569,7 +599,7 @@ static void timer(void)
                 video_pause();              /* not in front: no sound or decoding behind another app */
         }
         if (video_tick() && !asking)
-            video_draw(&canvas, (struct gfx_rect){ 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 });
+            video_draw(&canvas, pic_area());
     }
     if (viewing >= 0 && pinching && !pinch_update())
         pinch_end();                        /* the fingers left without another pointer event */
@@ -654,7 +684,7 @@ static void grid_pointer(const struct wg_pointer *p, uint32_t ms)
 
 static struct gfx_rect pic_area(void)
 {
-    return (struct gfx_rect){ 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 };
+    return (struct gfx_rect){ 0, UI_BAR_H, canvas.w, b_send.r.y - UI_BAR_H - text_height(TEXT_SMALL) - 24 };
 }
 
 static int off_x, off_y, have_off;      /* screen pixels minus canvas pixels (from the pointer's own finger) */
@@ -822,13 +852,10 @@ static void viewer_pointer(const struct wg_pointer *p)
         return;
     }
     if (b_send.dirty || b_lock.dirty || b_wall.dirty || b_delete.dirty) {
-        wg_button_draw(&canvas, &b_send);
-        wg_button_draw(&canvas, &b_lock);
-        wg_button_draw(&canvas, &b_wall);
-        wg_button_draw(&canvas, &b_delete);
+        buttons();
         k86_present(0, b_send.r.y, canvas.w, canvas.h - b_send.r.y);
     }
-    if (p->down && p->y < b_send.r.y - 12) {
+    if (p->down && p->y >= UI_BAR_H && p->y < b_send.r.y - 12) {
         press_x = p->x;
         dragging = 1;
     } else if (p->up && dragging) {
@@ -837,9 +864,8 @@ static void viewer_pointer(const struct wg_pointer *p)
         if (dx < -SWIPE || dx > SWIPE)
             step_viewer(dx < 0 ? 1 : -1);   /* a swipe left: the next one */
         else if (is_video() && dx > -SLOP && dx < SLOP && p->y < b_send.r.y - 12) {
-            struct gfx_rect area = { 0, 16, canvas.w, b_send.r.y - 16 - text_height(TEXT_SMALL) - 24 };
-            video_tap(area, p->x, p->y);    /* a tap: play or pause, or seek on the bar */
-            video_draw(&canvas, area);
+            video_tap(pic_area(), p->x, p->y);    /* a tap: play or pause, or seek on the bar */
+            video_draw(&canvas, pic_area());
         }
     }
 }
@@ -878,7 +904,8 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
-    k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
+    k86_window_bare(1);                         /* no header bar: it draws its own (sdk/ui.h) */
+    ui_bind(&canvas);
     picture_app = "gallery";
     b_send = (struct wg_button){ .label = "Send to PC" };
     b_lock = (struct wg_button){ .label = "Lock Screen" };
@@ -898,7 +925,11 @@ int main(void)
         switch (ev.type) {
         case K86_EVENT_POINTER: {
             struct wg_pointer p = wg_pointer_make(ev.x, ev.y, ev.buttons, ev.changed, ev.time_ms);
-            if (viewing >= 0)
+            enum ui_tapped tapped;
+            if (viewing >= 0 && !asking && !pinching && ui_bar_pointer(&ev, &tapped)) {
+                if (tapped == UI_TAPPED_BACK)
+                    back_from_viewer();
+            } else if (viewing >= 0)
                 viewer_pointer(&p);
             else
                 grid_pointer(&p, ev.time_ms);
@@ -925,6 +956,7 @@ int main(void)
         case K86_EVENT_RESIZE:
             canvas.w = ev.x;
             canvas.h = ev.y;
+            ui_bind(&canvas);
             set_scroll(scroll);
             if (viewing >= 0) {
                 layout_viewer();

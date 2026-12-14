@@ -11,6 +11,7 @@
 #include "kernel/theme.h"
 #include "kernel/widget.h"
 #include "sdk/kern86.h"
+#include "sdk/ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,8 @@
 #define PILL_W 150                      /* the Photo / Video switch, top middle: each half's width and the height */
 #define PILL_H 64
 #define RED 0xe53935
+#define BACK_R 36                       /* the back button, top left */
+#define STRIP_H 316                     /* the dimmed strip along the bottom: Photo / Video and the shutter */
 
 static struct k86_window win;
 static struct gfx_surface canvas;
@@ -50,7 +53,17 @@ static uint32_t thumb[THUMB * THUMB];
 static int have_thumb;
 static int focus_pending = 1;
 static int focus_x, focus_y;            /* on screen, for the square */
+/* A tap on the picture focuses there, and shows a brightness slider beside the square for a while. */
+#define AIM_MS 4000
+#define SLIDE_HALF 120                  /* the slider's line, each way from the middle */
+#define SLIDE_DRAG 320                  /* px of finger for the whole way from the middle: gentle */
+#define YELLOW 0xffd60a
+static uint32_t aim_until;              /* the slider shows until then */
+static int bright, sliding, slide_y, slide_from;
 static int video_mode;                  /* the shutter records instead of taking a photo */
+static int leave;                       /* the back button: close */
+
+static int strip_y(void);
 
 static int zoom_cx(int i)
 {
@@ -59,17 +72,32 @@ static int zoom_cx(int i)
 
 static int zoom_cy(void)
 {
-    return canvas.h - BUTTON_BELOW - BUTTON_R - 56;
+    return strip_y() - ZOOM_R - 20;
 }
 
-static int switch_cx(void)
+static int switch_cx(void)              /* right of the shutter, as the last picture is left of it */
 {
-    return canvas.w - 24 - SWITCH_R;
+    return canvas.w - 56 - THUMB / 2;
 }
 
 static int switch_cy(void)
 {
-    return 96;
+    return canvas.h - BUTTON_BELOW;
+}
+
+static int back_cx(void)
+{
+    return 24 + BACK_R;
+}
+
+static int top_cy(void)                 /* the back button's line */
+{
+    return 24 + BACK_R;
+}
+
+static int strip_y(void)
+{
+    return canvas.h - STRIP_H;
 }
 
 /* Two arrows chasing each other: the other camera. */
@@ -90,9 +118,9 @@ static int pill_x(void)
     return canvas.w / 2 - PILL_W;
 }
 
-static int pill_y(void)
+static int pill_y(void)                 /* Photo / Video: above the shutter */
 {
-    return switch_cy() - PILL_H / 2;
+    return canvas.h - BUTTON_BELOW - BUTTON_R - 56 - PILL_H / 2;
 }
 
 /* "Photo" and "Video", the one in use lit; while recording, the time in its place. */
@@ -120,10 +148,15 @@ static void pill_draw(void)
     }
 }
 
-/* Under Photo / Video, in Video: Smooth / Quality. */
+/* Top right, in Video: Smooth / Quality. */
+static int kind_x(void)
+{
+    return canvas.w - 24 - PILL_W * 2;
+}
+
 static int kind_y(void)
 {
-    return pill_y() + PILL_H + 16;
+    return top_cy() - PILL_H / 2;
 }
 
 static void kind_draw(void)
@@ -131,9 +164,9 @@ static void kind_draw(void)
     static const char *const names[2] = { "Smooth", "Quality" };
     if (!video_mode || rec_active())
         return;
-    gfx_fill_round_rect(&canvas, pill_x(), kind_y(), PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
+    gfx_fill_round_rect(&canvas, kind_x(), kind_y(), PILL_W * 2, PILL_H, PILL_H / 2, 0x202020);
     for (int i = 0; i < 2; i++) {
-        int x = pill_x() + i * PILL_W, on = i == quality;
+        int x = kind_x() + i * PILL_W, on = i == quality;
         if (on)
             gfx_fill_round_rect(&canvas, x + 4, kind_y() + 4, PILL_W - 8, PILL_H - 8, (PILL_H - 8) / 2, 0xffffff);
         text_draw(&canvas, x + (PILL_W - text_width(names[i], TEXT_BOLD)) / 2,
@@ -190,8 +223,84 @@ static void zoom_draw(void)
     }
 }
 
+static void back_draw(void)
+{
+    int cx = back_cx(), cy = top_cy();
+    ui_disc(&canvas, cx, cy, BACK_R, 0x202020);
+    gfx_thick_line(&canvas, cx + 5, cy - 12, cx - 7, cy, 5, 0xffffff);
+    gfx_thick_line(&canvas, cx - 7, cy, cx + 5, cy + 12, 5, 0xffffff);
+}
+
+/* The strip's dimming: once on each fresh picture, before anything is drawn on it. */
+static void shade(void)
+{
+    gfx_darken(&canvas, 0, strip_y(), canvas.w, STRIP_H, 150);
+}
+
+static int slider_x(void)               /* right of the square, or left of it near the edge */
+{
+    return focus_x + 116 < canvas.w - 30 ? focus_x + 116 : focus_x - 116;
+}
+
+static int slider_y(void)               /* its middle: with the square, but all of it on the picture */
+{
+    int low = SLIDE_HALF + 30, high = strip_y() - SLIDE_HALF - 30;
+    return focus_y < low ? low : focus_y > high ? high : focus_y;
+}
+
+/* A line with a little sun on it: up is brighter. */
+static void slider_draw(void)
+{
+    int x = slider_x(), mid = slider_y(), y = mid - bright * SLIDE_HALF / 100;
+    if (y - 30 > mid - SLIDE_HALF)
+        gfx_fill_rect(&canvas, x - 1, mid - SLIDE_HALF, 3, y - 30 - (mid - SLIDE_HALF), YELLOW);
+    if (mid + SLIDE_HALF > y + 30)
+        gfx_fill_rect(&canvas, x - 1, y + 30, 3, mid + SLIDE_HALF - y - 30, YELLOW);
+    ui_disc(&canvas, x, y, 11, YELLOW);
+    static const int ray[8][2] = { { 10, 0 }, { 7, 7 }, { 0, 10 }, { -7, 7 }, { -10, 0 }, { -7, -7 }, { 0, -10 }, { 7, -7 } };
+    for (int i = 0; i < 8; i++)
+        gfx_thick_line(&canvas, x + ray[i][0] * 17 / 10, y + ray[i][1] * 17 / 10, x + ray[i][0] * 23 / 10,
+                       y + ray[i][1] * 23 / 10, 3, YELLOW);
+}
+
+/* 1 if the finger is the slider's. */
+static int slider_pointer(const struct wg_pointer *p)
+{
+    if (p->down && k86_uptime_ms() < aim_until) {
+        int dx = p->x - slider_x(), dy = p->y - slider_y();
+        if (dx > -45 && dx < 45 && dy > -SLIDE_HALF - 40 && dy < SLIDE_HALF + 40) {
+            sliding = 1;
+            slide_y = p->y;
+            slide_from = bright;
+        }
+    }
+    if (!sliding)
+        return 0;
+    int to = slide_from + (slide_y - p->y) * 100 / SLIDE_DRAG;
+    to = to > 100 ? 100 : to < -100 ? -100 : to;
+    if (to != bright) {
+        bright = to;
+        cam_bias(bright);
+    }
+    aim_until = k86_uptime_ms() + AIM_MS;
+    if (p->up) {
+        sliding = 0;
+        k86_logf("camera: brightness %d", bright);
+    }
+    return 1;
+}
+
+/* A new spot, or the other camera: back to what auto-exposure picks. */
+static void bright_reset(void)
+{
+    bright = 0;
+    sliding = 0;
+    cam_bias(0);
+}
+
 static void overlay(void)
 {
+    back_draw();
     button_draw(busy);
     zoom_draw();
     if (!rec_active())
@@ -200,18 +309,24 @@ static void overlay(void)
     kind_draw();
     if (have_thumb) {
         struct gfx_surface t = { thumb, THUMB, THUMB, THUMB };
-        gfx_fill_rect(&canvas, thumb_x() - 3, thumb_y() - 3, THUMB + 6, THUMB + 6, 0xffffff);
+        struct gfx_rect frame = { thumb_x() - 3, thumb_y() - 3, THUMB + 6, THUMB + 6 };
+        gfx_fill_round_rect(&canvas, frame.x, frame.y, frame.w, frame.h, 19, 0xffffff);
         gfx_blit(&canvas, thumb_x(), thumb_y(), &t, 0, 0, THUMB, THUMB);
+        ui_round_corners(&canvas, (struct gfx_rect){ thumb_x(), thumb_y(), THUMB, THUMB }, 16, 0xffffff);
     }
-    if (focus_active()) {
+    int aiming = sliding || k86_uptime_ms() < aim_until;
+    if (focus_active() || aiming) {
         int s = 70;
-        gfx_rect_outline(&canvas, focus_x - s, focus_y - s, s * 2, s * 2, 0xffffff);
-        gfx_rect_outline(&canvas, focus_x - s + 1, focus_y - s + 1, s * 2 - 2, s * 2 - 2, 0xffffff);
+        uint32_t c = aiming ? YELLOW : 0xffffff;
+        gfx_rect_outline(&canvas, focus_x - s, focus_y - s, s * 2, s * 2, c);
+        gfx_rect_outline(&canvas, focus_x - s + 1, focus_y - s + 1, s * 2 - 2, s * 2 - 2, c);
     }
+    if (aiming)
+        slider_draw();
     if (note[0] && k86_uptime_ms() < note_until) {
         int w = text_width(note, TEXT_BODY) + 48, x = (canvas.w - w) / 2;
-        gfx_fill_round_rect(&canvas, x, 40, w, 64, 32, 0x202020);
-        text_draw(&canvas, x + 24, 40 + (64 - text_height(TEXT_BODY)) / 2, note, TEXT_BODY, 0xffffff);
+        gfx_fill_round_rect(&canvas, x, 120, w, 64, 32, 0x202020);
+        text_draw(&canvas, x + 24, 120 + (64 - text_height(TEXT_BODY)) / 2, note, TEXT_BODY, 0xffffff);
     }
 }
 
@@ -361,10 +476,12 @@ static void timer(void)
         struct gfx_surface src = { small_pic, SMOOTH_W, small_h, SMOOTH_W };
         gfx_blit_scaled(&canvas, (struct gfx_rect){ 0, 0, canvas.w, canvas.h }, &src,
                         (struct gfx_rect){ 0, 0, SMOOTH_W, small_h }, 255, 0);
+        shade();
     } else if (draw) {
         photo_preview(frame, red, blue, canvas.px, canvas.w, canvas.h, canvas.stride);
         if (rec_active())
             rec_frame(canvas.px, canvas.w, canvas.h, canvas.stride);   /* before the buttons are drawn over it */
+        shade();
     }
     if (rec_active()) {
         made += k86_uptime_ms() - t0;
@@ -445,6 +562,8 @@ static void switch_camera(void)
 {
     if (job || busy || rec_active())
         return;
+    bright_reset();
+    aim_until = 0;
     int err = cam_switch();
     frames = 0;                                 /* (no frame in hand, so no "restreamed": that would lose a buffer) */
     focus_pending = !cam_front();               /* the front has no lens to focus */
@@ -460,7 +579,18 @@ static void pointer(const struct k86_event *ev)
 {
     struct wg_pointer p = wg_pointer_make(ev->x, ev->y, ev->buttons, ev->changed, ev->time_ms);
     int dx = p.x - canvas.w / 2, dy = p.y - (canvas.h - BUTTON_BELOW);
-    if (!p.up || !have_camera)
+    if (have_camera && slider_pointer(&p))
+        return;
+    if (!p.up)
+        return;
+    {
+        int bx = p.x - back_cx(), by = p.y - top_cy();
+        if (bx * bx + by * by < (BACK_R + 20) * (BACK_R + 20)) {
+            leave = 1;
+            return;
+        }
+    }
+    if (!have_camera)
         return;
     {
         int sx = p.x - switch_cx(), sy = p.y - switch_cy();
@@ -488,9 +618,9 @@ static void pointer(const struct k86_event *ev)
         } else if (!job) {
             shoot = 1;
         }
-    } else if (video_mode && !rec_active() && p.y >= kind_y() - 6 && p.y < kind_y() + PILL_H + 12 && p.x >= pill_x() &&
-               p.x < pill_x() + PILL_W * 2) {
-        quality = p.x >= pill_x() + PILL_W;
+    } else if (video_mode && !rec_active() && p.y >= kind_y() - 12 && p.y < kind_y() + PILL_H + 12 && p.x >= kind_x() &&
+               p.x < kind_x() + PILL_W * 2) {
+        quality = p.x >= kind_x() + PILL_W;
         k86_logf("camera: %s video", quality ? "quality" : "smooth");
     } else if (!rec_active() && p.y >= pill_y() - 12 && p.y < pill_y() + PILL_H + 12 && p.x >= pill_x() &&
                p.x < pill_x() + PILL_W * 2) {
@@ -500,8 +630,13 @@ static void pointer(const struct k86_event *ev)
                p.y >= thumb_y() - 16 && p.y < thumb_y() + THUMB + 16) {
         k86_log("camera: opening Gallery");
         k86_app_open("Gallery");
-    } else if (!focus_active()) {
-        focus_on(p.x, p.y);
+    } else if (p.y < strip_y()) {
+        bright_reset();
+        focus_x = p.x;
+        focus_y = p.y;
+        aim_until = k86_uptime_ms() + AIM_MS;
+        if (!focus_active())
+            focus_on(p.x, p.y);
     }
 }
 
@@ -535,6 +670,8 @@ int main(void)
         switch (ev.type) {
         case K86_EVENT_POINTER:
             pointer(&ev);
+            if (leave)
+                goto close;
             break;
         case K86_EVENT_TIMER:
             timer_event();
@@ -550,6 +687,7 @@ int main(void)
                 draw_message("No camera found");
             break;
         case K86_EVENT_CLOSE:
+        close:
             if (rec_active())
                 stop_recording();           /* a video being recorded: keep what there is */
             if (job)

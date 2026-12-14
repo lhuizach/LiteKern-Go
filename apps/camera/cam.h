@@ -33,6 +33,8 @@ int cam_switch(void);
 uint8_t *cam_still(int *w, int *h, int *row_bytes, void (*settled)(void));
 /* One step of auto-exposure from this frame. */
 void cam_expose(const uint8_t *frame);
+/* Brighter or darker than auto-exposure would make it: -100 (a quarter) .. 0 .. 100 (four times). */
+void cam_bias(int step);
 
 /* The white balance, 8.8 fixed point, from a frame. */
 void photo_balance(const uint8_t *frame, int *red, int *blue);

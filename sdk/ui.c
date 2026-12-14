@@ -38,6 +38,26 @@ void ui_disc(struct gfx_surface *s, int cx, int cy, int r, uint32_t colour)
     gfx_thick_line(s, cx, cy, cx, cy, 2 * r, colour);      /* a line of no length is its two round ends */
 }
 
+void ui_round_corners(struct gfx_surface *s, struct gfx_rect r, int rad, uint32_t back)
+{
+    for (int y = 0; y < rad; y++)
+        for (int x = 0; x < rad; x++) {
+            int dx = 2 * (rad - x) - 1, dy = 2 * (rad - y) - 1;     /* from the corner's centre, in half pixels */
+            int over = dx * dx + dy * dy - 4 * rad * rad;           /* about 4 * rad for each half pixel outside */
+            int a = over / rad * 255 / 8 + 128;                     /* how much of the pixel is outside the circle */
+            if (a <= 0)
+                continue;
+            a = a > 255 ? 255 : a;
+            for (int c = 0; c < 4; c++) {
+                int px = c & 1 ? r.x + r.w - 1 - x : r.x + x, py = c & 2 ? r.y + r.h - 1 - y : r.y + y;
+                if (px >= 0 && py >= 0 && px < s->w && py < s->h) {
+                    uint32_t *p = &s->px[(size_t)py * (size_t)s->stride + (size_t)px];
+                    *p = gfx_mix(back, *p, (uint32_t)a);
+                }
+            }
+        }
+}
+
 static uint32_t off_colour(void)                           /* a switch off, an empty track */
 {
     return theme_get()->light ? 0xd4d4d6 : 0x55555a;

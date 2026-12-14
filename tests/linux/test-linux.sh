@@ -356,11 +356,11 @@ check "Gallery: the pictures' grid, one opened, a swipe to the next, Delete" \
     '^user: gallery: delete Screenshot_[0-9_]+\.png: done$' \
     '!crashed|stopped|PANIC'
 
-# Video: Camera (with LKX_FAKE_CAMERA, a made-up moving picture: the PC has no sensor) switched to Video (435,152),
+# Video: Camera (with LKX_FAKE_CAMERA, a made-up moving picture: the PC has no sensor) switched to Video (435,1018),
 # the shutter (360,1130) records about 3 s and stops; the clip is a VID-*.avi in Pictures/Camera. Then Gallery
 # lists it, opens it (a tap on the tile, 118,266), a tap on the picture plays, another pauses.
 cp build/litekernx.img build-linux/test/video.img
-path; tap_app "Camera"; add sleep:2; go 435 152; click; add sleep:0.5; go 360 1130; click; add sleep:3; go 360 1130; click; add sleep:2
+path; tap_app "Camera"; add sleep:2; go 435 1018; click; add sleep:0.5; go 360 1130; click; add sleep:3; go 360 1130; click; add sleep:2
 LKX_FAKE_CAMERA=1 run $SHELL_BIN build-linux/test/video.img "$P"
 check "Camera: Video mode records a clip and saves it as a VID file" \
     '^user: camera: video mode$' \

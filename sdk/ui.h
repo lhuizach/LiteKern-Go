@@ -47,6 +47,9 @@ void ui_slider(struct gfx_surface *s, int x, int cy, int w, int percent, int hel
  * back: what's under it. Returns the square it drew in. */
 struct gfx_rect ui_busy_ring(struct gfx_surface *s, struct gfx_rect r, uint32_t back);
 
+/* Round off a drawn picture's corners (radius rad, what's around it: back). */
+void ui_round_corners(struct gfx_surface *s, struct gfx_rect r, int rad, uint32_t back);
+
 /* --- the bar, and showing the page --- */
 void ui_bind(const struct gfx_surface *window);     /* the whole window, and again when it resizes */
 struct gfx_surface ui_body(void);                   /* what's under the bar */

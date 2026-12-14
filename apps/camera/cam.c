@@ -634,6 +634,37 @@ static float gain_of(int code)
     return 256.0f / (float)(256 - code);
 }
 
+static float bias = 1;                  /* the brightness asked for, against what auto-exposure would pick */
+
+/* Exposure first (less noise), gain for the rest. */
+static void apply_exposure(float want, float mean, float clipped)
+{
+    int emax = front ? FRONT_EXPOSURE_MAX : EXPOSURE_MAX;
+    int e = want > emax ? emax : want < 4 ? 4 : (int)want;
+    float g = want / (float)e;
+    int code = g <= 1 ? 0 : (int)(256 - 256 / g);
+    code = code > GAIN_CODE_MAX ? GAIN_CODE_MAX : code;
+    if (mean >= 0 && (e != exposure || code != gain_code))
+        k86_logf("camera: exposure %d -> %d, gain code %d, mean %d/1000, clipped %d/1000", (uint32_t)exposure,
+                 (uint32_t)e, code, (int)(mean * 1000), (int)(clipped * 1000));
+    if (e != exposure) {
+        exposure = e;
+        set_ctrl(V4L2_CID_EXPOSURE, e);
+    }
+    if (code != gain_code) {
+        gain_code = code;
+        set_ctrl(V4L2_CID_ANALOGUE_GAIN, code);
+    }
+}
+
+void cam_bias(int step)
+{
+    float f = step >= 0 ? 1 + 3.0f * (float)step / 100 : 1 / (1 + 3.0f * (float)-step / 100);
+    float want = (float)exposure * gain_of(gain_code) * f / bias;
+    bias = f;
+    apply_exposure(want, -1, 0);            /* at once: no waiting for the next look at a frame */
+}
+
 void cam_expose(const uint8_t *frame)
 {
     long sum = 0, bright = 0, n = 0;
@@ -648,27 +679,11 @@ void cam_expose(const uint8_t *frame)
     }
     float mean = ((float)sum / (float)n * 4 - CAM_BLACK) / (CAM_WHITE - CAM_BLACK);
     float clipped = (float)bright / (float)n;
-    float ratio = TARGET / (mean > 0.002f ? mean : 0.002f);
-    if (clipped > 0.03f && ratio > 0.7f)
+    float ratio = TARGET * bias / (mean > 0.002f ? mean : 0.002f);
+    if (clipped > 0.03f && ratio > 0.7f && bias <= 1)
         ratio = 0.7f;                           /* keep the highlights */
     if (ratio > 0.87f && ratio < 1.15f)
         return;
     ratio = ratio > 2 ? 2 : ratio < 0.5f ? 0.5f : ratio;
-    float want = (float)exposure * gain_of(gain_code) * ratio;
-    int emax = front ? FRONT_EXPOSURE_MAX : EXPOSURE_MAX;
-    int e = want > emax ? emax : want < 4 ? 4 : (int)want;
-    float g = want / (float)e;
-    int code = g <= 1 ? 0 : (int)(256 - 256 / g);
-    code = code > GAIN_CODE_MAX ? GAIN_CODE_MAX : code;
-    if (e != exposure || code != gain_code)
-        k86_logf("camera: exposure %d -> %d, gain code %d, mean %d/1000, clipped %d/1000", (uint32_t)exposure, (uint32_t)e,
-                 code, (int)(mean * 1000), (int)(clipped * 1000));
-    if (e != exposure) {
-        exposure = e;
-        set_ctrl(V4L2_CID_EXPOSURE, e);
-    }
-    if (code != gain_code) {
-        gain_code = code;
-        set_ctrl(V4L2_CID_ANALOGUE_GAIN, code);
-    }
+    apply_exposure((float)exposure * gain_of(gain_code) * ratio, mean, clipped);
 }
