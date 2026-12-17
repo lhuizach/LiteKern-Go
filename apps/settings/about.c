@@ -22,6 +22,10 @@
 #define LKX_BUILD "0"
 #endif
 #define HERO_H 400                      /* the name and the version */
+#define SOFT_W 45                       /* the wallpaper behind them, blurred: made small (kernel/gfx.h) */
+#define SOFT_H 80
+#define THUMB_W 180
+#define THUMB_H 320
 #define TILE_H 128
 #define TILE_GAP 16
 #define NAME_FILE "phone-name.txt"
@@ -43,6 +47,8 @@ struct row {
 static struct row hardware[6], software[4], status[3];
 static char storage_line[64];
 static int mem_used_pct;
+static uint32_t soft[SOFT_W * SOFT_H];
+static int have_soft;
 
 static const struct theme *T(void) { return theme_get(); }
 
@@ -160,7 +166,6 @@ const char *about_phone_name(void)
 
 void about_open(struct gfx_surface *canvas, const char *wallpaper)
 {
-    (void)wallpaper;
     cv = canvas;
     ui_reset(&list);
     editing = 0;
@@ -168,6 +173,13 @@ void about_open(struct gfx_surface *canvas, const char *wallpaper)
     egg = 0;
     about_phone_name();
     gather();
+    static uint32_t thumb[THUMB_W * THUMB_H];
+    have_soft = wallpaper && wallpaper[0] && k86_wallpaper_thumb(wallpaper, thumb, THUMB_W, THUMB_H) == 0;
+    if (have_soft) {
+        struct gfx_surface t = { thumb, THUMB_W, THUMB_H, THUMB_W };
+        gfx_shrink(&t, soft, SOFT_W, SOFT_H);
+        gfx_box_blur(soft, SOFT_W, SOFT_H, 3, 3);
+    }
     k86_log("settings: about");
 }
 
@@ -194,6 +206,22 @@ static void draw_hero(struct gfx_surface *s, struct gfx_rect r, int arg, int lit
     (void)arg, (void)lit;
     const struct theme *t = T();
     const char *title = "LiteKern Go";
+    if (have_soft) {                    /* the wallpaper, blurred, edge to edge, fading into the page */
+        int top = r.y - UI_SIDE > 0 ? r.y - UI_SIDE : 0, foot = r.y + r.h < s->h ? r.y + r.h : s->h;
+        int from = r.y - UI_SIDE, tall = r.h + UI_SIDE, bh = s->w * SOFT_H / SOFT_W;
+        if (foot > top) {
+            struct gfx_surface band = { s->px + (size_t)top * (size_t)s->stride, s->w, foot - top, s->stride };
+            gfx_scale_mix(&band, 0, from + (tall - bh) / 2 - top, s->w, bh, soft, SOFT_W, SOFT_H, 256, 40);
+        }
+        for (int yy = top; yy < foot; yy++) {
+            int y = yy - from, edge = y < 48 ? 255 - y * 255 / 48 : y > tall - 140 ? (y - (tall - 140)) * 255 / 140 : 0;
+            if (edge <= 0)
+                continue;
+            uint32_t *p = s->px + (size_t)yy * (size_t)s->stride;
+            for (int x = 0; x < s->w; x++)
+                p[x] = gfx_mix(ui_bg(), p[x], (uint32_t)(edge > 255 ? 255 : edge));
+        }
+    }
     text_draw(s, r.x + (r.w - text_width(title, TEXT_HEADING)) / 2, r.y + 36, title, TEXT_HEADING, t->fg);
     int wide = 0;
     for (int i = 0; i < BIGDIGITS; i++)

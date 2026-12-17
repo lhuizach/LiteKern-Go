@@ -197,6 +197,13 @@ static int bd_ok;               /* bd_px holds the picture */
 static int qs_taken;            /* ... for this opening of the panel */
 static int qs_shown(void);
 
+/* The same picture blurred, small (kernel/gfx.h's cheap blur): made the first time a panel asks, kept
+ * until the backdrop is taken again. */
+#define BL_W 90
+#define BL_H 160
+static uint32_t bl_px[BL_W * BL_H];
+static int bl_ok;
+
 static struct gfx_surface backdrop(void)
 {
     return (struct gfx_surface){ bd_px, S()->w, S()->h, S()->w };
@@ -206,6 +213,7 @@ static void backdrop_take(int with_bar)
 {
     struct gfx_surface *s = S();
     bd_ok = 0;
+    bl_ok = 0;
     if (!bd_px) {
         uint32_t bytes = (uint32_t)(s->w * s->h * 4);
         bd_px = (uint32_t *)pmm_alloc_contiguous((bytes + PAGE_SIZE - 1) / PAGE_SIZE);
@@ -236,6 +244,27 @@ static void backdrop_draw(void)
 {
     struct gfx_surface b = backdrop();
     gfx_blit(VS, 0, 0, &b, V->ox, V->oy, VS->w, VS->h);
+}
+
+/* What a panel does to what's behind it: blur it in as the panel opens (at: 0..255), and darken it by
+ * `dim`. Without a backdrop to blur, it's only darkened, by `plain`. */
+static void backdrop_frost(int at, uint32_t dim, uint32_t plain)
+{
+    if (!bd_ok) {
+        gfx_darken(VS, VX(0), VY(0), S()->w, S()->h, plain);
+        return;
+    }
+    if (!bl_ok) {
+        uint32_t t0 = uptime_ms();
+        struct gfx_surface b = backdrop();
+        gfx_shrink(&b, bl_px, BL_W, BL_H);
+        gfx_box_blur(bl_px, BL_W, BL_H, 2, 3);
+        bl_ok = 1;
+        kprintf("desktop: backdrop blurred in %u ms\n", (unsigned)(uptime_ms() - t0));
+    }
+    uint32_t mix = (uint32_t)at * 2 > 255 ? 256 : (uint32_t)at * 2;      /* all blurred by half way */
+    if (at > 0)
+        gfx_scale_mix(VS, VX(0), VY(0), S()->w, S()->h, bl_px, BL_W, BL_H, mix, dim);
 }
 
 /* The loading ring over the app in front (SYS_LOADING): a small card in the middle of its
@@ -2305,7 +2334,7 @@ static void draw_menu(void)
     int al = menu_alpha;
     if (bd_ok)
         backdrop_draw();
-    gfx_darken(VS, VX(0), VY(0), S()->w, S()->h, (uint32_t)(170 * al / 255));
+    backdrop_frost(al, (uint32_t)(120 * al / 255), (uint32_t)(170 * al / 255));
     static const char *const labels[MENU_ITEMS] = { "Power off", "Restart", "Lock", "Log Out" };
     for (int k = 0; k < menu_items(); k++) {
         struct gfx_rect r = menu_item_rect(k);
@@ -5367,7 +5396,7 @@ static void draw_switcher(void)
     const struct theme *t = T();
     int al = sw_alpha, lift = sw_up ? -(255 - al) * 900 / 255 : (255 - al) * 160 / 255;
     /* fading in, the cards rise into place; fading out for Close all, they rise away */
-    gfx_darken(VS, VX(0), VY(0), S()->w, S()->h, (uint32_t)(190 * al / 255));
+    backdrop_frost(al, (uint32_t)(130 * al / 255), (uint32_t)(190 * al / 255));
     if (!sw_n) {
         const char *none = "No recent apps";
         if (al > 160)
@@ -5525,6 +5554,7 @@ static void sw_pointer(int x, int y, uint8_t buttons, int down)
 #define NOTE_GAP 12
 #define QS_CLEAR_H 96
 #define A_QS_DIM 215            /* black over what's behind it */
+#define A_QS_FROST 130          /* the same over the blurred picture: less, so the blur shows */
 
 struct note {
     const struct app *app;
@@ -6119,7 +6149,7 @@ static void draw_qs(void)
     }
     int open = qs_h() ? qs.x * 255 / FX(qs_h()) : 0, settled = qs.x == FX(qs_h());
     open = open > 255 ? 255 : open;
-    gfx_darken(VS, VX(0), VY(0), S()->w, S()->h, (uint32_t)(open * A_QS_DIM / 255));
+    backdrop_frost(open, (uint32_t)(open * A_QS_FROST / 255), (uint32_t)(open * A_QS_DIM / 255));
     if (settled)
         qs_pic_ok = 0;                  /* open and still: tiles change, so it's drawn as it is */
     else if (!qs_pic_ok)

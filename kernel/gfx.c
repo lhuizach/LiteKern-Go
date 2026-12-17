@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "kernel/gfx.h"
 #include "kernel/font.h"
 
@@ -519,6 +520,99 @@ void gfx_blend(struct gfx_surface *dst, int dx, int dy,
             uint32_t s = p[col], o = d[col];
             d[col] = mix(s >> 16 & 0xff, o >> 16 & 0xff, alpha) << 16 |
                      mix(s >> 8 & 0xff, o >> 8 & 0xff, alpha) << 8 | mix(s & 0xff, o & 0xff, alpha);
+        }
+    }
+}
+
+void gfx_shrink(const struct gfx_surface *src, uint32_t *small, int sw, int sh)
+{
+    for (int y = 0; y < sh; y++) {
+        int y0 = y * src->h / sh, y1 = (y + 1) * src->h / sh;
+        for (int x = 0; x < sw; x++) {
+            int x0 = x * src->w / sw, x1 = (x + 1) * src->w / sw;
+            uint32_t rb = 0, g = 0, n = 0;
+            for (int j = y0; j < y1; j += 2) {          /* every other pixel is enough to blur from */
+                const uint32_t *p = src->px + (size_t)j * (size_t)src->stride;
+                for (int i = x0; i < x1 && n < 64; i += 2, n++) {
+                    rb += p[i] & 0xff00ff;
+                    g += p[i] & 0xff00;
+                }
+            }
+            n = n ? n : 1;
+            small[y * sw + x] = ((rb >> 16) / n) << 16 | ((g / n) & 0xff00) | (rb & 0xffff) / n;
+        }
+    }
+}
+
+/* One box pass over `count` lines of n pixels, `along` apart in a line and `across` from line to line. */
+static void blur_pass(uint32_t *p, int n, int count, int along, int across, int r)
+{
+    uint32_t line[512];
+    const uint32_t k = (uint32_t)(2 * r + 1);
+    for (int c = 0; c < count; c++) {
+        uint32_t *q = p + (size_t)c * (size_t)across;
+        uint32_t rb = 0, g = 0;
+        for (int i = -r; i <= r; i++) {
+            uint32_t v = q[(size_t)(i < 0 ? 0 : i >= n ? n - 1 : i) * (size_t)along];
+            rb += v & 0xff00ff;
+            g += v & 0xff00;
+        }
+        for (int i = 0; i < n; i++) {
+            line[i] = ((rb >> 16) / k) << 16 | ((g / k) & 0xff00) | (rb & 0xffff) / k;
+            uint32_t out = q[(size_t)(i - r < 0 ? 0 : i - r) * (size_t)along];
+            uint32_t in = q[(size_t)(i + r + 1 >= n ? n - 1 : i + r + 1) * (size_t)along];
+            rb += (in & 0xff00ff) - (out & 0xff00ff);
+            g += (in & 0xff00) - (out & 0xff00);
+        }
+        for (int i = 0; i < n; i++)
+            q[(size_t)i * (size_t)along] = line[i];
+    }
+}
+
+void gfx_box_blur(uint32_t *px, int w, int h, int r, int passes)
+{
+    if (w <= 0 || h <= 0 || w > 512 || h > 512 || r < 1 || r > 60)
+        return;
+    for (int i = 0; i < passes; i++) {
+        blur_pass(px, w, h, 1, w, r);
+        blur_pass(px, h, w, w, 1, r);
+    }
+}
+
+/* a, b mixed by t (0..256), two channels at a time. */
+static inline uint32_t lerp_px(uint32_t a, uint32_t b, uint32_t t)
+{
+    uint32_t rb = ((a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t) >> 8;
+    uint32_t g = ((a & 0xff00) * (256 - t) + (b & 0xff00) * t) >> 8;
+    return (rb & 0xff00ff) | (g & 0xff00);
+}
+
+void gfx_scale_mix(struct gfx_surface *s, int x, int y, int w, int h, const uint32_t *small, int sw, int sh,
+                   uint32_t mix, uint32_t dim)
+{
+    if (w < 1 || h < 1 || sw < 2 || sh < 2 || sw > 512)
+        return;
+    uint32_t left = 255 - (dim > 255 ? 255 : dim), keep = left + (left >> 7);    /* 0..256 */
+    mix = mix > 256 ? 256 : mix;
+    int x0 = x < 0 ? -x : 0, y0 = y < 0 ? -y : 0;
+    int x1 = x + w > s->w ? s->w - x : w, y1 = y + h > s->h ? s->h - y : h;
+    /* 16.16 places in the small picture, from the middle of its first pixel to the middle of its last */
+    uint32_t xstep = ((uint32_t)(sw - 1) << 16) / (uint32_t)(w > 1 ? w - 1 : 1);
+    uint32_t ystep = ((uint32_t)(sh - 1) << 16) / (uint32_t)(h > 1 ? h - 1 : 1);
+    uint32_t row[512];
+    for (int j = y0; j < y1; j++) {
+        uint32_t fy = (uint32_t)j * ystep, sy = fy >> 16;
+        const uint32_t *a = small + sy * (uint32_t)sw, *b = sy + 1 < (uint32_t)sh ? a + sw : a;
+        for (int i = 0; i < sw; i++)
+            row[i] = lerp_px(a[i], b[i], fy >> 8 & 255);
+        uint32_t *p = s->px + (size_t)(y + j) * (size_t)s->stride + x;
+        uint32_t fx = (uint32_t)x0 * xstep;
+        for (int i = x0; i < x1; i++, fx += xstep) {
+            uint32_t sx = fx >> 16;
+            uint32_t c = lerp_px(row[sx], row[sx + 1 < (uint32_t)sw ? sx + 1 : sx], fx >> 8 & 255);
+            if (mix < 256)
+                c = lerp_px(p[i], c, mix);
+            p[i] = ((c & 0xff00ff) * keep >> 8 & 0xff00ff) | ((c & 0xff00) * keep >> 8 & 0xff00);
         }
     }
 }

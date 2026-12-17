@@ -62,7 +62,7 @@ A PC cannot test the real touch controller, Wi-Fi chip, display driver, brightne
 
 ## GUI notes
 
-- Style: Adwaita dark by default, flat like Phosh on Nura: solid surfaces, no live blur or glass (too slow on the Cortex-A53 and it looked poor). Panels slide over a kept copy of the screen, so each frame is one copy and a panel. Taps replace clicks, drag to scroll, a portrait layout, larger touch targets.
+- Style: Adwaita dark by default, flat like Phosh on Nura: solid surfaces, no live blur (too slow on the Cortex-A53 and it looked poor). Since 17 Dec 2026 the control centre, power menu and Recent apps blur the kept copy once as they open (`backdrop_frost` in `kernel/desktop.c`, `gfx_shrink`/`gfx_box_blur`/`gfx_scale_mix`), and About Phone has the wallpaper blurred behind its number. Panels slide over a kept copy of the screen, so each frame is one copy and a panel. Taps replace clicks, drag to scroll, a portrait layout, larger touch targets.
 - The GUI is the owner's own C code from LiteKern X, ported (decided and done), with the KERN86 app architecture (`.lkx` format, `kerns.json` manifest, `kern86.h` API). Apps: `docs/NEW-APP.md`, `docs/APPS.md`, `kernel/kern86_abi.h`.
 - Draws to the DRM framebuffer, reads touch through evdev. Software rendering.
 - An on-screen keyboard exists (`kernel/osk.c`).
@@ -266,6 +266,7 @@ Built and tried on the PC only (strict build, a made-up camera); not on the phon
 ## Work of 17 Dec 2026
 
 - The system font is **Figtree** now (the owner chose it over Inter, DM Sans and Ubuntu Sans): see `assets/fonts/README.md`. Not on the phone yet.
+- Cheap blur (the owner asked for it, see GUI notes): checked on PC screenshots in the dark style; its cost on the phone and the light style are unchecked.
 
 - Written to the phone's system with the owner's yes: the charging picture (`kernel/chargeanim.c`) and the new About Phone page ("LiteKern Go 12"; its big figures come from `tools/make-about-digits.py`). The image's sha256 starts c0d83956; the one before is `~/lkx-phone/backup/initramfs-2026-12-17-before-charge-picture`. Not yet confirmed after a restart; the full test suite was not rerun.
 - The product film for the brother: `docs/PRODUCT-VIDEO-PROMPT.md`, `tools/film/` (real screenshots, and frames to a Gallery video; the packed video has not been played in Gallery yet).

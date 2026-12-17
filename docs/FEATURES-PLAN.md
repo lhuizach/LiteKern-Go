@@ -122,7 +122,10 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 - Calls and mobile data: hard on mainline Linux, not planned early.
 - Android APK games and Waydroid: heavy on 2 GB RAM and unverified on this kernel.
 
-## Later Go updates: cheap live blur (noted 17 Dec 2026, not built, times are estimates)
+## Cheap blur (17 Dec 2026)
+
+Built: the blur-once version below, for the control centre, power menu, Recent apps and About Phone. Still for later:
+blur over moving content, the apps menu, and the GPU. Times are estimates.
 
 - **On the CPU first:** shrink what's behind to a quarter or an eighth, box-blur it with running sums, scale it back
   up, tint it. The blur itself is nearly free at that size; shrinking and scaling up are the cost (guessed 10 to 20 ms

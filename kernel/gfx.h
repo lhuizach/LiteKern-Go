@@ -63,6 +63,15 @@ void gfx_blend_round_rect(struct gfx_surface *s, int x, int y, int w, int h, int
 /* Blend a rectangle towards black (alpha 0..255): dims what's behind a dialog. */
 void gfx_darken(struct gfx_surface *s, int x, int y, int w, int h, uint32_t alpha);
 
+/* A cheap blur: shrink the picture a lot (gfx_shrink), box-blur the small copy, then scale it back up
+ * (gfx_scale_mix). The blur itself costs next to nothing at an eighth of the size. */
+void gfx_shrink(const struct gfx_surface *src, uint32_t *small, int sw, int sh);
+void gfx_box_blur(uint32_t *px, int w, int h, int r, int passes);      /* w, h: up to 512 */
+/* The small picture scaled up over the box x, y, w, h (bilinear), `mix` of it (0..256) over what's there,
+ * then darkened by `dim` (0..255). */
+void gfx_scale_mix(struct gfx_surface *s, int x, int y, int w, int h, const uint32_t *small, int sw, int sh,
+                   uint32_t mix, uint32_t dim);
+
 /* Copy a w x h block from src (at sx, sy) to dst (at dx, dy). Opaque. */
 void gfx_blit(struct gfx_surface *dst, int dx, int dy,
               const struct gfx_surface *src, int sx, int sy, int w, int h);
