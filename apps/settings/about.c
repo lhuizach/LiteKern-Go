@@ -256,7 +256,7 @@ static const char *const credits[] = {
     "Made for my brother, from scratch, by hand.",
     "Built on Linux, lk2nd (msm8916-mainline),",
     "Buildroot, libcurl and OpenSSL. Type in",
-    "Ubuntu Sans and DejaVu Serif. Camera",
+    "Figtree, Ubuntu and DejaVu fonts. Camera",
     "registers from NVIDIA's Tegra driver.",
 };
 #define NCREDITS ((int)(sizeof(credits) / sizeof(credits[0])))

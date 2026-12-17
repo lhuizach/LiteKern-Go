@@ -265,5 +265,7 @@ Built and tried on the PC only (strict build, a made-up camera); not on the phon
 
 ## Work of 17 Dec 2026
 
+- The system font is **Figtree** now (the owner chose it over Inter, DM Sans and Ubuntu Sans): see `assets/fonts/README.md`. Not on the phone yet.
+
 - Written to the phone's system with the owner's yes: the charging picture (`kernel/chargeanim.c`) and the new About Phone page ("LiteKern Go 12"; its big figures come from `tools/make-about-digits.py`). The image's sha256 starts c0d83956; the one before is `~/lkx-phone/backup/initramfs-2026-12-17-before-charge-picture`. Not yet confirmed after a restart; the full test suite was not rerun.
 - The product film for the brother: `docs/PRODUCT-VIDEO-PROMPT.md`, `tools/film/` (real screenshots, and frames to a Gallery video; the packed video has not been played in Gallery yet).

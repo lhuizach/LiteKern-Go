@@ -1,5 +1,12 @@
 # The GUI font
 
+**Since 17 Dec 2026 Go uses Figtree** (the owner's choice): `ui-font.*`, the default clock face `clock-hd-bold.*` and the About page's big figures (`tools/make-about-digits.py`). Copyright 2022 The Figtree Project Authors, SIL Open Font Licence 1.1 (`LICENCE-figtree.txt`). `Figtree.ttf` (the variable font, from github.com/google/fonts, `ofl/figtree`) is kept here to regenerate them:
+```
+python tools/font-rasterize.py assets/fonts/Figtree.ttf assets/fonts
+python tools/font-rasterize.py --clock=hd-bold:700:0:320 assets/fonts/Figtree.ttf assets/fonts
+```
+The rest of this file is about the faces still in Ubuntu Sans and DejaVu.
+
 `ui-font.png` (the glyphs) and `ui-font.json` (their metrics) are **Ubuntu Sans** (version 1.006) rasterised by `tools/font-rasterize.py`, at the sizes and weights the GUI uses (`kernel/text.h`). The build turns them into C (`tools/font2c.py`). The console keeps the video BIOS's 8×16 bitmap font.
 
 - **Font:** Ubuntu Sans, Copyright 2011, 2022, 2023 Canonical Ltd. Designed by Dalton Maag Ltd.
