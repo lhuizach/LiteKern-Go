@@ -72,7 +72,7 @@ OBJS := $(patsubst %.c,$(LBUILD)/%.o,$(TEST_C)) \
         $(patsubst %,$(LBUILD)/kernel/%.o,$(KERNEL_C)) \
         $(patsubst %,$(LBUILD)/gen/%.o,$(GEN_C)) \
         $(patsubst platform/%.c,$(LBUILD)/platform/%.o,$(PLATFORM_C)) \
-        $(LBUILD)/gen/vgafont.o
+        $(LBUILD)/gen/vgafont.o $(LBUILD)/apps/files/image.o
 
 CONNEKTD_C := connekt/connektd.c connekt/tls.c connekt/pair.c
 

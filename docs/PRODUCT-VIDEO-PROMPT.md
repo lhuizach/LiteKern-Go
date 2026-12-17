@@ -12,7 +12,7 @@ made for one person, and it should make him want to pick the phone up. Take your
 
 **What I want**
 
-- Portrait 720x1280, about 45 to 60 seconds, with music and sound.
+- Portrait 720x1280, about 15 seconds, with music and sound.
 - Real Go screens, never invented features. Show what he'll use: the games (Traffic Racer, Snake,
   Brickfit, Stackfall, Melon Knife), Camera and video, Music, the lock and home screens, R3lay.
   Calls and Android apps don't exist, so don't hint at them.
@@ -30,16 +30,14 @@ made for one person, and it should make him want to pick the phone up. Take your
    "LiteKern X" and About shows the PC's cores and memory. Extend it for in-game shots, with a disk that has demo
    scores, songs and pictures.
 3. Send me a preview I can watch on the PC, and check frames yourself before saying it's done.
-4. Make it play on the phone, smoothly. This is the real constraint:
-   - Gallery plays only MJPEG AVI with 16 bit mono sound (`apps/gallery/video.c`), whole file in
-     memory, under 64 MB, pictures decoded on one Cortex-A53, with Gallery's bar over the top.
-     `tools/film/pack_avi.py` makes that format. 720x1280 will probably manage only about 10 to 15
-     pictures a second (unmeasured: time it on the phone first).
-   - So consider a small full-screen player of its own (bare window) with a cheaper format for
-     motion graphics (only the changed tiles, lightly compressed), aiming at 30 a second, that plays
-     once after first-run setup and can be replayed from About Phone. Measure before choosing.
+4. It plays in the first-run setup, after "Get started": the page fades to black, your film plays full screen, and
+   setup fades back in. That player is built (`kernel/setup.c`, `platform/film.c`), so make about **15 seconds**, ending
+   on black. Pack it with `tools/film/pack_avi.py` (JPEG pictures, 16 bit mono
+   sound at 16000 Hz, under 48 MB) and put it on the phone as `/extras/lkx-film.avi`. On the PC, try it with
+   `LKX_SETUP=1 LKX_FILM=path`. Any size fills the screen: how many pictures a second the phone manages at
+   540x960 or 720x1280 is unmeasured, so read the `film: showed N of M pictures` line in its log first.
 5. Test on the PC, then push to the phone over Wi-Fi (`tools/push-app.sh`, `LKX_PHONE` as I give it).
    Writing the system needs my yes, after a backup of the current image.
 
-Deadline: the phone goes to him within a day or two. A finished 40 seconds beats an unfinished 90.
+Deadline: the phone goes to him within a day or two. A finished 15 seconds beats an unfinished 60.
 Commit as you go; push nothing to GitHub unless I ask (the repo is public).

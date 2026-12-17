@@ -1,4 +1,5 @@
 /* LiteKern Go: the first-run setup (see kernel/setup.h). */
+#include "kernel/film.h"
 #include "kernel/loader.h"
 #include "kernel/setup.h"
 #include "kernel/desktop.h"
@@ -24,6 +25,7 @@
 
 #define WHITE 0xffffffu
 #define FADE_MS 380                             /* one page to the next */
+#define DARK_MS 600                             /* to black before the welcome film, and after it */
 #define WORD_MS 2700                            /* each hello: in, held, out */
 #define WORD_IN 750
 #define WORD_OUT 600
@@ -39,6 +41,8 @@ static struct {
     int active, page, from_page;
     uint32_t page_at, start_at;
     struct gfx_surface bg, page_pic, prev_pic, tmp;    /* the blurred wallpaper; this page drawn; the last; a scratch */
+    int film;                                           /* 0: no; 1: fading to black; 2: playing; 3: fading out */
+    uint32_t film_at;
     int word, mx, my, mw, mh;                           /* the hello's mask and where it goes */
     uint8_t mask[MASK_MAX];
     int light, accent, naccents;
@@ -564,6 +568,55 @@ static void draw_page(struct gfx_surface *s, int page)
     button(s, su.btn, "Start", 235);
 }
 
+static void go(int page);
+
+/* "Get started": if there's a welcome film, the page fades to black, the film plays, its end fades to black,
+ * and the next page comes up from there. */
+static void start_film(void)
+{
+    if (film_open()) {
+        go(P_WIFI);
+        return;
+    }
+    gfx_blit(&su.prev_pic, 0, 0, S(), 0, 0, S()->w, S()->h);
+    su.film = 1;
+    su.film_at = uptime_ms();
+}
+
+static void film_over(void)
+{
+    film_close();
+    su.film = 0;
+    gfx_fill_rect(S(), 0, 0, S()->w, S()->h, 0);    /* go() fades from what shows */
+    screen_damage_all();
+    screen_present();
+    go(P_WIFI);
+}
+
+static void film_step(void)
+{
+    struct gfx_surface *s = S();
+    uint32_t t = uptime_ms() - su.film_at;
+    if (su.film == 2) {
+        if (!film_tick(s)) {
+            gfx_blit(&su.prev_pic, 0, 0, s, 0, 0, s->w, s->h);  /* its last picture, to fade */
+            su.film = 3;
+            su.film_at = uptime_ms();
+        }
+        return;
+    }
+    gfx_blit(s, 0, 0, &su.prev_pic, 0, 0, s->w, s->h);
+    gfx_darken(s, 0, 0, s->w, s->h, t >= DARK_MS ? 255 : t * 255 / DARK_MS);
+    screen_damage_all();
+    screen_present();
+    if (t < DARK_MS)
+        return;
+    if (su.film == 1)
+        su.film = 2;
+    else
+        film_over();
+}
+
 static void show_now(int page)
 {
     draw_page(&su.page_pic, page);
@@ -669,6 +722,10 @@ void setup_tick(void)
 {
     if (!su.active)
         return;
+    if (su.film) {
+        film_step();
+        return;
+    }
     struct gfx_surface *s = S();
     uint32_t now = uptime_ms();
     if (su.page == P_WIFI && su.joining && (int32_t)(now - su.spin_at) >= 80 && now - su.page_at >= FADE_MS) {
@@ -774,7 +831,7 @@ static void next_from_name(void)
 
 static void tap(int x, int y)
 {
-    if (uptime_ms() - su.page_at < FADE_MS)
+    if (su.film || uptime_ms() - su.page_at < FADE_MS)      /* the film isn't skipped by a touch */
         return;
     if (su.page != P_HELLO && su.page != P_DONE && inside(su.back, x, y)) {
         if (su.page == P_WIFI && su.entering) {
@@ -786,8 +843,8 @@ static void tap(int x, int y)
         return;
     }
     if (su.page == P_HELLO) {
-        if (inside(su.btn, x, y) || uptime_ms() - su.start_at > 1500)
-            go(P_WIFI);
+        if (inside(su.btn, x, y))
+            start_film();
         return;
     }
     if (su.page == P_WIFI) {
@@ -950,6 +1007,15 @@ void setup_key(uint16_t key, int pressed)
     }
     if (!pressed || uptime_ms() - su.page_at < FADE_MS)
         return;
+    if (su.film) {                               /* Back skips the film */
+        if (key == KEY_ESC || key == KEY_PHONE_BACK)
+            film_over();
+        return;
+    }
+    if (su.page == P_HELLO && (key == KEY_ENTER || key == KEY_SPACE)) {
+        start_film();
+        return;
+    }
     if (su.page == P_WIFI && su.entering && key != KEY_ESC && key != KEY_PHONE_BACK)
         return;                                  /* (typing is the on-screen keys) */
     if (key == KEY_ENTER || key == KEY_SPACE) {
