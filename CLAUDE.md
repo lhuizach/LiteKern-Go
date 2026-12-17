@@ -1,6 +1,6 @@
 # LiteKern Go
 
-LiteKern Go is a custom Linux-based phone OS for a Samsung Galaxy A5 (2015), model SM-A500FU. The phone boots Linux directly: Samsung bootloader, then lk2nd, then the Linux kernel, then our own init, then our own touch GUI. There is no Android underneath and no launcher on top. It is the phone sibling of LiteKern X and keeps its theme and feel, reworked for touch and a portrait screen.
+LiteKern Go is a custom Linux-based phone OS for a Samsung Galaxy A5 (2015), model SM-A500FU. The phone boots Linux directly: Samsung bootloader, then lk2nd, then the Linux kernel, then our own init, then our own touch GUI. There is no Android underneath and no launcher on top. It is the phone sibling of LiteKern X and keeps its theme and feel, reworked for touch and a portrait screen. The owner calls it just **Go** (17 Dec 2026): "Go" means LiteKern Go.
 
 It is built for the owner's younger brother, who wants a normal phone OS with a couple of small touches and uses the phone for games and photos sometimes. It is not meant for public release.
 

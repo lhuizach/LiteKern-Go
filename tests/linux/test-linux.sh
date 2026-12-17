@@ -763,11 +763,11 @@ out=$(grep -E 'joining|join Kitchen|connected' <<<"$out" | sed 's/ to Kitchen.*/
 check "Settings' Wi-Fi waits for a slow join before saying it connected"     'join : asked\|net: Wi-Fi connected\|user: settings: network : connected\|'
 unset LKX_FAKE_WIFI
 
-# About Phone (360,880): Rename (520,266) and a new name; then, scrolled five notches, seven taps
-# on the first Software row (360,716) find the egg. The name is kept: the next start's list has it.
+# About Phone (360,880): the name's tile (188,664) and a new name; then seven taps on the big
+# version number (360,390) find the egg. The name is kept: the next start's list has it.
 cp build/litekernx.img build-linux/test/about.img
-path; open_app "Settings"; go 360 880; click; add sleep:1; go 520 266; click; add sleep:1 z a c h ret sleep:1 wheel:5 sleep:0.8
-go 360 716; for i in 1 2 3 4 5 6 7; do click; add sleep:0.4; done
+path; open_app "Settings"; go 360 880; click; add sleep:1; go 188 664; click; add sleep:1 z a c h ret sleep:1
+go 360 390; for i in 1 2 3 4 5 6 7; do click; add sleep:0.4; done
 run $SHELL_BIN build-linux/test/about.img "$P" --keyboard qwerty
 check "Settings' About Phone: renaming the phone, and the egg" \
     '^user: settings: page about$' \
