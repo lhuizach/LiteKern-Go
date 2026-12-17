@@ -265,6 +265,7 @@ Built and tried on the PC only (strict build, a made-up camera); not on the phon
 
 ## Work of 17 Dec 2026
 
+- Later on 17 Dec, with the owner's yes: Figtree, the blur, the new control centre and setup's film step were written to the system (sha256 starts fa1b0ac5; the one before is `~/lkx-phone/backup/initramfs-2026-12-17-before-figtree-blur`). Not yet seen after a restart. The "not on the phone yet" notes below about these are older than this write. A full test run before the film step ended with 2 failures, names lost; rerunning.
 - The system font is **Figtree** now (the owner chose it over Inter, DM Sans and Ubuntu Sans): see `assets/fonts/README.md`. Not on the phone yet.
 - Cheap blur (the owner asked for it, see GUI notes): checked on PC screenshots in the dark style; its cost on the phone and the light style are unchecked.
 - Control centre gesture: it follows the finger (from the status bar, or a downward drag anywhere on the home screen), flicks by speed both ways (`qs_fling`), and fades to the frosted picture, made once per opening (`gfx_crossfade`, NEON on the phone). It logs `qs: settled, N frames, slowest M ms`: read that on the phone. Checked headless on the PC only.
