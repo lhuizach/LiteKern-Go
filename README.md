@@ -2,91 +2,98 @@
   <img src="assets/logo.svg" width="96" alt="LiteKern Go logo">
 </p>
 
-<h1 align="center">LiteKern X</h1>
+<h1 align="center">LiteKern Go</h1>
 
 <p align="center">
-  A small operating system, written from scratch, for the ASUS Eee PC 1000HE netbook.
+  A custom Linux-based phone OS with its own touch GUI, for the Samsung Galaxy A5 (2015), SM-A500FU.
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/tour.gif" width="640" alt="LiteKern X in action: opening apps, minimising and restoring a window">
-</p>
-
-> **This is the Linux port** (started 2026-10-19): LiteKern X's desktop and apps moving onto the Linux kernel, for Wi-Fi, a browser and Linux apps. The plan and its phases: [`LiteKernX-Roadmap/06-LiteKernX-Linux-Port.md`](LiteKernX-Roadmap/06-LiteKernX-Linux-Port.md). The own-kernel version lives on in `C:\Users\lhuir\LiteKern X`.
+> Built for one person's younger brother. It is not meant for public release. Accepted trade-offs: some parts are buggy, and Android apps (APKs) will not run.
 
 ## What is it?
 
-LiteKern X is a complete operating system for one 2009 netbook, the ASUS Eee PC 1000HE. There's no Linux or Windows underneath: everything, from the code that starts the machine to the windows on the screen, is written for this project.
+LiteKern Go boots the phone straight into Linux. There is no Android underneath and no launcher on top.
 
-It boots in about a second to a clean, modern desktop with a dock, an app menu, and windows you can move around, like on Windows or GNOME.
+Boot order, bottom to top:
 
-## Screenshots
+1. **Samsung bootloader**: untouched. Gives you download mode and loads lk2nd.
+2. **lk2nd** (msm8916-mainline, 23.1): a small second-stage bootloader in the BOOT partition. Borrowed.
+3. **Linux 6.12.1-msm8916**: built from the Nura v26.06 `samsung-a5` config and device tree, plus our own patches in [`phone/kernel/`](phone/kernel/) (rear and front camera, backlight, sound, camss fix).
+4. **`lkx-start`**: our own init, built with Buildroot.
+5. **`lkx-shell`** and the apps: our own touch GUI, in C, drawn in software straight to the DRM framebuffer with touch read from evdev.
 
-<table>
-  <tr>
-    <td><img src="docs/screenshots/desktop.png" alt="The desktop"></td>
-    <td><img src="docs/screenshots/windows.png" alt="Files and Calculator open side by side"></td>
-  </tr>
-  <tr>
-    <td align="center">The desktop</td>
-    <td align="center">Two apps at once</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/appmenu.png" alt="The app menu"></td>
-    <td><img src="docs/screenshots/settings-light.png" alt="Settings in the light style"></td>
-  </tr>
-  <tr>
-    <td align="center">The app menu</td>
-    <td align="center">Light style, in Settings</td>
-  </tr>
-</table>
+It is the phone sibling of LiteKern X and keeps its look and feel, reworked for a 720x1280 portrait touchscreen: Adwaita-dark, flat and solid (no blur or glass, which is too slow on the Cortex-A53).
 
-## What it can do
+## Target device
 
-- **Starts fast:** about a second from the boot menu to the desktop.
-- **Real windows:** move them, resize them, minimise, maximise or snap them to half the screen, with several apps open at once.
-- **A dock and an app menu:** favourites stay in the dock; open apps show a dot underneath.
+| | |
+|---|---|
+| Model | Samsung Galaxy A5 (2015), SM-A500FU, BTU (UK) |
+| Chip | Snapdragon 410 (MSM8916), 64-bit Cortex-A53, Adreno 306 (build for aarch64) |
+| Memory | 2 GB RAM, 16 GB storage plus microSD |
+| Screen | 5 inch, 720x1280 |
+
+Memory is tight, so there are no heavy toolkits or long-running background services.
+
+## What works
+
+- **Hardware:** display, touch (with two-finger pinch), brightness, Wi-Fi, sound (loudspeaker, earpiece, headphones, mic), rear and front cameras, accelerometer, USB networking and file transfer (MTP).
+- **Shell:** boot splash, first-run setup, lock screen with PIN, home screen with widgets, folders and edit mode, apps menu, control centre, on-screen keyboard, sound modes (Sound, Vibrate, Silent), airplane mode, auto-lock.
 - **Apps:**
-  - **Files** browses the USB stick, makes folders and files, renames and deletes them, and opens text files and pictures (PNG, JPEG, BMP). Any picture can be your wallpaper.
-  - **Calculator** does exact decimal sums.
-  - **Blocksmith** lets you build programs by snapping blocks together, then runs them: drawings, animations, and games you play with the keys.
-  - **Settings** switches between dark and light, six accent colours and five backgrounds. Your choices, and a picture you made the wallpaper, are kept for the next time you switch on.
-  - **Log** shows what the system is doing.
-- **A lock screen:** a big clock and the date over its own wallpaper, sliding down like a curtain. Lock it with Power, from the power menu or with Super+L; left idle, it locks by itself and the screen goes off.
-- **Users:** up to eight people, each with an optional password, added in Settings → Users. With more than one, or a password, LiteKern X starts at a login screen. Then everyone has their own look and their own home folder (`/Users/<name>`); only admins can see other people's files, and Log Out in the power menu hands the EeePC to the next person.
-- **Stays up:** if an app crashes or freezes, only that app closes.
-- **Shut down and restart** from the power menu.
+  - **Files**, **Gallery** (pinch zoom, video playback), **Camera** (photo and video, autofocus), **Music** (local plus an online tab), **Weather**, **Clock**, **Calculator**, **Task Manager**
+  - **Browser** (real JavaScript, WPE WebKit in a sandbox on the phone's extras area) and **Class Charts** (the school's site as its own app)
+  - **LiteSuite** (reads and edits text, Word and spreadsheet files; reads PDFs)
+  - **R3lay** (text chat client), **LiteConnekt** (pair with a LiteKern X computer and send files)
+  - **Family** (screen-time activity, limits and parental controls, with a server and an Android app for the parents)
+  - **Settings**
+  - **Games:** Snake, Brickfit, Stackfall, Melon Knife, Traffic Racer (3D on the GPU)
+- **Not planned early or not built:** calls, mobile data, Bluetooth audio, USB-OTG, Android apps.
 
-## Try it
-
-There's no download yet; the first release is coming (see Status). For now you build it yourself on Windows, using WSL:
-
-1. Install [WSL](https://learn.microsoft.com/windows/wsl/install) with Ubuntu.
-2. In this folder, open PowerShell and run `wsl sudo bash tools/setup-wsl.sh` once.
-3. Run `wsl make run`. LiteKern X starts in a window.
-
-To run it on a real Eee PC 1000HE, see [Testing on the Eee PC](docs/HARDWARE-TEST.md).
+The detail on every feature is in [`CLAUDE.md`](CLAUDE.md) and [`docs/FEATURES-PLAN.md`](docs/FEATURES-PLAN.md).
 
 ## Status
 
-LiteKern X is a work in progress.
+- The phone boots our system from its own storage, takes touch input and joins Wi-Fi (proposed v1, working since 7 Nov 2026).
+- Current work: polish, the UI overhaul, and the brother's extras.
+- The way back to stock Android has never been tested. The stock BTU firmware is downloaded, and flashing it needs Odin or Heimdall from download mode.
 
-- **Done:**
-  - Booting on the real Eee PC.
-  - The desktop, windows and apps.
-  - Themes and wallpapers.
-- **Next:**
-  - A full test on the real Eee PC.
-  - The first release: a download, a website and documentation.
-- **Later:**
-  - Battery status, sound and USB.
+## Safety
 
-The full plan is in [`LiteKernX-Roadmap/`](LiteKernX-Roadmap/).
+Flashing can brick a phone. In short:
 
-## For developers
+- Only flash files built for `samsung-a5` / SM-A500FU, never the A5 2016 or 2017.
+- Never touch the EFS, modem or baseband partitions.
+- Change one thing per flash and keep the last known-good images.
+- The Samsung bootloader is never modified. lk2nd lives in BOOT, and our whole system lives in USERDATA.
 
-- [Developing LiteKern X](docs/DEVELOPING.md): building, testing, the VMs and where everything is
-- [Making an app](docs/APPS.md): write your own app for LiteKern X
-- [The roadmap](LiteKernX-Roadmap/): what's done and what's next
+The full rules are in [`CLAUDE.md`](CLAUDE.md).
 
-LiteKern X is a clean-slate rewrite of LiteKern v1, keeping its app model (KERN86).
+## Developing
+
+The shell runs on a PC desktop first, at 720x1280 with the mouse as the touchscreen:
+
+```
+make -f platform/Makefile run        # run the shell on the PC
+bash tools/check-app.sh NAME         # check one app
+bash tests/linux/test-linux.sh       # the full test suite
+```
+
+On the phone:
+
+```
+bash tools/push-app.sh NAME                  # put one app on the running phone over ssh (lost at restart)
+bash tools/build-system.sh                   # build the system image
+phone/update-system.sh --write system        # make a change permanent (needs the owner's yes)
+```
+
+The build uses WSL2 Ubuntu (kernel, Buildroot, cross-compiling). Flash from native Windows tools, not from WSL.
+
+A PC cannot test the real touch controller, Wi-Fi chip, display driver, speed or battery use.
+
+## Docs
+
+- [`CLAUDE.md`](CLAUDE.md): the project's full notes, safety rules and history
+- [`docs/NEW-APP.md`](docs/NEW-APP.md) and [`docs/APPS.md`](docs/APPS.md): making an app (KERN86 `.lkx` format)
+- [`docs/FEATURES-PLAN.md`](docs/FEATURES-PLAN.md): upcoming features and their status
+- [`phone/README.md`](phone/README.md): the phone tools
+- [`docs/FAMILY-PLAN.md`](docs/FAMILY-PLAN.md), [`docs/BROWSER-PLAN.md`](docs/BROWSER-PLAN.md), [`docs/LITESUITE-PLAN.md`](docs/LITESUITE-PLAN.md), [`docs/LITECONNEKT.md`](docs/LITECONNEKT.md): the bigger features
