@@ -8,6 +8,14 @@
   A custom Linux-based phone OS with its own touch GUI, for the Samsung Galaxy A5 (2015), SM-A500FU.
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/phone-home.png" width="170" alt="Home screen">
+  <img src="docs/screenshots/phone-lock.png" width="170" alt="Lock screen">
+  <img src="docs/screenshots/phone-controlcentre.png" width="170" alt="Control centre">
+  <img src="docs/screenshots/phone-drawer.png" width="170" alt="Apps menu">
+</p>
+<p align="center"><sub>Home, lock screen, control centre and apps menu (screenshots of the shell running on the PC at 720x1280)</sub></p>
+
 > Built for one person's younger brother. It is not meant for public release. Accepted trade-offs: some parts are buggy, and Android apps (APKs) will not run.
 
 ## What is it?
