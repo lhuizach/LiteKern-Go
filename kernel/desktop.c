@@ -5,6 +5,7 @@
 #include "kernel/famrules.h"
 #include "kernel/setup.h"
 #include "kernel/desktop.h"
+#include "kernel/chargeanim.h"
 #include "kernel/loader.h"
 #include "kernel/text.h"
 #include "kernel/apps.h"
@@ -293,6 +294,11 @@ static void compose(struct gfx_rect r)
             panicscreen_draw_restart(VS, v.ox, v.oy);
         else
             panicscreen_draw(VS, v.ox, v.oy, uptime_ms());
+        V = outer;
+        return;
+    }
+    if (started && chargeanim_active()) {   /* a cable just went in: its picture has the screen */
+        chargeanim_draw(VS, v.ox, v.oy, uptime_ms());
         V = outer;
         return;
     }
@@ -5086,6 +5092,14 @@ void desktop_render_quiet(void)
         return;
     compose((struct gfx_rect){ 0, 0, S()->w, S()->h });
     ndmg = 0;                               /* all of it is drawn now */
+}
+
+void desktop_redraw_all(void)
+{
+    if (!started)
+        return;
+    damage_all();
+    shell_flush();
 }
 
 void desktop_refresh(void)

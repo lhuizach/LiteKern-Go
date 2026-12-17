@@ -1,5 +1,6 @@
 /* LiteKern X — the lock screen (see kernel/lockscreen.h). */
 #include "kernel/lockscreen.h"
+#include "kernel/chargeanim.h"
 #include "kernel/kern86_abi.h"
 #include "kernel/cursor.h"
 #include "kernel/desktop.h"
@@ -791,6 +792,10 @@ static int batt_read(void)
 /* Everything, into s, which shows the screen from (ox, oy). */
 static void draw_into(struct gfx_surface *s, int ox, int oy)
 {
+    if (chargeanim_active()) {
+        chargeanim_draw(s, ox, oy, uptime_ms());
+        return;
+    }
     gfx_blit(s, 0, 0, &ls.bg, ox, oy, s->w, s->h);
     if (ls.view == V_PROMPT) {
         gfx_darken(s, 0, 0, s->w, s->h, 130);

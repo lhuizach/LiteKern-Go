@@ -18,6 +18,7 @@
 #include "platform/drive.h"
 #include "kernel/apps.h"
 #include "kernel/autolock.h"
+#include "kernel/chargeanim.h"
 #include "kernel/family.h"
 #include "kernel/famlink.h"
 #include "kernel/console.h"
@@ -173,6 +174,8 @@ static int sleep_ms(int busy)
 {
     if (busy || desktop_busy())
         return 1;
+    if (chargeanim_active())
+        return 16;
     if (setup_active())
         return 12;                          /* the setup's animation */
     if (desktop_loading())
@@ -184,6 +187,14 @@ static int sleep_ms(int busy)
 }
 
 #define CHARGER_MS 500
+
+static void charge_redraw(void)
+{
+    if (lockscreen_active())
+        lockscreen_redraw();
+    else
+        desktop_redraw_all();
+}
 
 /* Plugged in or pulled out with the screen off: it comes on (still locked; the lock screen turns it off again). */
 static void charger_tick(void)
@@ -202,6 +213,15 @@ static void charger_tick(void)
             machine_screen(1);
             lockscreen_redraw();
         }
+        if (now && !setup_active()) {       /* plugged in: the charging picture, as on other phones */
+            struct k86_machine m;
+            machine_status(&m);
+            if (m.battery >= 0)
+                chargeanim_start(m.battery, uptime_ms());
+        } else if (!now && chargeanim_active()) {
+            chargeanim_stop();
+            charge_redraw();
+        }
     }
     was = now;
 }
@@ -213,6 +233,8 @@ void idle_step(int busy)
     desktop_tick();
     setup_tick();
     charger_tick();
+    if (chargeanim_tick(uptime_ms()) && machine_screen_on())
+        charge_redraw();
     lockscreen_tick();
     autolock_poll();
     family_poll();
@@ -246,6 +268,23 @@ void idle_step(int busy)
         if (!setup_active() && (in.buttons & MOUSE_LEFT))
             in.swallow = 1;
         return;
+    }
+    if (chargeanim_active()) {              /* a tap (or a key) puts the charging picture away */
+        int touched = 0;
+        for (int i = 0; i < nm / (int)sizeof(moves[0]); i++) {
+            move_to(&moves[i]);
+            touched |= moves[i].buttons & MOUSE_LEFT;
+            in.buttons = moves[i].buttons;
+        }
+        in.moved = 0;
+        if (touched || nk > 0) {
+            chargeanim_stop();
+            charge_redraw();
+            if (in.buttons & MOUSE_LEFT)
+                in.swallow = 1;
+        }
+        if (nk <= 0)                        /* keys still do their own job */
+            return;
     }
     if (lockscreen_active()) {
         locked_input(keys, nk > 0 ? nk / (int)sizeof(keys[0]) : 0, moves, nm > 0 ? nm / (int)sizeof(moves[0]) : 0);

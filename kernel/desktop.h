@@ -70,6 +70,7 @@ void desktop_render_quiet(void);
 int desktop_log_out(void);
 
 /* The theme or wallpaper changed: redraw everything. */
+void desktop_redraw_all(void);     /* draw the whole screen again */
 void desktop_refresh(void);
 /* LiteKern Go: an app's notification (SYS_NOTIFY; owner: its struct app). */
 /* LiteKern Go: open an app by name at the next tick (an app's request: it's
