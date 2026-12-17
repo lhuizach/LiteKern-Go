@@ -267,6 +267,7 @@ Built and tried on the PC only (strict build, a made-up camera); not on the phon
 
 - The system font is **Figtree** now (the owner chose it over Inter, DM Sans and Ubuntu Sans): see `assets/fonts/README.md`. Not on the phone yet.
 - Cheap blur (the owner asked for it, see GUI notes): checked on PC screenshots in the dark style; its cost on the phone and the light style are unchecked.
+- Control centre gesture: it follows the finger (from the status bar, or a downward drag anywhere on the home screen), flicks by speed both ways (`qs_fling`), and fades to the frosted picture, made once per opening (`gfx_crossfade`, NEON on the phone). It logs `qs: settled, N frames, slowest M ms`: read that on the phone. Checked headless on the PC only.
 
 - Written to the phone's system with the owner's yes: the charging picture (`kernel/chargeanim.c`) and the new About Phone page ("LiteKern Go 12"; its big figures come from `tools/make-about-digits.py`). The image's sha256 starts c0d83956; the one before is `~/lkx-phone/backup/initramfs-2026-12-17-before-charge-picture`. Not yet confirmed after a restart; the full test suite was not rerun.
 - The product film for the brother: `docs/PRODUCT-VIDEO-PROMPT.md`, `tools/film/` (real screenshots, and frames to a Gallery video; the packed video has not been played in Gallery yet).

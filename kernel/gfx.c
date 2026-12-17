@@ -616,3 +616,37 @@ void gfx_scale_mix(struct gfx_surface *s, int x, int y, int w, int h, const uint
         }
     }
 }
+
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
+void gfx_crossfade(struct gfx_surface *s, int dx, int dy, const uint32_t *a, const uint32_t *b, int bw, int bh,
+                   uint32_t mix)
+{
+    int x0 = dx < 0 ? -dx : 0, y0 = dy < 0 ? -dy : 0;       /* in the pictures */
+    int x1 = dx + bw > s->w ? s->w - dx : bw, y1 = dy + bh > s->h ? s->h - dy : bh;
+    for (int y = y0; y < y1; y++) {
+        uint32_t *d = s->px + (size_t)(y + dy) * (size_t)s->stride + dx + x0;
+        const uint32_t *p = a + (size_t)y * (size_t)bw + x0, *q = b + (size_t)y * (size_t)bw + x0;
+        int n = x1 - x0;
+        if (n <= 0)
+            return;
+        if (mix == 0 || mix >= 256) {
+            __builtin_memcpy(d, mix ? q : p, (size_t)n * 4);
+            continue;
+        }
+        int i = 0;
+#ifdef __ARM_NEON
+        const uint8x8_t wb = vdup_n_u8((uint8_t)mix), wa = vdup_n_u8((uint8_t)(256 - mix));
+        for (; i + 4 <= n; i += 4) {
+            uint8x16_t u = vld1q_u8((const uint8_t *)(p + i)), v = vld1q_u8((const uint8_t *)(q + i));
+            uint16x8_t lo = vmlal_u8(vmull_u8(vget_low_u8(u), wa), vget_low_u8(v), wb);
+            uint16x8_t hi = vmlal_u8(vmull_u8(vget_high_u8(u), wa), vget_high_u8(v), wb);
+            vst1q_u8((uint8_t *)(d + i), vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8)));
+        }
+#endif
+        for (; i < n; i++)
+            d[i] = lerp_px(p[i], q[i], mix);
+    }
+}

@@ -203,6 +203,8 @@ static int qs_shown(void);
 #define BL_H 160
 static uint32_t bl_px[BL_W * BL_H];
 static int bl_ok;
+static uint32_t *fr_px;                 /* ... and full size, darkened: what a panel fades to */
+static int fr_dim = -1;                 /* the darkening it was made with; -1: not made */
 
 static struct gfx_surface backdrop(void)
 {
@@ -214,6 +216,7 @@ static void backdrop_take(int with_bar)
     struct gfx_surface *s = S();
     bd_ok = 0;
     bl_ok = 0;
+    fr_dim = -1;
     if (!bd_px) {
         uint32_t bytes = (uint32_t)(s->w * s->h * 4);
         bd_px = (uint32_t *)pmm_alloc_contiguous((bytes + PAGE_SIZE - 1) / PAGE_SIZE);
@@ -246,25 +249,34 @@ static void backdrop_draw(void)
     gfx_blit(VS, 0, 0, &b, V->ox, V->oy, VS->w, VS->h);
 }
 
-/* What a panel does to what's behind it: blur it in as the panel opens (at: 0..255), and darken it by
- * `dim`. Without a backdrop to blur, it's only darkened, by `plain`. */
+/* What a panel does to what's behind it: blur and darken it as the panel opens (at: 0..255), all the way
+ * by a third open. The blurred, darkened picture is made once; a frame is then a copy, or a crossfade with
+ * the sharp one. `plain` is the darkening alone, if there's no memory for the pictures. */
 static void backdrop_frost(int at, uint32_t dim, uint32_t plain)
 {
-    if (!bd_ok) {
-        gfx_darken(VS, VX(0), VY(0), S()->w, S()->h, plain);
+    int w = S()->w, h = S()->h;
+    if (bd_ok && !fr_px)
+        fr_px = (uint32_t *)pmm_alloc_contiguous(((uint32_t)(w * h * 4) + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!bd_ok || !fr_px) {
+        if (bd_ok)
+            backdrop_draw();
+        gfx_darken(VS, VX(0), VY(0), w, h, plain);
         return;
     }
-    if (!bl_ok) {
+    if (fr_dim != (int)dim) {
         uint32_t t0 = uptime_ms();
-        struct gfx_surface b = backdrop();
-        gfx_shrink(&b, bl_px, BL_W, BL_H);
-        gfx_box_blur(bl_px, BL_W, BL_H, 2, 3);
-        bl_ok = 1;
-        kprintf("desktop: backdrop blurred in %u ms\n", (unsigned)(uptime_ms() - t0));
+        struct gfx_surface b = backdrop(), f = { fr_px, w, h, w };
+        if (!bl_ok) {
+            gfx_shrink(&b, bl_px, BL_W, BL_H);
+            gfx_box_blur(bl_px, BL_W, BL_H, 2, 3);
+            bl_ok = 1;
+        }
+        gfx_scale_mix(&f, 0, 0, w, h, bl_px, BL_W, BL_H, 256, dim);
+        fr_dim = (int)dim;
+        kprintf("desktop: backdrop frosted in %u ms\n", (unsigned)(uptime_ms() - t0));
     }
-    uint32_t mix = (uint32_t)at * 2 > 255 ? 256 : (uint32_t)at * 2;      /* all blurred by half way */
-    if (at > 0)
-        gfx_scale_mix(VS, VX(0), VY(0), S()->w, S()->h, bl_px, BL_W, BL_H, mix, dim);
+    uint32_t mix = at <= 0 ? 0 : (uint32_t)at * 3 >= 255 ? 256 : (uint32_t)at * 3;
+    gfx_crossfade(VS, VX(0), VY(0), bd_px, fr_px, w, h, mix);
 }
 
 /* The loading ring over the app in front (SYS_LOADING): a small card in the middle of its
@@ -352,7 +364,6 @@ static void compose(struct gfx_rect r)
         return;
     }
     if (bd_ok && (sw_open || sw_alpha > 0)) {
-        backdrop_draw();
         draw_switcher();
     } else if (sw_open && sw_alpha >= 255) {
         wallpaper_draw(VS, v.ox, v.oy, 0);
@@ -360,7 +371,8 @@ static void compose(struct gfx_rect r)
     } else if (edit_zoomed() && !qs_shown() && !drw_shown()) {
         draw_edit();
     } else if (bd_ok && (qs_shown() || drw_shown())) {
-        backdrop_draw();
+        if (drw_shown() || !qs_shown())
+            backdrop_draw();            /* the control centre draws its own */
         if (drw_shown())
             draw_drawer();
     } else {
@@ -2332,9 +2344,7 @@ static void menu_icon(enum hit_kind k, int cx, int cy, uint32_t c)
 static void draw_menu(void)
 {
     int al = menu_alpha;
-    if (bd_ok)
-        backdrop_draw();
-    backdrop_frost(al, (uint32_t)(120 * al / 255), (uint32_t)(170 * al / 255));
+    backdrop_frost(al, 120, (uint32_t)(170 * al / 255));
     static const char *const labels[MENU_ITEMS] = { "Power off", "Restart", "Lock", "Log Out" };
     for (int k = 0; k < menu_items(); k++) {
         struct gfx_rect r = menu_item_rect(k);
@@ -5396,7 +5406,7 @@ static void draw_switcher(void)
     const struct theme *t = T();
     int al = sw_alpha, lift = sw_up ? -(255 - al) * 900 / 255 : (255 - al) * 160 / 255;
     /* fading in, the cards rise into place; fading out for Close all, they rise away */
-    backdrop_frost(al, (uint32_t)(130 * al / 255), (uint32_t)(190 * al / 255));
+    backdrop_frost(al, 130, (uint32_t)(190 * al / 255));
     if (!sw_n) {
         const char *none = "No recent apps";
         if (al > 160)
@@ -5568,6 +5578,29 @@ static int qs_moving;
 static uint32_t last_qs_tick;
 /* A finger on it: where it went down, what it's doing. */
 static int qs_x0, qs_y0, qs_from, qs_finger;
+static int qs_home;                     /* a press on the home screen that may turn into a pull */
+static int qs_follow;                   /* an upward drag on the open panel: it's going with the finger */
+static int qs_vy, qs_ly;                /* the finger's speed (px a second) and where it was */
+static uint32_t qs_lt, qs_frames, qs_slowest;
+
+/* The finger moved to y: keep its speed, smoothed. */
+static void qs_track(int y)
+{
+    uint32_t now = uptime_ms(), dt = now - qs_lt;
+    if (dt < 8)
+        return;
+    int v = (y - qs_ly) * 1000 / (int)dt;
+    qs_vy = dt > 80 ? v / 2 : (qs_vy + 2 * v) / 3;
+    qs_ly = y;
+    qs_lt = now;
+}
+
+static void qs_track_start(int y)
+{
+    qs_vy = 0;
+    qs_ly = y;
+    qs_lt = uptime_ms();
+}
 enum { QF_NONE, QF_PULL, QF_PANEL, QF_SLIDER, QF_NOTE, QF_DIM };
 static int qs_note = -1, qs_note_dx;
 
@@ -5635,6 +5668,20 @@ static struct gfx_rect qs_clear_rect(void)
     return (struct gfx_rect){ S()->w / 2 - 120, last.y + 8, 240, 72 };
 }
 
+static void qs_set(int open, int instant);
+
+/* Let go: open or closed by where the finger's speed would carry the panel, and the spring starts at that speed. */
+static void qs_fling(int y, int from_open)
+{
+    int h = qs_h(), at = qs.x / 256, v = uptime_ms() - qs_lt > 90 ? 0 : qs_vy;
+    int lands = at + v * 150 / 1000;
+    int open = v > 500 ? 1 : v < -500 ? 0 : lands > (from_open ? h * 2 / 3 : h / 3);
+    int kick = v * TICK_MS / 1000;
+    (void)y;
+    qs.v = FX(kick > 90 ? 90 : kick < -90 ? -90 : kick);
+    qs_set(open, 0);
+}
+
 static void qs_set(int open, int instant)
 {
     static int was;
@@ -5662,11 +5709,18 @@ static void qs_tick(void)
     uint32_t now = uptime_ms(), steps = (now - last_qs_tick) / TICK_MS;
     if (!steps)
         return;
-    last_qs_tick = now;
+    last_qs_tick = steps > 4 ? now : last_qs_tick + steps * TICK_MS;       /* leftover ms count */
     for (uint32_t s = 0; s < (steps > 4 ? 4 : steps); s++)
-        qs_moving = spring_step(&qs, 50, 100);
+        qs_moving = spring_step(&qs, 34, 165);      /* quick, a hint of give */
     damage_all();
     shell_flush();
+    uint32_t took = uptime_ms() - now;
+    qs_frames++;
+    qs_slowest = took > qs_slowest ? took : qs_slowest;
+    if (!qs_moving) {
+        kprintf("qs: settled, %u frames, slowest %u ms\n", (unsigned)qs_frames, (unsigned)qs_slowest);
+        qs_frames = qs_slowest = 0;
+    }
 }
 
 static void note_copy(char *dst, const char *src, int max)
@@ -6149,7 +6203,7 @@ static void draw_qs(void)
     }
     int open = qs_h() ? qs.x * 255 / FX(qs_h()) : 0, settled = qs.x == FX(qs_h());
     open = open > 255 ? 255 : open;
-    backdrop_frost(open, (uint32_t)(open * A_QS_FROST / 255), (uint32_t)(open * A_QS_DIM / 255));
+    backdrop_frost(open, A_QS_FROST, (uint32_t)(open * A_QS_DIM / 255));
     if (settled)
         qs_pic_ok = 0;                  /* open and still: tiles change, so it's drawn as it is */
     else if (!qs_pic_ok)
@@ -6160,6 +6214,8 @@ static void draw_qs(void)
         return;
     }
     struct gfx_surface pic = qs_pic();
+    int tall = T()->topbar_h + qs_h();
+    pic.h = tall < pic.h ? tall : pic.h;
     gfx_blit_key(VS, VX(0), VY((qs.x - FX(qs_h())) / 256), &pic, QS_KEY);
 }
 
@@ -6196,7 +6252,35 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
         qs_finger = QF_PULL;                /* from the status bar */
         qs_x0 = x;
         qs_y0 = y;
+        qs_track_start(y);
+        qs_home = 0;
         return 1;
+    }
+    /* A drag downwards anywhere on the home screen pulls it too. */
+    if (down)
+        qs_home = !qs_shown() && home_shown() && !menu_open && !drw_shown() && !edit_on && fold_open_id < 0;
+    if (qs_home && !down && !qs_shown()) {
+        int dx = x - qs_x0, dy = y - qs_y0;
+        dx = dx < 0 ? -dx : dx;
+        if (!(buttons & MOUSE_LEFT) || edit_on || dx > 3 * SWIPE_SLOP / 2) {
+            qs_home = 0;
+        } else if (dy > SWIPE_SLOP && dy > 2 * dx) {
+            qs_home = 0;
+            qs_finger = QF_PULL;
+            qs_y0 = y;                  /* it starts from here, with no jump */
+            qs_from = -1;
+            hold_since = 0;
+            fold_hold_ms = 0;
+            drw_y0 = -1;
+            damage_hit(pressed);
+            pressed = (struct hit){ H_NONE, 0 };
+            qs_track_start(y);
+            return 1;
+        }
+    }
+    if (qs_home && down) {
+        qs_x0 = x;
+        qs_y0 = y;
     }
     if (!qs_shown() && qs_finger != QF_PULL)
         return 0;
@@ -6204,6 +6288,8 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
         qs_x0 = x;
         qs_y0 = y;
         qs_from = qs.x;
+        qs_follow = 0;
+        qs_track_start(y);
         if (!inside(qs_rect(), x, y)) {
             qs_finger = QF_DIM;
         } else if (machine_shown.brightness >= 0 && inside(qs_slider_rect(0), x, y)) {
@@ -6238,15 +6324,22 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
     int dx = x - qs_x0, dy = y - qs_y0, moved = dx * dx + dy * dy > SWIPE_SLOP * SWIPE_SLOP;
     int held = buttons & MOUSE_LEFT;
     switch (qs_finger) {
-    case QF_PULL:                           /* the panel's bottom follows the finger */
+    case QF_PULL:                           /* the panel follows the finger */
         if (held) {
-            int to = y - T()->topbar_h;
-            qs.x = qs.t = FX(to < 0 ? 0 : to > h ? h : to);
+            qs_track(y);
+            int to = qs_from < 0 ? y - qs_y0 : y - T()->topbar_h;
+            to = to < 0 ? 0 : to > h ? h + (to - h) / 4 : to;       /* past the end it drags */
+            qs.x = qs.t = FX(to);
             qs.v = 0;
+            qs_moving = 0;
             damage_all();
         } else {
             qs_finger = QF_NONE;
-            qs_set(!moved || qs.x > FX(h) / 3, 0);  /* a tap opens it too */
+            if (!moved && qs_from >= 0)
+                qs_set(1, 0);           /* a tap on the status bar opens it too */
+            else
+                qs_fling(y, 0);
+            qs_from = 0;
         }
         return 1;
     case QF_SLIDER:
@@ -6287,10 +6380,17 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
         return 1;
     case QF_PANEL:
         if (held) {
-            if (dy < -SWIPE_SLOP) {         /* swiped up: it follows */
-                int to = qs_from + FX(dy);
-                qs.x = qs.t = to < 0 ? 0 : to;
+            qs_track(y);
+            if (!qs_follow && dy < -SWIPE_SLOP) {   /* swiped up: it follows from here on */
+                qs_follow = 1;
+                panic_arm_ms = 0;
+                qs_held = -1;
+            }
+            if (qs_follow) {
+                int to = qs_from + FX(dy + SWIPE_SLOP);
+                qs.x = qs.t = to < 0 ? 0 : to > qs_from ? qs_from + (to - qs_from) / 4 : to;
                 qs.v = 0;
+                qs_moving = 0;
                 damage_all();
             }
             return 1;
@@ -6299,8 +6399,9 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
         qs_held = -1;
         panic_arm_ms = 0;
         damage_all();
-        if (dy < -SWIPE_SLOP) {
-            qs_set(qs.x > FX(h) * 2 / 3, 0);
+        if (qs_follow) {
+            qs_follow = 0;
+            qs_fling(y, 1);
             return 1;
         }
         if (moved)
@@ -6323,11 +6424,26 @@ static int qs_pointer(int x, int y, uint8_t buttons, int down)
             damage_all();
         }
         return 1;
-    case QF_DIM:
-        if (!held) {
+    case QF_DIM:                            /* below the panel: a swipe up takes it away too, a tap closes it */
+        if (held) {
+            qs_track(y);
+            if (dy < -SWIPE_SLOP)
+                qs_follow = 1;
+            if (qs_follow) {
+                int to = qs_from + FX(dy + SWIPE_SLOP);
+                qs.x = qs.t = to < 0 ? 0 : to > qs_from ? qs_from : to;
+                qs.v = 0;
+                qs_moving = 0;
+                damage_all();
+            }
+        } else {
             qs_finger = QF_NONE;
-            if (!moved)
+            if (qs_follow) {
+                qs_follow = 0;
+                qs_fling(y, 1);
+            } else if (!moved) {
                 qs_set(0, 0);
+            }
         }
         return 1;
     }

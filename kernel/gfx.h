@@ -71,6 +71,10 @@ void gfx_box_blur(uint32_t *px, int w, int h, int r, int passes);      /* w, h: 
  * then darkened by `dim` (0..255). */
 void gfx_scale_mix(struct gfx_surface *s, int x, int y, int w, int h, const uint32_t *small, int sw, int sh,
                    uint32_t mix, uint32_t dim);
+/* `mix` (0..256) of the picture b over the picture a, written to s: s's x, y is their pixel x - dx, y - dy.
+ * a, b: whole screens of bw x bh, rows packed. At 0 or 256 it's a plain copy. */
+void gfx_crossfade(struct gfx_surface *s, int dx, int dy, const uint32_t *a, const uint32_t *b, int bw, int bh,
+                   uint32_t mix);
 
 /* Copy a w x h block from src (at sx, sy) to dst (at dx, dy). Opaque. */
 void gfx_blit(struct gfx_surface *dst, int dx, int dy,
