@@ -39,13 +39,13 @@ trademarks, and the repo is public.
   `icon_find` returns the pack's icon if it has one, else the default. The
   icon shapes (Original, Rounded, Circle, Square) still apply on top. Notification
   and Recent apps icons follow along, since they use `icon_find` too.
-- **Choosing:** home edit mode > Icons gets a row of pack chips above the
-  shapes, each with a small preview. Also in Settings > Wallpaper (or a new
-  Settings > Icons page). Saved as a `home-pack NAME` line in `settings.txt`;
+- **Choosing:** home edit mode > Style > Icons (`docs/HOME-EDIT-PLAN.md`), a
+  carousel of packs each showing four of its icons; and a Settings > Icons
+  page with the same choice. Saved as a `home-pack NAME` line in `settings.txt`;
   the handover reset clears it back to Default.
-- **Matching wallpapers (optional):** each pack could bring one wallpaper
+- **Matching wallpapers:** each pack could bring one wallpaper
   (an Aero sky with grass, a garage at night, a plain gradient, a pixel
-  sunset), offered when the pack is picked, never forced.
+  sunset), offered when the pack is picked ("Use the matching wallpaper too?"), never forced.
 
 ## Steps
 
@@ -56,17 +56,17 @@ trademarks, and the repo is public.
 3. Aero.
 4. Garage.
 5. Arcade.
-6. Optional wallpapers.
+6. The matching wallpapers.
 7. Build the system, write it to the phone (owner's yes, backup first),
    check memory and how long switching takes.
 
 Each pack is checked on PC screenshots of the home screen, the apps sheet
 and a folder, in the dark and light styles, before the next one.
 
-## Open decisions
+## Decided (owner, 18 Dec 2026)
 
-- Is Arcade the right fifth pack? Other ideas: Neon (glowing outlines on
-  black), Paper (cut-out layered paper), Space.
-- Matching wallpapers: yes or no?
-- Where to pick a pack: edit mode only, or Settings too?
-- Should the dock and the folder icons follow the pack? (Planned: yes.)
+- The fifth pack is Arcade.
+- Each pack brings a matching wallpaper, offered, never forced.
+- Picked in home edit mode and in Settings.
+- Every app icon follows the pack: home, dock, folders, apps sheet, Recent
+  apps, notifications.
