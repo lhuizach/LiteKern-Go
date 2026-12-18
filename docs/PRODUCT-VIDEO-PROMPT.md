@@ -16,8 +16,20 @@ made for one person, and it should make him want to pick the phone up. Take your
 - Real Go screens, never invented features. Show what he'll use: the games (Traffic Racer, Snake,
   Brickfit, Stackfall, Melon Knife), Camera and video, Music, the lock and home screens, R3lay.
   Calls and Android apps don't exist, so don't hint at them.
-- Big kinetic type, confident pacing, cuts on the beat. Ubuntu Sans, Go's dark style and blue accent.
-  It ends on "LiteKern Go 12" like the About page, then "Made for you" or better.
+- Big kinetic type, confident pacing, cuts on the beat. Figtree (`assets/fonts/Figtree.ttf`), Go's dark
+  style and blue accent. It ends on "LiteKern Go 12" like the About page, then "Made for you" or better.
+- Motion and 3D, as much as fits in 15 seconds without looking busy:
+  - The screens never sit still: 2.5D camera moves (push in, drift, parallax between layers), screens
+    tilting and floating in 3D space with soft shadows and depth of field, light sweeps, springy
+    settle on every cut. Type flies in and out with the same springs (Go's own feel: the control centre
+    follows the finger and settles).
+  - A 3D hero moment: the phone itself as a simple rendered object (rounded slab, 720x1280 screen showing
+    real Go screens) turning or rising into place, e.g. for the opening and the closing "12". A promo
+    mockup is fine; it's not a Go feature. Don't copy any real phone's design or logo.
+  - Show motion that is really in Go: the control centre pulled down, the app-open zoom, home screen
+    paging, folder pop-up, and Traffic Racer's real 3D road (the game draws it with the GPU helper
+    `lkx-gld`; on the PC use its flat fallback or render a matching scene, and say which).
+  - Don't invent screens or effects Go doesn't have; stylised motion around real screens is the point.
 - Original music and sound only (synthesize it, or a track whose licence you can show me). No
   copyrighted songs, logos or footage. No personal details: no real messages, photos, IP or serials.
 
