@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Go's product film: the frames. Real Go screens and real Go motion (tools/film/shoot.py, in build/film/shots)
 # on a rendered phone, with springs, light sweeps, depth of field and Figtree type. Cuts are on the beats of
-# tools/film/music.py (128 BPM, 8 bars, 15.0 s). Needs Pillow only.
+# tools/film/music.py (100 BPM, 11.5 bars, 27.6 s): every line of text stays up for at least 1.2 s. Needs Pillow only.
 #   python tools/film/render.py OUTDIR [--fps 30] [--size 720x1280] [--frames A-B] [--jobs N]
 # The phone is a promo mockup (a plain rounded slab), not a Go feature and not any real phone's design.
 import bisect, glob, math, os, sys
@@ -11,10 +11,11 @@ from functools import lru_cache
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 W, H = 720, 1280
-BPM = 128
+BPM = 100                       # keep in step with tools/film/music.py
 BEAT = 60 / BPM
 BAR = 4 * BEAT
-LENGTH = 8 * BAR
+LENGTH = 11.5 * BAR             # 27.6 s
+UN, WAY, GM, CAM, TW, END = (k * BAR for k in (2, 3, 4, 7, 9, 10))     # where each part starts
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHOTS = os.path.join(ROOT, "build/film/shots")
 FONT = os.path.join(ROOT, "assets/fonts/Figtree.ttf")
@@ -91,12 +92,12 @@ def rec_at(name, tau, speed=1.0, skip=0):
 def unlock_at(tau):
     """The unlock flick: the lock screen a moment, the drag sped up, the home screen rising as it does."""
     ts, fs = rec("unlock-swipe")
-    if tau < 0.08:
+    if tau < 0.15:
         ms = 0
-    elif tau < 0.26:
-        ms = (tau - 0.08) / 0.18 * 440
+    elif tau < 0.36:
+        ms = (tau - 0.15) / 0.21 * 440
     else:
-        ms = 440 + (tau - 0.26) * 1000
+        ms = 440 + (tau - 0.36) * 1000
     return rec_at("unlock-swipe", 0, skip=ms)
 
 
@@ -408,12 +409,13 @@ def darken_edges(frame, amount=0.55):
     frame.paste(Image.composite(frame, black, v), (0, 0))
 
 
-# Bar 0: the phone rises.  Bar 1: into the screen, unlock, home paging.  Bar 2: control centre, folder.
-# Bars 3-4: the games.  Bar 5: camera, video, gallery, music.  Bar 6: "12".  Bar 7: "Made for you."
+# Bars 0-1: the phone rises, "Say hello to Go."  Bar 2: into the screen, unlock, home paging, "Your phone."
+# Bar 3: control centre, folder, "Your way."  Bars 4-6: the games, "PLAY."  Bars 7-8: camera, video, gallery,
+# music, a word each.  Bar 9: "LiteKern Go 12".  Bars 10-11: "Made for you.", then black.
 
-GAMES = [   # (start beat from bar 3, beats, label)
-    (0, 1, "Traffic Racer"), (1, 1, "Traffic Racer"), (2, 1, "Melon Knife"), (3, 1, "Melon Knife"),
-    (4, 1.5, "Stackfall"), (5.5, 1, "Brickfit"), (6.5, 1.5, "Snake"),
+GAMES = [   # (start beat from bar 4, beats, label)
+    (0, 1, "Traffic Racer"), (1, 2, "Traffic Racer"), (3, 1, "Melon Knife"), (4, 2, "Melon Knife"),
+    (6, 2, "Stackfall"), (8, 2, "Brickfit"), (10, 2, "Snake"),
 ]
 
 
@@ -422,186 +424,177 @@ def game_screen(k, tau):
         return "trafficracer-menu.png"
     if k == 1:
         return "gld"
-    if k == 2:
-        if tau < 0.08:
-            ms = tau * 1750
-        elif tau < 0.17:
-            ms = 140 + (tau - 0.08) / 0.09 * 420
+    if k == 2:                          # the press, the zoom (quick: it's an empty window), then the app
+        if tau < 0.12:
+            ms = tau / 0.12 * 140
+        elif tau < 0.24:
+            ms = 140 + (tau - 0.12) / 0.12 * 420
         else:
-            ms = 560 + (tau - 0.17) * 1000
+            ms = 560 + (tau - 0.24) * 1000
         return rec_at("appopen-open", 0, skip=ms)
     if k == 3:
-        return burst("melonknife-play", 8, 0.09, tau)
+        return burst("melonknife-play", 8, 0.1, tau)
     if k == 4:
-        return burst("stackfall-play", 6, 0.13, tau)
+        return burst("stackfall-play", 6, 0.2, tau)
     if k == 5:
         return "brickfit-play.png"
-    return burst("snake-play", 4, 0.17, tau)
+    return burst("snake-play", 4, 0.15, tau)
+
+
+def heading(frame, words, t, t_in, t_out0, t_out1, y=110, size=84):
+    """A line of type that springs up into place and leaves upwards."""
+    v = spring(t - t_in, 1.6, 0.55)
+    o = ease_in(win(t, t_out0, t_out1))
+    if v > 0 and o < 1:
+        put(frame, text(words, size, 760, -0.02), 360, y + (1 - v) * 60 - o * 130, alpha=min(1, v * 1.5) * (1 - o))
 
 
 def render(t):
     frame = Image.new("RGBA", (W, H), (0, 0, 0, 255))
-    b0, b1, b2, b3, b5, b6, b7 = at(1), at(2), at(3), at(3), at(5), at(6), at(7)
+    phone_line = (("Your phone", WHITE), (".", BLUE))
+    way_line = (("Your way", WHITE), (".", BLUE))
 
-    if t < b1:
+    if t < WAY:
         # ---- the hero: the phone rises and turns, lock screen on; "Say hello to Go."
-        u = spring(t - 0.05, 0.75, 0.62)
-        push = ease(win(t, at(0, 3.4), b0 + 0.28))
-        glow = ease(win(t, 0, 0.9)) * (1 - push * 0.6)
-        if t < b0 + 0.33:
+        u = spring(t - 0.1, 0.5, 0.66)
+        push = ease(win(t, at(1, 3.0), UN + 0.25))
+        glow = ease(win(t, 0, 1.6)) * (1 - push * 0.6)
+        if t < UN + 0.3:
             background(frame, t, glow)
             yaw, pitch, roll = mix(-62, -14, u), mix(32, 7, u), mix(9, -2, u)
-            cy = mix(1950, 905, u)
-            s = 0.52
+            cy, s = mix(1950, 905, u), 0.52
             if push > 0:
                 yaw, pitch, roll = mix(yaw, 0, push), mix(pitch, 0, push), mix(roll, 0, push)
                 cy, s = mix(cy, 640, push), mix(s, 1.0, push)
-            scr = img("lock-still.png") if t < b0 else img(unlock_at(t - b0))
-            phone(frame, scr, 360, cy, s, yaw, pitch, roll, sweep=win(t, 0.85, 1.65), shadow=0.6 * (1 - push))
+            scr = img("lock-still.png") if t < UN else img(unlock_at(t - UN))
+            phone(frame, scr, 360, cy, s, yaw, pitch, roll, sweep=win(t, 1.5, 2.9), shadow=0.6 * (1 - push))
             for line, (spec, size, wt, y, t0) in enumerate((
-                    ((("Say hello to", WHITE),), 60, 520, 185, at(0, 1)),
-                    ((("Go", WHITE), (".", BLUE)), 170, 800, 315, at(0, 2)))):
-                v = spring(t - t0, 2.0, 0.5)
-                out = ease_in(win(t, at(0, 3.1), at(0, 3.75)))
+                    ((("Say hello to", WHITE),), 60, 520, 185, at(0, 1.5)),
+                    ((("Go", WHITE), (".", BLUE)), 170, 800, 315, at(1)))):
+                v = spring(t - t0, 1.5, 0.55)
+                out = ease_in(win(t, at(1, 2.7), at(1, 3.4)))
                 put(frame, text(spec, size, wt, -0.02), 360, y + (1 - v) * 60 - out * 160,
-                    scale=mix(1.18, 1.0, v) if line else 1.0, alpha=min(1, v * 1.4) * (1 - out))
+                    scale=mix(1.18, 1.0, v) if line else 1.0, alpha=min(1, v * 1.3) * (1 - out))
             return frame
-        # ---- the screen is the frame now: the unlock swipe plays, then a pull back to home paging
-        pull = spring(t - at(1, 2), 1.6, 0.6)
+        # ---- the screen is the frame now: the unlock flick plays, then a pull back to home paging
+        pull = spring(t - at(2, 1.5), 1.2, 0.62)
         if pull <= 0.001:
-            flat(frame, img(unlock_at(t - b0)))
+            flat(frame, img(unlock_at(t - UN)))
             return frame
         background(frame, t, 0.8, under="home-still.png", under_a=pull)
-        scr = img(rec_at("paging-page", t - at(1, 2), 2.05))
+        scr = img(rec_at("paging-page", t - at(2, 1.5), 1.32))
         phone(frame, scr, 360, mix(640, 700, pull), mix(1.0, 0.74, pull), mix(0, 13, pull), mix(0, -5, pull),
-              mix(0, 1.5, pull), sweep=win(t, at(1, 2.4), at(1, 3.6)), shadow=0.55 * pull)
-        v = spring(t - at(1, 2.5), 2.0, 0.5)
-        put(frame, text((("Your phone", WHITE), (".", BLUE)), 84, 760, -0.02), 360, 110 + (1 - v) * 50,
-            alpha=min(1, v * 1.5))
+              mix(0, 1.5, pull), sweep=win(t, at(2, 2.2), at(2, 3.8)), shadow=0.55 * pull)
+        heading(frame, phone_line, t, at(2, 1.75), 98, 99)
         darken_edges(frame, 0.4 * pull)
         return frame
 
-    if t < b3:
+    if t < GM:
         # ---- control centre, then a folder: real Go motion on tilted screens; "Your way."
-        first = t < at(2, 2)
-        t0 = b1 if first else at(2, 2)
-        u = spring(t - t0, 1.9, 0.5)
+        first = t < at(3, 2)
+        t0 = WAY if first else at(3, 2)
+        u = spring(t - t0, 1.4, 0.55)
         side = -1 if first else 1
-        name = "cc-pull" if first else "folder-pop"
-        scr = img(rec_at(name, t - t0, 1.55 if first else 1.05, skip=0))
-        under = "cc-open.png" if first else "folder-open.png"
-        background(frame, t, 0.8, under=under, under_a=1.0)
-        out = ease_in(win(t, at(2, 3.25), b3))
+        scr = img(rec_at("cc-pull" if first else "folder-pop", t - t0, 1.2 if first else 1.0))
+        background(frame, t, 0.8, under="cc-open.png" if first else "folder-open.png", under_a=1.0)
+        out = ease_in(win(t, at(3, 3.3), GM))
         phone(frame, scr, 360 + side * (1 - u) * 260, 700 + out * 900, 0.74 * (1 + 0.04 * (1 - u)),
-              side * mix(28, 9, u), -5 + out * 25, side * mix(4, 1, u), sweep=win(t, t0 + 0.15, t0 + 0.8), shadow=0.55)
-        # the words: "Your phone." flies up, "Your way." comes in
-        if first:
-            v = 1.0
-            o = ease_in(win(t, at(2, 1.6), at(2, 2)))
-            put(frame, text((("Your phone", WHITE), (".", BLUE)), 84, 760, -0.02), 360, 110 - o * 120, alpha=1 - o)
-        v = spring(t - at(2, 1.85), 2.0, 0.5)
-        o = ease_in(win(t, at(2, 3.4), b3))
-        put(frame, text((("Your way", WHITE), (".", BLUE)), 84, 760, -0.02), 360, 110 + (1 - v) * 70 - o * 140,
-            alpha=min(1, v * 1.5) * (1 - o))
+              side * mix(28, 9, u), -5 + out * 25, side * mix(4, 1, u), sweep=win(t, t0 + 0.2, t0 + 1.1), shadow=0.55)
+        heading(frame, phone_line, t, -9, at(3, 0.6), at(3, 1.0))
+        heading(frame, way_line, t, at(3, 1.0), at(3, 3.5), GM)
         darken_edges(frame, 0.45)
         return frame
 
-    if t < b5:
-        # ---- the games, a cut on every beat; "PLAY." huge behind them
-        beat = (t - b3) / BEAT
+    if t < CAM:
+        # ---- the games, a cut every beat or two; "PLAY." big behind them
+        beat = (t - GM) / BEAT
         k = max(i for i, g in enumerate(GAMES) if g[0] <= beat + 1e-9)
         gb, glen, label = GAMES[k]
-        t0 = b3 + gb * BEAT
-        tau = t - t0
+        tau = t - (GM + gb * BEAT)
         name = game_screen(k, tau)
-        u = spring(tau, 2.3, 0.45)
+        u = spring(tau, 1.6, 0.5)
         side = 1 if k % 2 else -1
         background(frame, t, 0.9, under=name, under_a=1.0)
-        # the word behind
-        pv = spring(t - b3, 2.6, 0.42)
-        pulse = 1 + 0.035 * math.exp(-tau * 9)
-        drift = (t - b3) * 5
-        put(frame, text((("PLAY", WHITE), (".", BLUE)), 196, 900, -0.03), 360 - drift, 190,
+        pv = spring(t - GM, 2.0, 0.45)
+        pulse = 1 + 0.03 * math.exp(-tau * 7)
+        put(frame, text((("PLAY", WHITE), (".", BLUE)), 196, 900, -0.03), 360 - (t - GM) * 4, 190,
             scale=mix(1.9, 1.0, pv) * pulse, alpha=min(1, pv * 2))
         landscape = k in (0, 1)
         if landscape:
-            turn = spring(t - b3, 1.7, 0.55)
+            turn = spring(t - GM, 1.3, 0.58)
             rollv = mix(0, -90, turn) if k == 0 else -90 + 3 * side * (1 - u)
             phone(frame, screen_of(name), 360, 720, mix(0.66, 0.52, turn) if k == 0 else 0.52,
-                  side * mix(16, 5, u), mix(10, 6, u), rollv, sweep=win(tau, 0.1, 0.45), shadow=0.6)
+                  side * mix(16, 5, u), mix(10, 6, u), rollv, sweep=win(tau, 0.15, 0.75), shadow=0.6)
         else:
             phone(frame, screen_of(name), 360 + side * (1 - u) * 40, 755 + (1 - u) * 60, 0.635 * mix(1.08, 1.0, u),
-                  side * mix(22, 8, u), mix(10, 5, u), side * mix(3, 0.5, u), sweep=win(tau, 0.05, 0.4), shadow=0.6)
-        lv = spring(tau, 2.4, 0.5)
+                  side * mix(22, 8, u), mix(10, 5, u), side * mix(3, 0.5, u), sweep=win(tau, 0.1, 0.7), shadow=0.6)
         ly = 1010 if landscape else 1232
         if k == 0 or GAMES[k - 1][2] != label:
-            put(frame, text(((label, WHITE),), 40, 620), 360, ly + (1 - lv) * 30, alpha=min(1, lv * 1.6) * 0.9)
+            lv = spring(tau, 1.8, 0.55)
+            put(frame, text(((label, WHITE),), 44, 640), 360, ly + (1 - lv) * 30, alpha=min(1, lv * 1.6) * 0.92)
         else:
-            put(frame, text(((label, WHITE),), 40, 620), 360, ly, alpha=0.9)
-        # a flash on the drop
-        if t - b3 < 0.12:
-            flash = Image.new("RGBA", (W, H), (255, 255, 255, int(110 * (1 - (t - b3) / 0.12))))
-            frame.alpha_composite(flash)
+            put(frame, text(((label, WHITE),), 44, 640), 360, ly, alpha=0.92)
+        if t - GM < 0.14:                   # a flash on the drop
+            frame.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(110 * (1 - (t - GM) / 0.14)))))
         darken_edges(frame, 0.45)
         return frame
 
-    if t < b6:
-        # ---- camera, video, gallery, music: one word a beat
+    if t < TW:
+        # ---- camera, video, gallery, music: a word each, two beats each
         words = [("Snap", "camera-photo.png"), ("Film", "camera-video.png"), ("Look back", "gallery-grid.png"),
                  ("Listen", "music-library.png")]
-        k = min(3, int((t - b5) / BEAT))
-        t0 = b5 + k * BEAT
-        tau = t - t0
+        k = min(3, int((t - CAM) / (2 * BEAT)))
+        tau = t - (CAM + k * 2 * BEAT)
         word, name = words[k]
-        u = spring(tau, 2.3, 0.45)
+        u = spring(tau, 1.6, 0.5)
         side = -1 if k % 2 else 1
         background(frame, t, 0.9, under=name, under_a=1.0)
-        enter = spring(t - b5, 1.8, 0.6)
-        out = ease_in(win(t, at(5, 3.55), b6))
-        phone(frame, img(name), 360 + side * (1 - u) * 50, 790 + (1 - enter) * 700 + out * 260, 0.66 * mix(1.06, 1.0, u) * (1 - 0.3 * out),
-              side * mix(20, 7, u), mix(10, 5, u) + out * 20, side * mix(2.5, 0.5, u), sweep=win(tau, 0.05, 0.42),
-              shadow=0.6, alpha=1 - out)
-        delay = 0.05 if k else 0.0
-        wv = spring(tau - delay, 2.4, 0.48)
-        put(frame, text(((word, WHITE), (".", BLUE)), 130 if k != 2 else 112, 820, -0.03), 360, 205 + (1 - wv) * 70,
-            scale=mix(1.12, 1.0, wv), alpha=min(1, wv * 1.8) * (1 - out))
-        if k > 0 and tau < 0.08:         # the word before leaves upwards
+        enter = spring(t - CAM, 1.4, 0.62)
+        out = ease_in(win(t, at(8, 3.3), TW))
+        phone(frame, img(name), 360 + side * (1 - u) * 50, 790 + (1 - enter) * 700 + out * 260,
+              0.66 * mix(1.06, 1.0, u) * (1 - 0.3 * out), side * mix(20, 7, u), mix(10, 5, u) + out * 20,
+              side * mix(2.5, 0.5, u), sweep=win(tau, 0.1, 0.8), shadow=0.6, alpha=1 - out)
+        size = lambda w: 112 if w == "Look back" else 130
+        wv = spring(tau - (0.08 if k else 0.0), 1.7, 0.52)
+        put(frame, text(((word, WHITE), (".", BLUE)), size(word), 820, -0.03), 360, 205 + (1 - wv) * 70,
+            scale=mix(1.1, 1.0, wv), alpha=min(1, wv * 1.6) * (1 - out))
+        if k > 0 and tau < 0.12:            # the word before leaves upwards
             pw = words[k - 1][0]
-            o = ease_in(tau / 0.08)
-            put(frame, text(((pw, WHITE), (".", BLUE)), 130 if k != 3 else 112, 820, -0.03), 360, 205 - o * 110,
+            o = ease_in(tau / 0.12)
+            put(frame, text(((pw, WHITE), (".", BLUE)), size(pw), 820, -0.03), 360, 205 - o * 110,
                 scale=1 - 0.1 * o, alpha=1 - o)
         darken_edges(frame, 0.45)
         return frame
 
     # ---- "LiteKern Go 12", then "Made for you."
-    background(frame, t, mix(1.1, 0.0, ease(win(t, at(7, 2.4), LENGTH - 0.2))))
-    u = spring(t - b6, 0.9, 0.62)
-    leave = ease_in(win(t, at(6, 3.35), b7 + 0.02))
+    background(frame, t, mix(1.1, 0.0, ease(win(t, at(10, 3.0), LENGTH - 0.3))))
+    u = spring(t - TW, 0.7, 0.64)
+    leave = ease_in(win(t, at(9, 3.3), END + 0.02))
     if leave < 1:
         phone(frame, img("home-still.png"), 360, mix(1900, 1010, u) + leave * 700, 0.50, mix(48, -16, u),
-              mix(28, 10, u), mix(-6, 2, u), sweep=win(t, at(6, 1.2), at(6, 2.6)), shadow=0.55, focus=1.2)
-        tv = spring(t - b6, 1.6, 0.5)
+              mix(28, 10, u), mix(-6, 2, u), sweep=win(t, at(9, 1.0), at(9, 2.8)), shadow=0.55, focus=1.2)
+        tv = spring(t - TW, 1.3, 0.55)
         put(frame, text((("LiteKern Go", WHITE),), 66, 720, -0.01), 360, 205 - leave * 120 + (1 - tv) * 40,
-            alpha=min(1, tv * 1.5) * (1 - leave))
-        nv = spring(t - at(6, 0.5), 1.5, 0.48)
+            alpha=min(1, tv * 1.4) * (1 - leave))
+        nv = spring(t - at(9, 0.5), 1.1, 0.52)
         twelve = text((("12", BLUE),), 430, 700, -0.04)
-        sw = win(t, at(6, 1.6), at(6, 3.0))
+        sw = win(t, at(9, 1.5), at(9, 3.1))
         if 0 < sw < 1:
             twelve = shine(twelve, sw)
         put(frame, twelve, 360, 470 - leave * 160, scale=mix(2.4, 1.0, nv) * (1 + 0.15 * leave),
             alpha=min(1, nv * 1.6) * (1 - leave), blur=max(0, (1 - nv) * 8))
     words = [("Made", 0.0), ("for", 0.5), ("you", 1.0)]
-    fade = 1 - ease(win(t, at(7, 2.35), LENGTH - 0.3))
+    fade = 1 - ease(win(t, at(10, 4.4), LENGTH - 0.25))
     f = font(104, 800)
     total = sum(f.getlength(w + " ") for w, _ in words) - f.getlength(" ") + f.getlength(".")
     x = 360 - total / 2
     for w, bt in words:
-        v = spring(t - at(7, bt), 2.0, 0.5)
+        v = spring(t - at(10, bt), 1.6, 0.55)
         timg = text(((w, WHITE), (".", BLUE)) if w == "you" else ((w, WHITE),), 104, 800, -0.02)
-        put(frame, timg, x + timg.width / 2, 600 + (1 - v) * 70, alpha=min(1, v * 1.6) * fade)
+        put(frame, timg, x + timg.width / 2, 600 + (1 - v) * 70, alpha=min(1, v * 1.5) * fade)
         x += f.getlength(w + " ")
-    bv = spring(t - at(7, 2.0), 1.6, 0.6)
-    put(frame, text((("by your brother", GREY),), 44, 500, 0.01), 360, 715 + (1 - bv) * 25, alpha=min(1, bv * 1.4) * fade)
+    bv = spring(t - at(10, 2.0), 1.3, 0.62)
+    put(frame, text((("by your brother", GREY),), 46, 520, 0.01), 360, 715 + (1 - bv) * 25, alpha=min(1, bv * 1.4) * fade)
     return frame
 
 

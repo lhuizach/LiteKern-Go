@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # The product film's soundtrack: original, synthesized here (no samples, no one else's music).
-# 128 BPM, 8 bars = 15.0 s; tools/film/render.py cuts on the same beats (BPM, BAR below).
+# 100 BPM, 11.5 bars = 27.6 s; tools/film/render.py cuts on the same beats (keep BPM and the bars in step).
 #   python tools/film/music.py OUTDIR       -> OUTDIR/film-32k.wav (the preview) and film-16k.wav (the phone)
 import math, os, random, struct, sys, wave
 from array import array
 
 SR = 32000
-BPM = 128
-BEAT = 60 / BPM                 # 0.46875 s
-BAR = 4 * BEAT                  # 1.875 s
-LENGTH = 8 * BAR                # 15.0 s
+BPM = 100
+BEAT = 60 / BPM                 # 0.6 s
+BAR = 4 * BEAT                  # 2.4 s
+LENGTH = 11.5 * BAR             # 27.6 s
 N = int(SR * LENGTH)
 rng = random.Random(12)
 
@@ -53,7 +53,11 @@ def env_adsr(n, a, d, s, r, length):
 
 # --- instruments -------------------------------------------------------------------------------------
 
+KICKS = []                      # when each kick lands: the bass ducks under them
+
+
 def kick(t0, gain=1.0, big=False):
+    KICKS.append(t0)
     n = int((0.5 if big else 0.32) * SR)
     ph, sig = 0.0, []
     for i in range(n):
@@ -208,77 +212,90 @@ def tick(t0, gain=1.0):
 
 
 # --- the arrangement ---------------------------------------------------------------------------------
-# A minor / C major. Bars (0-based): 0 intro, 1-2 groove (unlock, home, control centre, folder),
-# 3-4 the drop (games), 5 camera and music, 6 the breakdown ("12"), 7 the end ("Made for you").
-Am, F, C, G, Em = [57, 60, 64], [53, 57, 60], [48, 52, 55, 60], [55, 59, 62], [52, 55, 59]
+# A minor / C major. Bars (0-based): 0-1 the phone rises ("Say hello to Go."), 2 unlock and home, 3 control
+# centre and folder, 4-6 the drop (the games), 7-8 camera, video, gallery, music, 9 the breakdown ("12"),
+# 10-11 the end ("Made for you.", half a bar of tail).
+Am, F, C, G = [57, 60, 64], [53, 57, 60], [48, 52, 55, 60], [55, 59, 62]
+
+
+def groove(bar, chords, drop=False, clap_on=True, arp_gain=0.09):
+    """One bar of the beat: chords a half bar each, the pumping bass, a sixteenth arp, kick, hats, claps."""
+    for half, ch in enumerate(chords):
+        t = at(bar, half * 2)
+        pad(t, [n + 12 for n in ch], 2 * BEAT, 0.20 if drop else 0.15, 600, 2600, attack=0.05, release=0.25)
+        root = ch[0] - 24 if ch[0] >= 52 else ch[0] - 12
+        for e in range(2):                                # offbeat eighths
+            bass(t + (e + 0.5) * BEAT, root, BEAT * 0.42, 0.55)
+        pat = [0, 1, 2, 1, 2, 3 % len(ch), 1, 2] if len(ch) > 3 else [0, 1, 2, 1, 2, 1, 0, 1]
+        for st in range(8):
+            nt = ch[pat[st] % len(ch)] + 12 + (12 if st >= 4 and drop else 0)
+            pluck(t + st * BEAT / 4, nt, BEAT / 4, arp_gain * (1.15 if drop else 1.0), bright=1.0 if drop else 0.7)
+    for b in range(4):
+        kick(at(bar, b), 1.1 if drop else 1.0)
+        hat(at(bar, b + 0.5), 1.0)
+        if drop:
+            hat(at(bar, b + 0.25), 0.5)
+            hat(at(bar, b + 0.75), 0.5)
+        if clap_on and b in (1, 3):
+            clap(at(bar, b), 1.0)
 
 
 def score():
-    # intro: a pad opening up, a shimmer, the riser into bar 1
-    pad(at(0), [53, 57, 60, 64, 67], BAR, 0.55, 250, 1800, attack=1.0, release=0.3)
+    # the phone rises: a pad opening up over two bars, a shimmer, a soft pulse; "Go." lands on bar 1
+    pad(at(0), [53, 57, 60, 64, 67], 2 * BAR, 0.85, 380, 2400, attack=1.6, release=0.3)
     for k, nt in enumerate([76, 79, 84, 88]):
-        bell(at(0, 1 + k * 0.5), nt, 0.10, decay=2.5)
-    riser(at(0, 2), 2 * BEAT, 0.8)
-    kick(at(0, 3.5), 0.5)
-
-    chords = {1: [Am, Am], 2: [F, G], 3: [Am, F], 4: [C, G], 5: [Am, F], 6: [F, G]}
-    for bar in range(1, 6):
-        drop = bar in (3, 4)
-        for half, ch in enumerate(chords[bar]):
-            t = at(bar, half * 2)
-            pad(t, [n + 12 for n in ch], 2 * BEAT, 0.20 if drop else 0.16, 600, 2600, attack=0.05, release=0.2)
-            root = ch[0] - 24 if ch[0] >= 52 else ch[0] - 12
-            for e in range(4):                            # offbeat eighths: the pump
-                bass(t + (e + 0.5) * BEAT, root, BEAT * 0.45, 0.55)
-            pat = [0, 1, 2, 1, 2, 3 % len(ch), 1, 2] if len(ch) > 3 else [0, 1, 2, 1, 2, 1, 0, 1]
-            for s in range(8):                            # sixteenth arp
-                nt = ch[pat[s] % len(ch)] + 12 + (12 if s >= 4 and drop else 0)
-                pluck(t + s * BEAT / 4, nt, BEAT / 4, 0.10 if drop else 0.09, bright=1.0 if drop else 0.7)
-        for b in range(4):
-            kick(at(bar, b), 1.1 if drop else 1.0)
-            hat(at(bar, b + 0.5), 1.0)
-            if drop:
-                hat(at(bar, b + 0.25), 0.5)
-                hat(at(bar, b + 0.75), 0.5)
-            if b in (1, 3):
-                clap(at(bar, b), 1.0)
-    # the second half of the groove: more arp
-    for half, ch in enumerate(chords[2]):
-        for s in range(8):
-            pluck(at(2, half * 2 + 1 + s / 4), ch[s % len(ch)] + 24, BEAT / 4, 0.06, bright=0.8)
-    # the hook over the drop: four notes a half bar, answered
+        bell(at(0, 1.5 + k * 0.5), nt, 0.09, decay=2.5)
+    boom(at(1), 0.45)
+    bell(at(1), 84, 0.12, decay=1.8)
+    for st in range(16):                                  # the arp creeping in, filtered
+        pluck(at(1, st / 4), [69, 72, 76, 79][st % 4], BEAT / 4, 0.03 + 0.003 * st, bright=0.35 + 0.03 * st)
+    kick(at(1, 2), 0.45)
+    riser(at(1, 2), 2 * BEAT, 0.8)
+    # the groove: unlock, home, control centre, folder; a build at the end of bar 3
+    boom(at(2), 0.7)
+    groove(2, [Am, F])
+    groove(3, [C, G])
+    riser(at(3, 2), 2 * BEAT, 1.0)
+    for k in range(8):
+        clap(at(3, 2 + k * 0.25), 0.35 + 0.08 * k)
+    whoosh(at(2, 1.7), 0.35)
+    whoosh(at(3) - 0.2, 0.3, up=False)
+    whoosh(at(3, 2) - 0.2, 0.3)
+    # the drop: three bars of the games, a whoosh into each cut
+    boom(at(4), 1.0)
+    for bar, ch in ((4, [Am, F]), (5, [C, G]), (6, [Am, G])):
+        groove(bar, ch, drop=True)
     hook = [(0, 81), (0.5, 84), (1, 88), (1.5, 86), (2, 84), (2.75, 81), (3.25, 79), (3.5, 76),
-            (4, 81), (4.5, 84), (5, 88), (5.5, 91), (6, 88), (6.75, 86), (7.25, 84), (7.5, 83)]
+            (4, 81), (4.5, 84), (5, 88), (5.5, 91), (6, 88), (6.75, 86), (7.25, 84), (7.5, 83),
+            (8, 81), (8.5, 84), (9, 88), (9.5, 86), (10, 84), (10.5, 83), (11, 81), (11.5, 79)]
     for bt, nt in hook:
-        pluck(at(3, bt), nt, BEAT * 0.45, 0.16, bright=1.0)
-        pluck(at(3, bt), nt - 12, BEAT * 0.45, 0.06, bright=0.6)
-    # build into the drop and impacts
-    riser(at(2, 2), 2 * BEAT, 1.0)
-    for k in range(8):                                    # snare roll
-        clap(at(2, 2 + k * 0.25), 0.35 + 0.08 * k)
-    boom(at(1), 0.7)
-    boom(at(3), 1.0)
-    whoosh(at(1, 3.6), 0.3)
-    whoosh(at(2, 1.6), 0.3, up=False)
-    for b in range(8):                                    # a whoosh into each game cut
-        whoosh(at(3, b) - 0.14, 0.18, 0.6)
-    whoosh(at(5) - 0.2, 0.3)
-    for b in (1, 2, 3):
-        tick(at(5, b), 0.8)                               # shutter-ish ticks on the camera and music cuts
-    # breakdown: "12"
-    riser(at(5, 2), 2 * BEAT, 0.7)
-    boom(at(6), 0.9)
-    pad(at(6), [53, 57, 60, 64, 69], 2 * BEAT, 0.40, 500, 3000, attack=0.02, release=0.3)
-    pad(at(6, 2), [55, 59, 62, 67, 71], 2 * BEAT, 0.40, 800, 3200, attack=0.05, release=0.4)
-    for k, nt in enumerate([72, 76, 79, 84]):
-        bell(at(6, k * 0.5), nt, 0.09)
-    kick(at(6), 1.0, big=True)
-    # the end: C major, a bell phrase like Go's own chime, the tail fades before 15 s
-    pad(at(7), [48, 55, 60, 64, 67, 74], BAR * 0.8, 0.55, 900, 1600, attack=0.03, release=0.6)
-    bass(at(7), 36, BAR * 0.7, 0.6)
-    kick(at(7), 0.9, big=True)
+        pluck(at(4, bt), nt, BEAT * 0.45, 0.16, bright=1.0)
+        pluck(at(4, bt), nt - 12, BEAT * 0.45, 0.06, bright=0.6)
+    for bt in (1, 3, 4, 6, 8, 10):
+        whoosh(at(4, bt) - 0.16, 0.2, 0.6)
+    # camera, video, gallery, music: lighter, a tick on each word
+    whoosh(at(7) - 0.22, 0.3)
+    groove(7, [F, G], clap_on=False, arp_gain=0.08)
+    groove(8, [Am, C], arp_gain=0.08)
+    for bt in (0, 2, 4, 6):
+        tick(at(7, bt), 0.9)
+    riser(at(8, 2), 2 * BEAT, 0.7)
+    # the breakdown: "12"
+    boom(at(9), 0.9)
+    kick(at(9), 1.0, big=True)
+    pad(at(9), [53, 57, 60, 64, 69], 2 * BEAT, 0.40, 500, 3000, attack=0.02, release=0.3)
+    pad(at(9, 2), [55, 59, 62, 67, 71], 2 * BEAT, 0.40, 800, 3200, attack=0.05, release=0.4)
+    for k, nt in enumerate([72, 76, 79, 84, 88, 91]):
+        bell(at(9, k * 0.5), nt, 0.08)
+    riser(at(9, 2.5), 1.5 * BEAT, 0.5)
+    # the end: C major, a bell phrase like Go's own chime, a long tail that's gone before the last picture
+    pad(at(10), [48, 55, 60, 64, 67, 74], BAR * 1.1, 0.55, 900, 1600, attack=0.03, release=1.2)
+    bass(at(10), 36, BAR * 0.9, 0.6)
+    kick(at(10), 0.9, big=True)
+    boom(at(10), 0.5)
     for k, nt in enumerate([84, 88, 91, 96]):
-        bell(at(7, 0.25 + k * 0.33), nt, 0.13, decay=2.0)
+        bell(at(10, 0.5 + k * 0.5), nt, 0.13, decay=1.6)
+    bell(at(10, 3), 79, 0.09, decay=1.2)
 
 
 def reverb(x):
@@ -307,7 +324,7 @@ def main(outdir):
     os.makedirs(outdir, exist_ok=True)
     score()
     # the kick ducks the bass
-    kicks = sorted(set([at(b, k) for b in range(1, 6) for k in range(4)] + [at(6), at(7)]))
+    kicks = sorted(set(KICKS))
     ki = 0
     for i in range(N):
         t = i / SR
@@ -324,7 +341,7 @@ def main(outdir):
         prev = mix[i]
         mix[i] = hp
     peak = max(abs(v) for v in mix) or 1
-    fade0 = int((LENGTH - 0.9) * SR)
+    fade0 = int((LENGTH - 1.6) * SR)
     for i in range(N):
         v = math.tanh(mix[i] / peak * 1.5) / math.tanh(1.5)
         if i > fade0:
