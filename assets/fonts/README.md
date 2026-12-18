@@ -5,6 +5,10 @@
 python tools/font-rasterize.py assets/fonts/Figtree.ttf assets/fonts
 python tools/font-rasterize.py --clock=hd-bold:700:0:320 assets/fonts/Figtree.ttf assets/fonts
 ```
+The first-run setup's big "hello" (`clock-hello.*`, 18 Dec 2026) is Figtree too, at its lightest:
+```
+LKX_FONT_CHARS=hellobonjourholaciaohallohejolasalut python tools/font-rasterize.py --clock=hello:300:0:240 assets/fonts/Figtree.ttf assets/fonts
+```
 The rest of this file is about the faces still in Ubuntu Sans and DejaVu.
 
 `ui-font.png` (the glyphs) and `ui-font.json` (their metrics) are **Ubuntu Sans** (version 1.006) rasterised by `tools/font-rasterize.py`, at the sizes and weights the GUI uses (`kernel/text.h`). The build turns them into C (`tools/font2c.py`). The console keeps the video BIOS's 8×16 bitmap font.

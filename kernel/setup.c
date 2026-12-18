@@ -144,7 +144,7 @@ static void make_bg(void)
 
 static void make_word(int i)
 {
-    const struct text_face *f = lockscreen_face(K86_CLOCK_FONTS + 1);   /* fonts/clock-hello.lkxf: Ubuntu Sans light, 240 px */
+    const struct text_face *f = lockscreen_face(K86_CLOCK_FONTS + 1);   /* fonts/clock-hello.lkxf: Figtree light, 240 px */
     if (!f)
         f = 0;
     struct gfx_surface *t = &su.tmp;
