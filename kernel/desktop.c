@@ -12,6 +12,7 @@
 #include "kernel/console.h"
 #include "kernel/driver.h"
 #include "kernel/icon.h"
+#include "kernel/iconpack.h"
 #include "kernel/input.h"
 #include "kernel/keymap.h"
 #include "kernel/osk.h"
@@ -567,6 +568,7 @@ static struct spring swv, menuv, volv, toastv;
 static int edit_on, edit_panel, edit_sel;
 static int home_shape, home_icon_px = 112, home_labels = 1, home_pages_n = 1;   /* the home screen's looks */
 static void shaped_flush(void);
+static void icon_caches_flush(void);
 static void open_named(const char *name, struct gfx_rect from);
 static struct gfx_rect wg_rect(int w);
 static void draw_wg_handles(void);
@@ -1473,7 +1475,8 @@ static int home_pages(void)
 /* "1 100 1 2": the icons' shape, their size, the app names (1 shown), the number of pages. */
 int desktop_style_text(char *out, int max)
 {
-    ksnprintf(out, (uint32_t)max, "%d %d %d %d", home_shape, home_icon_px, home_labels, home_pages_n);
+    ksnprintf(out, (uint32_t)max, "%d %d %d %d%s%s", home_shape, home_icon_px, home_labels, home_pages_n,
+              iconpack_current() ? " " : "", iconpack_current() ? iconpack_name(iconpack_current()) : "");
     return (int)strlen(out);
 }
 
@@ -1494,8 +1497,18 @@ void desktop_style_set(const char *text)
     home_icon_px = v[1] < 72 || v[1] > 124 ? 112 : v[1];
     home_labels = v[2] != 0;
     home_pages_n = v[3] < 1 || v[3] > 8 ? 1 : v[3];
-    shaped_flush();
-    kprintf("home: style shape %d, size %d, names %d, pages %d\n", home_shape, home_icon_px, home_labels, home_pages_n);
+    while (text && *text == ' ')
+        text++;
+    char pk[16];                        /* the icon pack's name after the numbers (none: Default) */
+    int n = 0;
+    while (text && *text >= 'a' && *text <= 'z' && n < (int)sizeof(pk) - 1)
+        pk[n++] = *text++;
+    pk[n] = '\0';
+    if (!n || iconpack_set_name(pk))
+        iconpack_set(0);
+    icon_caches_flush();
+    kprintf("home: style shape %d, size %d, names %d, pages %d, icons %s\n", home_shape, home_icon_px, home_labels,
+            home_pages_n, iconpack_name(iconpack_current()));
 }
 
 /* Text for settings.txt: "Files|d;Clock|g3;Log|h" (d dock, g and its cell, h hidden). */
@@ -1925,6 +1938,21 @@ static void shaped_flush(void)
 {
     for (int k = 0; k < SHAPED_MAX; k++)
         shaped[k].ic = 0;               /* the pictures are made again, into the same memory */
+}
+
+/* An icon pack chosen: the icons' pointers now show other pictures, so every picture made from them goes. */
+static void icon_caches_flush(void)
+{
+    shaped_flush();
+    for (int k = 0; k < ICON_SIZES; k++) {
+        if (!icon_sizes[k].ic)
+            continue;
+        uint32_t bytes = (uint32_t)(icon_sizes[k].w * icon_sizes[k].h * 4);
+        for (uint32_t off = 0; off < bytes; off += PAGE_SIZE)
+            pmm_free((uintptr_t)icon_sizes[k].px + off);
+        icon_sizes[k].ic = 0;
+        icon_sizes[k].px = 0;
+    }
 }
 
 static int isqrt32(int v)
@@ -3223,17 +3251,22 @@ static int wg_missing(int k)            /* the k-th widget that isn't on the hom
 /* Style: Icons or Clock. */
 static struct gfx_rect pn_seg(void) { return (struct gfx_rect){ pn_x(), pn_ct() - 8, 288, 54 }; }
 static struct gfx_rect pn_sub(int i) { return (struct gfx_rect){ pn_x() + 4 + i * 140, pn_ct() - 4, 140, 46 }; }
+static struct gfx_rect pn_pack(int i)  /* the icon packs: 0 Default */
+{
+    int w = (pn_w() - 4 * 10) / 5;
+    return (struct gfx_rect){ pn_x() + i * (w + 10), pn_ct() + 52, w, 122 };
+}
 static struct gfx_rect pn_shape(int i)
 {
     int w = (pn_w() - 3 * 12) / 4;
-    return (struct gfx_rect){ pn_x() + i * (w + 12), pn_ct() + 66, w, 136 };
+    return (struct gfx_rect){ pn_x() + i * (w + 12), pn_ct() + 186, w, 112 };
 }
-static int pn_size_y(void) { return pn_ct() + 222; }          /* a 64 px row */
+static int pn_size_y(void) { return pn_ct() + 308; }          /* a 64 px row */
 static struct gfx_rect pn_size_track(void)
 {
     return (struct gfx_rect){ pn_x() + 150, pn_size_y() + 26, pn_w() - 150 - KNOB_R, 12 };
 }
-static struct gfx_rect pn_names(void) { return (struct gfx_rect){ pn_x() + pn_w() - 92, pn_ct() + 300, 92, 50 }; }
+static struct gfx_rect pn_names(void) { return (struct gfx_rect){ pn_x() + pn_w() - 92, pn_ct() + 378, 92, 50 }; }
 static struct gfx_rect pn_font(int i)   /* 0-6 the fonts, 7 the date: tiles with a picture of the clock */
 {
     int w = (pn_w() - 3 * 10) / 4;
@@ -3482,6 +3515,7 @@ static void draw_widgets_panel(void)
     }
 }
 
+static void tile_frame(struct gfx_rect r, int on);
 static void shape_sample(int shape, struct gfx_rect r)  /* an app's icon in that shape, for the Style sheet */
 {
     const struct icon *ic = icon_find("weather");
@@ -3614,17 +3648,27 @@ static void draw_style_panel(void)
     }
     ed_reset();
     if (!style_sub) {
+        static const char *const sample[4] = { "settings", "camera", "music", "weather" };
+        for (int i = 0; i < ICONPACKS; i++) {   /* the packs: four of each one's icons */
+            struct gfx_rect r = pn_pack(i);
+            int on = iconpack_current() == i, there = iconpack_available(i);
+            tile_frame(r, on);
+            for (int k = 0; k < 4 && there; k++) {
+                const uint32_t *px = iconpack_preview(i, sample[k], 38);
+                if (px)
+                    gfx_blit_alpha(VS, VX(r.x + r.w / 2 - 40 + (k % 2) * 42), VY(r.y + 8 + (k / 2) * 42), px, 38, 38, 38);
+            }
+            const char *nm = iconpack_title(i);
+            int tw = text_width(nm, TEXT_SMALL), mw = r.w - 8;
+            text_draw_fit(VS, VX(r.x + (r.w - (tw < mw ? tw : mw)) / 2), VY(r.y + r.h - 28), nm, mw, TEXT_SMALL,
+                          !there ? gfx_mix(t->fg, t->button_bg, 90) : on ? t->fg : pn_dim());
+        }
         for (int i = 0; i < 4; i++) {
             struct gfx_rect r = pn_shape(i);
-            if (home_shape == i) {
-                gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 24, t->accent_bg);
-                gfx_fill_round_rect(VS, VX(r.x + 4), VY(r.y + 4), r.w - 8, r.h - 8, 20, t->button_bg);
-            } else {
-                gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 24, t->button_bg);
-            }
-            shape_sample(i, (struct gfx_rect){ r.x + (r.w - 72) / 2, r.y + 16, 72, 72 });
+            tile_frame(r, home_shape == i);
+            shape_sample(i, (struct gfx_rect){ r.x + (r.w - 64) / 2, r.y + 10, 64, 64 });
             int tw = text_width(shape_names[i], TEXT_SMALL);
-            text_draw(VS, VX(r.x + (r.w - tw) / 2), VY(r.y + 98), shape_names[i], TEXT_SMALL,
+            text_draw(VS, VX(r.x + (r.w - tw) / 2), VY(r.y + r.h - 30), shape_names[i], TEXT_SMALL,
                       home_shape == i ? t->fg : pn_dim());
         }
         text_draw(VS, VX(x), VY(pn_size_y() + (64 - text_height(TEXT_BODY)) / 2), "Size", TEXT_BODY, t->fg);
@@ -4602,6 +4646,8 @@ static void sheet_down(int x, int y)
             home_shape = 0;
             home_icon_px = 112;
             home_labels = 1;
+            iconpack_set(0);
+            icon_caches_flush();
             style_changed(1);
         } else {
             h = (struct home_clock){ 1, 0, 0, 100, 100, 100, 500, -1, 1 };
@@ -4645,6 +4691,19 @@ static void sheet_down(int x, int y)
             }
     }
     if (panel_kind == 4) {                      /* Style: Icons */
+        for (int i = 0; i < ICONPACKS; i++)
+            if (inside(pn_pack(i), x, y)) {
+                if (i == iconpack_current())
+                    return;
+                if (!iconpack_available(i) || iconpack_set(i)) {
+                    show_toast("That icon pack isn't in this system");
+                    return;
+                }
+                icon_caches_flush();
+                kprintf("shell: home icons: pack %s\n", iconpack_name(i));
+                style_changed(1);
+                return;
+            }
         for (int i = 0; i < 4; i++)
             if (inside(pn_shape(i), x, y)) {
                 home_shape = i;

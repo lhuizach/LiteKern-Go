@@ -876,14 +876,14 @@ check "home edit: an app's minus takes it off the home screen"     '^shell: home
 run $SHELL_BIN build-linux/test/disk.img "sleep:1"
 check "the home screen's layout is kept across a restart"     '^home: [0-9]+ on the grid, [0-9]+ in the dock, [1-9][0-9]* off the home screen$'     '!crashed|PANIC'
 
-# Home edit: the Icons sheet (a shape, no app names), a page added; kept across a restart.
+# Home edit: Style > Icons (the Aero icon pack, a shape, no app names), a page added; kept across a restart.
 path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 360 1122; click; add sleep:1.2
-go 442 966; click; add sleep:0.6; go 638 1157; click; add sleep:0.6; go 578 783; click; add sleep:1
+go 228 944; click; add sleep:0.8; go 442 1074; click; add sleep:0.6; go 638 1235; click; add sleep:0.6; go 578 783; click; add sleep:1
 go 303 958; click; add sleep:0.8; go 621 96; click; add sleep:1.2
 run $SHELL_BIN build-linux/test/disk.img "$P"
-check "home edit: icon shape and app names, a page added"     '^shell: home icons: shape 2, size 112, names off$'     '^shell: home pages: 3$'     '!crashed|PANIC'
+check "home edit: an icon pack (Aero), icon shape and app names, a page added"     '^iconpack: aero, 23 icons$'     '^shell: home icons: pack aero$'     '^shell: home icons: shape 2, size 112, names off$'     '^shell: home pages: 3$'     '!crashed|PANIC'
 run $SHELL_BIN build-linux/test/disk.img "sleep:1"
-check "the icons' shape, the app names and the pages are kept across a restart"     '^home: style shape 2, size 112, names 0, pages 3$'     '!crashed|PANIC'
+check "the icon pack, the icons' shape, the app names and the pages are kept across a restart"     '^home: style shape 2, size 112, names 0, pages 3, icons aero$'     '!crashed|PANIC'
 
 # Home edit: a widget (Date) added from the Widgets sheet, kept across a restart. Pages first, to show the empty
 # third page (added by the test before): the widget goes to the shown page's first free cell, so it is at cell 0

@@ -464,6 +464,23 @@ int lkx_set_memory(uint32_t bytes)
     return -ENOSYS;                         /* the app's own (platform/libk86.c) */
 }
 
+/* A file of the system's beside the apps (kernel/iconpack.h): <LKX_APPS>/<rel>, at most max bytes. */
+int plat_asset_read(const char *rel, void *buf, uint32_t max)
+{
+    const char *dir = getenv("LKX_APPS");
+    char path[512];
+    if (strstr(rel, ".."))
+        return -EINVAL;
+    snprintf(path, sizeof(path), "%s/%s", dir ? dir : app_dir, rel);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -ENOENT;
+    size_t n = fread(buf, 1, max, f);
+    int more = fgetc(f) != EOF;
+    fclose(f);
+    return more ? -EFBIG : (int)n;
+}
+
 /* Apps of the Linux build's own, beyond the ramdisk's: any
  * <LKX_APPS>/apps/<name>/kerns.json (the ramdisk's apps have only their
  * programs there). The Web app (NetSurf, linux/package/netsurf-lkx) is one. */
