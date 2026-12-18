@@ -1,5 +1,7 @@
 /* LiteKern Go — the apps' kit (ui.h): the top bar, and cards of rows. */
 #include "sdk/ui.h"
+#include <stdlib.h>
+#include <time.h>
 #include "kernel/loader.h"
 #include "kernel/string.h"
 #include "kernel/text.h"
@@ -159,11 +161,118 @@ static void bar_draw(void)
         gfx_darken(&window, 0, 0, window.w, UI_BAR_H, (uint32_t)bar_dim);
 }
 
+/* --- turning pages: the new one slides in over the old (forward), or the old slides off it (back) --------- */
+
+#define TURN_MS 300
+#define TURN_SHADE 90                   /* the page underneath, darkened at most this much */
+static uint32_t *turn_old, *turn_new;
+static int turn_dir, turn_w, turn_h;
+static uint32_t turn_asked;
+
+void ui_page_turn(int forward)
+{
+    if (!window.px)
+        return;
+    int n = window.w * window.h;
+    if (!turn_old || turn_w * turn_h < n) {
+        free(turn_old);
+        free(turn_new);
+        turn_old = malloc((size_t)n * 4);
+        turn_new = malloc((size_t)n * 4);
+        if (!turn_old || !turn_new) {
+            free(turn_old);
+            turn_old = turn_new = 0;
+            return;
+        }
+    }
+    turn_w = window.w;
+    turn_h = window.h;
+    for (int y = 0; y < turn_h; y++)        /* the page as it is: what it turns from */
+        memcpy(turn_old + (size_t)y * turn_w, window.px + (size_t)y * window.stride, (size_t)turn_w * 4);
+    turn_dir = forward ? 1 : -1;
+    turn_asked = k86_uptime_ms();
+}
+
+int ui_turn_pending(void)
+{
+    if (turn_dir && (k86_uptime_ms() - turn_asked > 1500 || window.w != turn_w || window.h != turn_h))
+        turn_dir = 0;                       /* nothing was drawn for it in time, or the window changed */
+    return turn_dir != 0;
+}
+
+static int turn_ease(int t)                 /* 0..1024: quick, then settling softly */
+{
+    if (t >= TURN_MS)
+        return 1024;
+    int u = 1024 - t * 1024 / TURN_MS;
+    return 1024 - (int)((int64_t)u * u / 1024 * u / 1024 * u / 1024);
+}
+
+/* One row of one page, `dx` px along, darkened by `shade` (0..255), into out (the part that shows). */
+static void turn_row(uint32_t *out, const uint32_t *src, int w, int dx, int shade)
+{
+    int x0 = dx > 0 ? dx : 0, x1 = dx + w < w ? dx + w : w;
+    if (x1 <= x0)
+        return;
+    if (!shade) {
+        memcpy(out + x0, src + x0 - dx, (size_t)(x1 - x0) * 4);
+        return;
+    }
+    uint32_t keep = (uint32_t)(256 - shade);
+    for (int x = x0; x < x1; x++) {
+        uint32_t c = src[x - dx];
+        out[x] = (((c & 0xff00ff) * keep >> 8) & 0xff00ff) | (((c & 0xff00) * keep >> 8) & 0xff00);
+    }
+}
+
+void ui_turn_run(int top)
+{
+    if (!ui_turn_pending())
+        return;
+    int w = window.w, h = window.h, dir = turn_dir;
+    turn_dir = 0;
+    for (int y = 0; y < h; y++)             /* the new page, as it was drawn */
+        memcpy(turn_new + (size_t)y * w, window.px + (size_t)y * window.stride, (size_t)w * 4);
+    uint32_t t0 = k86_uptime_ms();
+    for (;;) {
+        uint32_t f0 = k86_uptime_ms();
+        int k = turn_ease((int)(f0 - t0));
+        /* forward: the old page underneath, edging left and darkening; the new one over it from the right.
+         * back: the new page underneath, coming back from the left; the old one over it, off to the right. */
+        const uint32_t *under = dir > 0 ? turn_old : turn_new, *over = dir > 0 ? turn_new : turn_old;
+        int p = dir > 0 ? k : 1024 - k;     /* how far the top page has come in: 1024 all there */
+        int dx_over = w * (1024 - p) / 1024, dx_under = -(w * 3 / 10) * p / 1024, shade = TURN_SHADE * p / 1024;
+        for (int y = top; y < h; y++) {
+            uint32_t *out = window.px + (size_t)y * window.stride;
+            turn_row(out, under + (size_t)y * w, w, dx_under, shade);
+            turn_row(out, over + (size_t)y * w, w, dx_over, 0);
+            if (dx_over > 0 && dx_over < w)  /* a soft shadow along the top page's edge */
+                for (int x = dx_over - 1, a = 60; x >= 0 && a > 0; x--, a -= 6) {
+                    uint32_t c = out[x], keep = (uint32_t)(256 - a);
+                    out[x] = (((c & 0xff00ff) * keep >> 8) & 0xff00ff) | (((c & 0xff00) * keep >> 8) & 0xff00);
+                }
+        }
+        if (top > 0)                        /* the bar: the new page's */
+            for (int y = 0; y < top; y++)
+                memcpy(window.px + (size_t)y * window.stride, turn_new + (size_t)y * w, (size_t)w * 4);
+        k86_present(0, 0, w, h);
+        if (k >= 1024)
+            break;
+        while (k86_uptime_ms() - f0 < 16) {
+            struct timespec ts = { 0, 2000000 };
+            nanosleep(&ts, 0);
+        }
+    }
+}
+
 void ui_present_page(int dim)
 {
     bar_dim = dim;
     bar_draw();                         /* after the body: over anything that ran up into it */
-    k86_present(0, 0, window.w, window.h);
+    if (ui_turn_pending())
+        ui_turn_run(UI_BAR_H);          /* a page change: it slides (the bar just changes) */
+    else
+        k86_present(0, 0, window.w, window.h);
 }
 
 void ui_present(int x, int y, int w, int h)

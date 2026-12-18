@@ -63,6 +63,8 @@ int wallpaper_thumb(const char *name, uint32_t *out, int w, int h);
 /* Draw the background into dst, which shows the screen from (ox, oy),
  * darkened by `dim` (0..255, 0 = not at all). */
 void wallpaper_draw(struct gfx_surface *dst, int ox, int oy, uint32_t dim);
+/* The home screen's: a copy `extra` px wider than the screen, `shift` px of it off the left (the pages' drift). */
+void wallpaper_draw_wide(struct gfx_surface *dst, int ox, int oy, int shift, int extra);
 
 /* The background colour at the screen's bottom-right corner (for tests). */
 uint32_t wallpaper_corner(void);

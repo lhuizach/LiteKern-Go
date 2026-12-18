@@ -58,6 +58,12 @@ extern const char ui_bar_dots[];        /* as the action: three dots, for a menu
 void ui_bar_action(const char *label);              /* a word at the bar's right end */
 /* The bar and the whole body. dim: 0..255, as a dialog over the body darkens it. */
 void ui_present_page(int dim);
+/* A page change: call before drawing the new page (forward: deeper; else back up). The next ui_present_page()
+ * slides the new page in over the old one, or the old one off it. An app that presents for itself calls
+ * ui_turn_run(the height of its own bar) instead, when ui_turn_pending(). The window must be bound (ui_bind). */
+void ui_page_turn(int forward);
+int ui_turn_pending(void);
+void ui_turn_run(int top);
 void ui_present(int x, int y, int w, int h);        /* part of the body */
 /* A pointer event in the window's coordinates. 1 if the bar took it; *tapped says what
  * was tapped, if anything. */

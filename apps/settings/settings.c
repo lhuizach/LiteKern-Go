@@ -569,6 +569,7 @@ static void show_page(enum page p)
         return;
     pin_cancel();
     int returning = parents[page] == p;     /* back up to it: it stays as it was left */
+    ui_page_turn(!returning);               /* it slides: in deeper, out back up (sdk/ui.h) */
     page = p;
     k86_logf("settings: page %s", names[page]);
     if (page == P_ABOUT)

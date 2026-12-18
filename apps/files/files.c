@@ -26,6 +26,7 @@
 #include "kernel/theme.h"
 #include "kernel/widget.h"
 #include "sdk/kern86.h"
+#include "sdk/ui.h"
 #include "apps/files/picture.h"
 
 #define MAX_ITEMS 256
@@ -500,7 +501,10 @@ static void draw_all(void)
         wg_dialog_layout(&dialog, canvas.w, canvas.h);
         wg_dialog_show(&canvas, &dialog);
     }
-    show((struct gfx_rect){ 0, 0, canvas.w, canvas.h });
+    if (ui_turn_pending())
+        ui_turn_run(BAR_H);             /* a folder in or out: it slides under the bar (sdk/ui.h) */
+    else
+        show((struct gfx_rect){ 0, 0, canvas.w, canvas.h });
 }
 
 static void draw_dirty(void)
@@ -684,6 +688,7 @@ static void activate(int i)
             draw_status();
             return;
         }
+        ui_page_turn(1);
         append(append(path + strlen(path), depth ? "/" : "", end), items[i].e.name, end);
         depth++;
         k86_logf("files: open folder %s", items[i].e.name);
@@ -707,6 +712,8 @@ static void go_back(void)
         return;
     from[0] = '\0';
     append(from, folder_name(), from + sizeof(from));
+    if (depth > 0 || nvolumes > 1)
+        ui_page_turn(0);
     if (depth > 0) {
         char *slash = path + strlen(path);
         while (slash > path && *slash != '/')
@@ -1036,6 +1043,7 @@ static void resized(int w, int h)
 {
     canvas.w = w;
     canvas.h = h;
+    ui_bind(&canvas);
     layout();
     if (viewing) {
         draw_picture();
@@ -1049,6 +1057,7 @@ int main(void)
     if (k86_window_open(&win))
         return 1;
     canvas = (struct gfx_surface){ win.canvas, win.w, win.h, win.stride };
+    ui_bind(&canvas);                           /* for the kit's page turns (sdk/ui.h) */
     k86_window_bare(1);                         /* no header bar: the whole window under the status bar */
     b_new_folder = (struct wg_button){ .label = "New Folder" };
     b_new_file = (struct wg_button){ .label = "New File", .style = WG_BUTTON_SUGGESTED };

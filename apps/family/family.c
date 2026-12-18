@@ -705,6 +705,8 @@ static void forget(void)
 
 static void go(enum view v)
 {
+    if (v != view)
+        ui_page_turn(v != V_MAIN && v > view);  /* it slides: in deeper, out back up (sdk/ui.h) */
     view = v;
     message[0] = '\0';
     if (v == V_MAIN || v == V_RULES)

@@ -54,6 +54,7 @@ APP_LIBS_camera := -pthread -lm      # the preview uses all four cores
 UI_KIT := $(LBUILD)/sdk/ui.o $(LBUILD)/sdk/uiicons.o $(LBUILD)/kernel/loader.o    # sdk/ui.h: the bar, cards, rows; an app that uses it lists this
 APP_EXTRA_settings := $(UI_KIT)
 APP_EXTRA_family := $(UI_KIT)
+APP_EXTRA_files := $(UI_KIT)
 APP_EXTRA_calculator := $(UI_KIT)
 APP_EXTRA_taskmgr := $(UI_KIT)
 APP_EXTRA_weather := $(UI_KIT)

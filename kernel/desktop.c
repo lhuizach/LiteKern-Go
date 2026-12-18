@@ -182,6 +182,13 @@ static int fs_ask_state(void);
 static void family_enforce(void);
 static void draw_edit(void);
 static void edit_note_flush(uint32_t ms);
+static void home_wallpaper(int ox, int oy);
+static int fold_shown_id;               /* the folder pop-up on screen (opening or closing too), or -1 */
+static void draw_fold(void);
+static int fold_alpha(void);
+static void shot_draw(void);
+static void drw_frost(void);
+static void fold_frost(void);
 /* The cover screen (a fake failing boot, from the control centre): over everything, and every key and touch is ignored. */
 static int panic_on;
 static uint32_t panic_restart_until, panic_power_ms, panic_arm_ms, panic_frame_ms;
@@ -230,11 +237,13 @@ static void backdrop_take(int with_bar)
     if (fs_on) {
         fs_draw();                      /* what's behind the power menu is what's showing */
     } else {
-        wallpaper_draw(VS, 0, 0, 0);
-        if (home_shown())
+        if (home_shown()) {
+            home_wallpaper(0, 0);
             draw_home();
-        else
+        } else {
+            wallpaper_draw(VS, 0, 0, 0);
             wm_draw(VS, 0, 0);
+        }
     }
     if (with_bar)
         draw_topbar();
@@ -371,14 +380,26 @@ static void compose(struct gfx_rect r)
     } else if (edit_zoomed() && !qs_shown() && !drw_shown()) {
         draw_edit();
     } else if (bd_ok && (qs_shown() || drw_shown())) {
-        if (drw_shown() || !qs_shown())
+        if (drw_shown() && !qs_shown())     /* the apps sheet: the home screen frosts behind it */
+            drw_frost();
+        else if (!qs_shown())
             backdrop_draw();            /* the control centre draws its own */
         if (drw_shown())
             draw_drawer();
+    } else if (bd_ok && fold_shown_id >= 0 && home_shown()) {
+        fold_frost();                   /* a folder: the home screen frosts behind its pop-up */
+        draw_fold();
     } else {
-        wallpaper_draw(VS, v.ox, v.oy, 0);
+        if (home_shown())
+            home_wallpaper(v.ox, v.oy);
+        else
+            wallpaper_draw(VS, v.ox, v.oy, 0);
         if (home_shown()) {
             draw_home();
+            if (fold_shown_id >= 0) {   /* no memory for the frost: darkened */
+                gfx_blend_round_rect(VS, VX(0), VY(0), S()->w, S()->h, 0, 0x000000, (uint32_t)(fold_alpha() * 150 / 255));
+                draw_fold();
+            }
             if (drw_shown())
                 draw_drawer();
         } else {
@@ -397,6 +418,7 @@ static void compose(struct gfx_rect r)
         if (menu_open || menu_alpha > 0)
             draw_menu();
         draw_toast();
+        shot_draw();
     }
     V = outer;
 }
@@ -497,6 +519,42 @@ static void spring_snap(struct spring *s)
 {
     s->x = s->t;
     s->v = 0;
+}
+
+/* A finger's speed along one axis (px a second, smoothed): a flick decides where a panel goes, as the control
+ * centre's does (qs_track). */
+struct flick {
+    int v, last;
+    uint32_t at;
+};
+
+static void flick_start(struct flick *f, int p)
+{
+    f->v = 0;
+    f->last = p;
+    f->at = uptime_ms();
+}
+
+static void flick_track(struct flick *f, int p)
+{
+    uint32_t now = uptime_ms(), dt = now - f->at;
+    if (dt < 8)
+        return;
+    int v = (p - f->last) * 1000 / (int)dt;
+    f->v = dt > 80 ? v / 2 : (f->v + 2 * v) / 3;
+    f->last = p;
+    f->at = now;
+}
+
+static int flick_speed(const struct flick *f)       /* 0 if the finger stopped before it lifted */
+{
+    return uptime_ms() - f->at > 90 ? 0 : f->v;
+}
+
+static int flick_kick(int speed)                    /* the finger's speed as a spring's, FX px a frame */
+{
+    int k = speed * TICK_MS / 1000;
+    return FX(k > 90 ? 90 : k < -90 ? -90 : k);
 }
 
 /* --- the overlays' fades (the motion pass) ------------------------------------------------
@@ -1658,14 +1716,42 @@ static struct gfx_rect fold_cell(int k, int n)
     return (struct gfx_rect){ p.x + 24 + (k % 3) * t->tile_w, p.y + 90 + (k / 3) * t->tile_h, t->tile_w, t->tile_h };
 }
 
+static struct spring fold_sp;
+static int fold_moving, fold_pic_ok;
+static uint32_t last_fold_tick;
+static struct gfx_rect fold_from;
+static void backdrop_take(int with_bar);
+
 static void fold_set(int f)
 {
     if (f == fold_open_id)
         return;
+    if (f >= 0) {                       /* it grows out of the folder's icon, on the grid */
+        fold_from = (struct gfx_rect){ S()->w / 2 - 56, S()->h / 2 - 56, 112, 112 };
+        for (int i = 0; i < APPS_MAX; i++)
+            if (fold_of[i] == f && cell_of[i] >= 0)
+                fold_from = tile_icon_rect(i);
+        fold_open_id = -1;              /* the backdrop: the home screen without it */
+        fold_shown_id = -1;
+        backdrop_take(0);
+        fold_shown_id = f;
+        fold_pic_ok = 0;
+    }
     fold_open_id = f;
     fold_hold_ms = 0;
+    fold_sp.t = f >= 0 ? FX(1) : 0;
+    fold_moving = 1;
+    last_fold_tick = uptime_ms();
     kprintf("shell: folder %s\n", f >= 0 ? "open" : "closed");
     damage_all();
+}
+
+static void fold_gone(void)             /* an app takes the screen: no closing to see */
+{
+    fold_open_id = fold_shown_id = -1;
+    fold_sp.t = 0;
+    spring_snap(&fold_sp);
+    fold_moving = 0;
 }
 
 static void turn_to(int p, int instant)
@@ -1683,6 +1769,15 @@ static void turn_to(int p, int instant)
     pager_moving = pager.x != pager.t || pager.v;
     last_pager_tick = uptime_ms();
     damage_all();
+}
+
+/* The wallpaper drifts behind the pages as they turn, slower than they do (depth): PARALLAX px over them all. */
+#define PARALLAX 48
+static void home_wallpaper(int ox, int oy)
+{
+    int span = (home_pages() - 1) * S()->w;
+    int shift = span > 0 ? (int)((int64_t)(pager.x / 256) * PARALLAX / span) : PARALLAX / 2;
+    wallpaper_draw_wide(VS, ox, oy, shift, PARALLAX);
 }
 
 static void pager_tick(void)
@@ -2636,27 +2731,92 @@ static void draw_home(void)
     } else {
         gfx_blend_round_rect(VS, VX(S()->w / 2 - 36), VY(cy - 4), 72, 8, 4, WHITE, 140);
     }
-    if (fold_open_id >= 0 && fold_count(fold_open_id) > 0) {        /* an open folder: its apps on a card over the page */
-        int cnt = fold_count(fold_open_id);
-        gfx_blend_round_rect(VS, VX(0), VY(0), S()->w, S()->h, 0, 0x000000, 150);
-        struct gfx_rect p = fold_panel(cnt);
-        gfx_fill_round_rect(VS, VX(p.x), VY(p.y), p.w, p.h, 44, 0x2c2f3d);
-        text_draw(VS, VX(p.x + (p.w - text_width("Folder", TEXT_BOLD)) / 2), VY(p.y + 26), "Folder", TEXT_BOLD, SHELL_FG);
-        for (int k = 0; k < cnt; k++) {
-            struct gfx_rect c = fold_cell(k, cnt);
-            int m = fold_nth(fold_open_id, k);
-            struct hit h = { H_FOLD, m };
-            if (same(h, pressed) && same(h, hover))
-                gfx_blend_round_rect(VS, VX(c.x + 8), VY(c.y), c.w - 16, c.h, TILE_RADIUS * 2, WHITE, A_PRESSED);
-            struct gfx_rect ir = { c.x + (c.w - HOME_ICON) / 2, c.y + 16, HOME_ICON, HOME_ICON };
-            draw_icon(&builtin_apps[m], ir, 255);
-            int tw = text_width(builtin_apps[m].name, TEXT_SMALL), max_w = c.w - 8;
-            text_draw_fit(VS, VX(c.x + (c.w - (tw < max_w ? tw : max_w)) / 2), VY(ir.y + ir.h + 12),
-                          builtin_apps[m].name, max_w, TEXT_SMALL, SHELL_FG);
-        }
-        text_draw(VS, VX(p.x + (p.w - text_width("Hold an app to take it out", TEXT_SMALL)) / 2), VY(p.y + p.h - 44),
-                  "Hold an app to take it out", TEXT_SMALL, DOT_GREY);
+}
+
+/* The folder pop-up (fold_shown_id): its apps on a card. It grows out of the folder's icon over the frosted home
+ * screen and shrinks back into it (fold_sp, FX(1) all there); while it moves it's a picture of the card, scaled. */
+static uint32_t *fold_pic;
+static int fold_shown_id = -1;
+
+static int fold_alpha(void)
+{
+    int a = fold_sp.x * 255 / FX(1);
+    return a < 0 ? 0 : a > 255 ? 255 : a;
+}
+
+static void draw_fold_card(int f, struct gfx_rect p)
+{
+    int cnt = fold_count(f);
+    gfx_fill_round_rect(VS, VX(p.x), VY(p.y), p.w, p.h, 44, 0x2c2f3d);
+    text_draw(VS, VX(p.x + (p.w - text_width("Folder", TEXT_BOLD)) / 2), VY(p.y + 26), "Folder", TEXT_BOLD, SHELL_FG);
+    for (int k = 0; k < cnt; k++) {
+        struct gfx_rect c = fold_cell(k, cnt);
+        int m = fold_nth(f, k);
+        struct hit h = { H_FOLD, m };
+        if (f == fold_open_id && same(h, pressed) && same(h, hover))
+            gfx_blend_round_rect(VS, VX(c.x + 8), VY(c.y), c.w - 16, c.h, TILE_RADIUS * 2, WHITE, A_PRESSED);
+        struct gfx_rect ir = { c.x + (c.w - HOME_ICON) / 2, c.y + 16, HOME_ICON, HOME_ICON };
+        draw_icon(&builtin_apps[m], ir, 255);
+        int tw = text_width(builtin_apps[m].name, TEXT_SMALL), max_w = c.w - 8;
+        text_draw_fit(VS, VX(c.x + (c.w - (tw < max_w ? tw : max_w)) / 2), VY(ir.y + ir.h + 12),
+                      builtin_apps[m].name, max_w, TEXT_SMALL, SHELL_FG);
     }
+    text_draw(VS, VX(p.x + (p.w - text_width("Hold an app to take it out", TEXT_SMALL)) / 2), VY(p.y + p.h - 44),
+              "Hold an app to take it out", TEXT_SMALL, DOT_GREY);
+}
+
+static void draw_fold(void)
+{
+    int f = fold_shown_id, cnt = f >= 0 ? fold_count(f) : 0;
+    if (cnt <= 0)
+        return;
+    struct gfx_rect p = fold_panel(cnt);
+    if (!fold_moving && f == fold_open_id) {
+        draw_fold_card(f, p);           /* at rest: drawn as it is, presses and all */
+        return;
+    }
+    if (!fold_pic) {
+        struct gfx_rect big = fold_panel(9);
+        fold_pic = (uint32_t *)pmm_alloc_contiguous(((uint32_t)(big.w * big.h * 4) + PAGE_SIZE - 1) / PAGE_SIZE);
+    }
+    if (!fold_pic) {                    /* no memory: no growing */
+        if (fold_alpha() > 128)
+            draw_fold_card(f, p);
+        return;
+    }
+    struct gfx_surface pic = { fold_pic, p.w, p.h, p.w };
+    if (!fold_pic_ok) {
+        struct gfx_view pv = { pic, p.x, p.y }, *outer = V;
+        V = &pv;
+        gfx_fill_rect(VS, 0, 0, p.w, p.h, 0);
+        draw_fold_card(f, p);
+        V = outer;
+        fold_pic_ok = 1;
+    }
+    int u = fold_sp.x;                  /* FX(1): its own place and size; past it a little as it settles */
+    struct gfx_rect d = { fold_from.x + (p.x - fold_from.x) * u / FX(1), fold_from.y + (p.y - fold_from.y) * u / FX(1),
+                          fold_from.w + (p.w - fold_from.w) * u / FX(1), fold_from.h + (p.h - fold_from.h) * u / FX(1) };
+    if (d.w < 8 || d.h < 8)
+        return;
+    int a = fold_alpha() * 2;
+    gfx_blit_scaled(VS, (struct gfx_rect){ VX(d.x), VY(d.y), d.w, d.h }, &pic, (struct gfx_rect){ 0, 0, p.w, p.h },
+                    (uint32_t)(a > 255 ? 255 : a), 44 * d.w / p.w);
+}
+
+static void fold_tick(void)
+{
+    if (!fold_moving)
+        return;
+    uint32_t now = uptime_ms(), steps = (now - last_fold_tick) / TICK_MS;
+    if (!steps)
+        return;
+    last_fold_tick = steps > 4 ? now : last_fold_tick + steps * TICK_MS;
+    for (uint32_t s = 0; s < (steps > 4 ? 4 : steps); s++)
+        fold_moving = spring_step(&fold_sp, 38, 120);   /* quick, a little give */
+    if (!fold_moving && !fold_sp.x)
+        fold_shown_id = -1;
+    damage_all();
+    shell_flush();
 }
 
 /* All apps, A to Z, on a sheet that slides up over the home screen. */
@@ -3005,7 +3165,7 @@ static void edit_refresh_part(struct gfx_rect r)
     struct gfx_view v = { gfx_sub(&pgs, r), r.x, r.y };
     struct gfx_view *outer = V;
     V = &v;
-    wallpaper_draw(VS, v.ox, v.oy, 0);
+    home_wallpaper(v.ox, v.oy);
     edit_hide_icons = !edit_dyn();
     draw_home();
     edit_hide_icons = 0;
@@ -3030,7 +3190,7 @@ static void edit_render_page(void)
     struct gfx_view v = { { pg_px, S()->w, S()->h, S()->w }, 0, 0 };
     struct gfx_view *outer = V;
     V = &v;
-    wallpaper_draw(VS, 0, 0, 0);
+    home_wallpaper(0, 0);
     edit_hide_icons = !edit_dyn();
     cc_dyn = edit_dyn();
     draw_home();
@@ -3317,9 +3477,13 @@ static void edit_surround(struct gfx_rect card, struct gfx_rect view)
         uint32_t bytes = (uint32_t)(S()->w * S()->h * 4);
         bgd_px = (uint32_t *)pmm_alloc_contiguous((bytes + PAGE_SIZE - 1) / PAGE_SIZE);
     }
-    if (bgd_px && !bgd_ok) {
+    if (bgd_px && !bgd_ok) {               /* the wallpaper frosted, once (kernel/gfx.h's cheap blur) */
+        static uint32_t small[BL_W * BL_H];
         struct gfx_surface b = { bgd_px, S()->w, S()->h, S()->w };
-        wallpaper_draw(&b, 0, 0, 150);
+        wallpaper_draw(&b, 0, 0, 0);
+        gfx_shrink(&b, small, BL_W, BL_H);
+        gfx_box_blur(small, BL_W, BL_H, 2, 3);
+        gfx_scale_mix(&b, 0, 0, b.w, b.h, small, BL_W, BL_H, 256, 150);
         bgd_ok = 1;
     }
     if (!bgd_px) {
@@ -4351,8 +4515,8 @@ static void edit_tick(void)
         merge_flagged = 1;              /* held long enough: the icon underneath lights up */
         edit_damage();
     }
-    if (fold_open_id >= 0 && !home_shown())
-        fold_open_id = -1;              /* an app took the screen */
+    if ((fold_open_id >= 0 || fold_shown_id >= 0) && !home_shown())
+        fold_gone();                    /* an app took the screen */
     if (fold_hold_ms && now - fold_hold_ms >= 600) {    /* an app in the popup held: it comes out */
         int app = fold_hold_app;
         fold_hold_ms = 0;
@@ -5015,7 +5179,7 @@ static void activate(struct hit h)
         for (int k = 0; k < n; k++)
             if (fold_nth(fold_open_id, k) == h.app)
                 from = fold_cell(k, n);
-        fold_set(-1);
+        fold_gone();
         set_grid(0);
         shell_flush();
         launch(h.app, from);
@@ -5671,6 +5835,19 @@ static struct gfx_rect qs_clear_rect(void)
 static void qs_set(int open, int instant);
 
 /* Let go: open or closed by where the finger's speed would carry the panel, and the spring starts at that speed. */
+/* The apps sheet and a folder's pop-up frost the home screen behind them, as the control centre does. */
+static void drw_frost(void)
+{
+    int at = drw.x * 255 / FX(S()->h);
+    backdrop_frost(at, A_QS_FROST, (uint32_t)(at * A_QS_DIM / 255));
+}
+
+static void fold_frost(void)
+{
+    int at = fold_alpha();
+    backdrop_frost(at, A_QS_FROST, (uint32_t)(at * 150 / 255));
+}
+
 static void qs_fling(int y, int from_open)
 {
     int h = qs_h(), at = qs.x / 256, v = uptime_ms() - qs_lt > 90 ? 0 : qs_vy;
@@ -6464,24 +6641,31 @@ void desktop_input_scroll(int x, int y, int notches)
  * it's a swipe (the press on an icon under it is cancelled). */
 /* Up on home brings the drawer with the finger; down on the drawer sends it
  * back. Let go past a fifth of the way and it finishes, else it springs back. */
+static struct flick drw_fl;
+
 static int drawer_swipe(int y, uint8_t buttons, int down, int up)
 {
     if (down && home_shown() && !menu_open) {
         drw_y0 = y;
         drw_from = drw.x;
         drw_live = 0;
+        flick_start(&drw_fl, y);
         return 0;
     }
     if (drw_y0 < 0)
         return 0;
     int dy = y - drw_y0, h = S()->h, open = drw_from > 0;
+    if (!up && (buttons & MOUSE_LEFT))
+        flick_track(&drw_fl, y);
     if (up || !(buttons & MOUSE_LEFT)) {
-        int was = drw_live;
+        int was = drw_live, v = flick_speed(&drw_fl);
         drw_y0 = -1;
         drw_live = 0;
         if (!was)
             return 0;
-        drw_set(open ? dy < h / 5 : -dy > h / 5);
+        /* a flick decides by its direction; a slow drag by how far it went */
+        drw_set(v < -500 ? 1 : v > 500 ? 0 : open ? dy < h / 5 : -dy > h / 5);
+        drw.v = -flick_kick(v);
         return 1;
     }
     if (!drw_live && (open ? dy > SWIPE_SLOP : -dy > SWIPE_SLOP) && !swipe_on) {
@@ -6503,29 +6687,36 @@ static int drawer_swipe(int y, uint8_t buttons, int down, int up)
     return drw_live;
 }
 
+static struct flick page_fl;
+
 static int home_swipe(int x, uint8_t buttons, int down, int up)
 {
     if (down && home_shown() && !menu_open && !drw_shown() && fold_open_id < 0) {
         swipe_x0 = x;
         swipe_from = pager.x;
         swipe_on = 0;
+        flick_start(&page_fl, x);
         return 0;
     }
     if (swipe_x0 < 0 || drw_live)
         return 0;
     int dx = x - swipe_x0;
+    if (!up && (buttons & MOUSE_LEFT))
+        flick_track(&page_fl, x);       /* (not the lift itself: it would water the speed down) */
     if (up || !(buttons & MOUSE_LEFT)) {
         int was = swipe_on;
         swipe_x0 = -1;
         swipe_on = 0;
         if (!was)
             return 0;
-        int p = page, w = S()->w;
-        if (-dx > w / 5)
+        int p = page, w = S()->w, v = flick_speed(&page_fl);
+        if (v < -500 || (v < 500 && -dx > w / 5))       /* a flick, or far enough */
             p++;
-        else if (dx > w / 5)
+        else if (v > 500 || dx > w / 5)
             p--;
         turn_to(p, 0);
+        if (p == page)
+            pager.v = -flick_kick(v);   /* it carries on at the finger's speed */
         return 1;
     }
     if (!swipe_on && (dx > SWIPE_SLOP || dx < -SWIPE_SLOP)) {
@@ -6733,7 +6924,7 @@ static void vol_change(int up)
 static void draw_volume(void)
 {
     struct gfx_rect r = vol_rect();
-    r.x -= (255 - vol_alpha) * (r.w + 40) / 255;        /* sliding in from the left edge */
+    r.x -= (FX(1) - volv.x) * (r.w + 40) / FX(1);      /* sliding in from the left edge, a little past */
     if (vol_alpha <= 0 || !visible(r))
         return;
     const struct theme *t = T();
@@ -6767,7 +6958,7 @@ static void show_toast(const char *text)
 static void draw_toast(void)
 {
     struct gfx_rect r = toast_rect();
-    r.y += (255 - toast_alpha) * 40 / 255;              /* rising as it fades in */
+    r.y += (FX(1) - toastv.x) * 40 / FX(1);            /* rising as it fades in, a little past */
     if (!toast || toast_alpha <= 0 || !visible(r))
         return;
     gfx_blend_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, SHELL_POPOVER, (uint32_t)toast_alpha);
@@ -6783,6 +6974,73 @@ static char *put_num(char *p, int v, int digits)
 }
 
 /* The screen as it is now (without the volume pop-up), as a PNG. */
+/* After a screenshot: the picture, at half size, shrinks from the whole screen to the bottom left corner on a
+ * spring, waits there, then slides away. Only a picture: it can't be tapped. */
+#define SHOT_W 360
+#define SHOT_H 640
+#define SHOT_STAY_MS 1700
+static uint32_t *shot_px;
+static struct spring shot_in, shot_out;
+static int shot_on;
+static uint32_t shot_at, last_shot_tick;
+
+static struct gfx_rect shot_corner(void)
+{
+    return (struct gfx_rect){ 32, S()->h - 300 - 250, 150, 267 };
+}
+
+static void shot_start(void)
+{
+    if (!shot_px)
+        shot_px = (uint32_t *)pmm_alloc_contiguous((SHOT_W * SHOT_H * 4 + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!shot_px)
+        return;
+    struct gfx_surface d = { shot_px, SHOT_W, SHOT_H, SHOT_W };
+    gfx_blit_scaled(&d, (struct gfx_rect){ 0, 0, SHOT_W, SHOT_H }, S(), (struct gfx_rect){ 0, 0, S()->w, S()->h }, 255, 0);
+    shot_in = (struct spring){ 0, 0, FX(1) };
+    shot_out = (struct spring){ 0, 0, 0 };
+    shot_on = 1;
+    shot_at = last_shot_tick = uptime_ms();
+    damage_all();
+}
+
+static void shot_tick(void)
+{
+    if (!shot_on)
+        return;
+    uint32_t now = uptime_ms(), steps = (now - last_shot_tick) / TICK_MS;
+    if (!steps)
+        return;
+    last_shot_tick = steps > 4 ? now : last_shot_tick + steps * TICK_MS;
+    if (now - shot_at > SHOT_STAY_MS)
+        shot_out.t = FX(1);
+    for (uint32_t k = 0; k < (steps > 4 ? 4 : steps); k++) {
+        spring_step(&shot_in, 30, 105);
+        spring_step(&shot_out, 22, 128);
+    }
+    if (shot_out.t && shot_out.x == shot_out.t)
+        shot_on = 0;
+    damage_all();
+    shell_flush();
+}
+
+static void shot_draw(void)
+{
+    if (!shot_on || !shot_px)
+        return;
+    struct gfx_rect c = shot_corner();
+    int u = shot_in.x;
+    struct gfx_rect d = { c.x * u / FX(1), c.y * u / FX(1), S()->w + (c.w - S()->w) * u / FX(1),
+                          S()->h + (c.h - S()->h) * u / FX(1) };
+    d.x -= (c.x + c.w + 40) * shot_out.x / FX(1);
+    if (d.w < 8 || d.h < 8 || d.x + d.w + 6 < 0)
+        return;
+    struct gfx_surface src = { shot_px, SHOT_W, SHOT_H, SHOT_W };
+    int r = 28 * d.w / c.w > 28 ? 28 : 28 * d.w / c.w;
+    gfx_fill_round_rect(VS, VX(d.x - 5), VY(d.y - 5), d.w + 10, d.h + 10, r + 5, WHITE);
+    gfx_blit_scaled(VS, (struct gfx_rect){ VX(d.x), VY(d.y), d.w, d.h }, &src, (struct gfx_rect){ 0, 0, SHOT_W, SHOT_H }, 255, r);
+}
+
 static void screenshot(void)
 {
     vol_hide();
@@ -6814,6 +7072,7 @@ static void screenshot(void)
         show_toast("Couldn't save the screenshot");
     } else {
         kprintf("shell: screenshot %s, %u KB\n", name, len / 1024);
+        shot_start();
         show_toast("Screenshot saved");
         machine_ui_sound(UI_SHUTTER);
     }
@@ -6851,8 +7110,8 @@ static void fx_tick(void)
         moving = 0;
         moving |= spring_step(&swv, 16, 128);       /* about a quarter of a second, no overshoot */
         moving |= spring_step(&menuv, 16, 128);
-        moving |= spring_step(&volv, 16, 128);
-        moving |= spring_step(&toastv, 16, 128);
+        moving |= spring_step(&volv, 36, 115);      /* these two settle with a little give */
+        moving |= spring_step(&toastv, 36, 115);
         if (sw_gliding)                 /* a touch springier: it settles with a little give */
             moving |= sw_gliding = spring_step(&sw_glide, 20, 104);
     }
@@ -6868,7 +7127,7 @@ static void fx_tick(void)
         damage_all();
     struct gfx_rect v = vol_rect(), tr = toast_rect();
     shell_damage((struct gfx_rect){ v.x, v.y, S()->w - v.x, v.h });
-    shell_damage((struct gfx_rect){ tr.x, tr.y, tr.w, tr.h + 40 });
+    shell_damage((struct gfx_rect){ tr.x, tr.y - 24, tr.w, tr.h + 64 });
     if (toast && !toastv.t && !toast_alpha)
         toast = 0;                      /* faded out */
     fx_moving = moving;
@@ -6932,8 +7191,31 @@ void desktop_family_warn(const char *line)
     shell_flush();
 }
 
+/* What was on screen as the "time's up" screen came, blurred and darkened (kernel/gfx.h's cheap blur): behind its
+ * words instead of a flat colour, so he can see where he was. */
+static uint32_t *fs_px;
+static int fs_frost_ok;
+
+static void fs_take_frost(void)
+{
+    static uint32_t small[BL_W * BL_H];
+    struct gfx_surface *scr = S();
+    if (!fs_px)
+        fs_px = (uint32_t *)pmm_alloc_contiguous(((uint32_t)(scr->w * scr->h * 4) + PAGE_SIZE - 1) / PAGE_SIZE);
+    fs_frost_ok = 0;
+    if (!fs_px)
+        return;
+    struct gfx_surface f = { fs_px, scr->w, scr->h, scr->w };
+    gfx_shrink(scr, small, BL_W, BL_H);
+    gfx_box_blur(small, BL_W, BL_H, 2, 3);
+    gfx_scale_mix(&f, 0, 0, f.w, f.h, small, BL_W, BL_H, 256, 175);
+    fs_frost_ok = 1;
+}
+
 static void fs_show(int app, int reason)
 {
+    if (!fs_on)
+        fs_take_frost();
     menu_set(0);
     set_grid(0);
     sw_set(0);
@@ -6941,7 +7223,7 @@ static void fs_show(int app, int reason)
     if (drw_shown())
         drw_set(0);
     edit_exit();
-    fold_open_id = -1;
+    fold_gone();
     qs_finger = QF_NONE;
     qs_held = -1;
     hold_since = 0;
@@ -7044,7 +7326,12 @@ static void fs_button(int id, const char *label, int strong)
 
 static void fs_draw(void)
 {
-    gfx_fill_rect(VS, VX(0), VY(0), S()->w, S()->h, 0x141418);
+    if (fs_frost_ok) {
+        struct gfx_surface f = { fs_px, S()->w, S()->h, S()->w };
+        gfx_blit(VS, 0, 0, &f, V->ox, V->oy, VS->w, VS->h);
+    } else {
+        gfx_fill_rect(VS, VX(0), VY(0), S()->w, S()->h, 0x141418);
+    }
     fs_line(160, fs_title, text_width(fs_title, TEXT_LARGE) <= S()->w - 64 ? TEXT_LARGE : TEXT_HEADING, SHELL_FG);
     fs_line(270, fs_why, TEXT_BODY, 0xc8c8d0);
     if (fs_has_more()) {
@@ -7637,6 +7924,8 @@ void desktop_tick(void)
     volume_tick();
     fx_tick();
     drw_tick();
+    fold_tick();
+    shot_tick();
     osk_tick();
     keyboard_follow();
     uint32_t ticks;

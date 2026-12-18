@@ -31,6 +31,9 @@
 #define MENU_PAD    16
 #define POWER_HOLD_MS 500
 #define SWIPE_UNLOCK 200                /* px up that unlock; less springs back */
+#define SWIPE_SLOP_UP 40                /* ... or a flick up of at least this much */
+#define PAD_TRAVEL 520                  /* px of swipe for the PIN pad to be all the way up */
+#define PAD_RISE 420                    /* how far below its place the pad starts */
 #define PAD_R       72                  /* the PIN pad's keys */
 #define PAD_DX      210
 #define PAD_DY      176
@@ -80,6 +83,12 @@ static struct {
     uint32_t wait_until;                /* after wrong passwords: no tries until then */
     const char *message;                /* under the field: what went wrong */
     int swiping, y0, lift;              /* a swipe up: where it started, how far (<= 0) */
+    int pin_p;                          /* how far the PIN pad has come up with the swipe: 0..1024 */
+    int fy;                             /* the finger's speed (px a second, < 0 up) and its last place, time */
+    int fly_y;
+    uint32_t fly_ms;
+    struct gfx_surface frost;           /* the background blurred and darkened: behind the PIN pad */
+    int frost_ok;
     int pad_held;                       /* the PIN pad's key under the finger, or -1 */
     struct k86_machine machine;         /* the battery on show (battery -1: none) */
     uint32_t power_down_ms;             /* Power is held since (0: it isn't) */
@@ -202,6 +211,28 @@ static void make_background(void)
         wallpaper_draw(b, 0, 0, 0);         /* the desktop's own */
     gfx_darken(b, 0, 0, b->w, b->h, DIM);
     clock_gen++;                        /* the glass clock shows what's behind it */
+    ls.frost_ok = 0;
+}
+
+/* The background frosted (kernel/gfx.h's cheap blur) and darkened as the prompt is: made the first time the PIN
+ * pad is wanted after the background changed. 0, or -1 without the memory (then it's the plain darkening). */
+#define FROST_W 90
+#define FROST_H 160
+#define FROST_DIM 130
+static int frost_make(void)
+{
+    static uint32_t small[FROST_W * FROST_H];
+    if (ls.frost_ok)
+        return 0;
+    if (!ls.bg.px || screen_buffer(&ls.frost))
+        return -1;
+    uint32_t t0 = uptime_ms();
+    gfx_shrink(&ls.bg, small, FROST_W, FROST_H);
+    gfx_box_blur(small, FROST_W, FROST_H, 2, 3);
+    gfx_scale_mix(&ls.frost, 0, 0, ls.frost.w, ls.frost.h, small, FROST_W, FROST_H, 256, FROST_DIM);
+    ls.frost_ok = 1;
+    kprintf("lock: background frosted in %u ms\n", (unsigned)(uptime_ms() - t0));
+    return 0;
 }
 
 /* --- the clock ----------------------------------------------------------------------------- */
@@ -796,12 +827,18 @@ static void draw_into(struct gfx_surface *s, int ox, int oy)
         chargeanim_draw(s, ox, oy, uptime_ms());
         return;
     }
-    gfx_blit(s, 0, 0, &ls.bg, ox, oy, s->w, s->h);
+    int p = ls.view == V_PROMPT ? 1024 : ls.pin_p;
+    if (p > 0 && !frost_make()) {
+        gfx_crossfade(s, -ox, -oy, ls.bg.px, ls.frost.px, ls.bg.w, ls.bg.h, (uint32_t)(p >= 1024 ? 256 : p / 4));
+    } else {
+        gfx_blit(s, 0, 0, &ls.bg, ox, oy, s->w, s->h);
+        if (p > 0)
+            gfx_darken(s, 0, 0, s->w, s->h, (uint32_t)(FROST_DIM * p / 1024));
+    }
     if (ls.view == V_PROMPT) {
-        gfx_darken(s, 0, 0, s->w, s->h, 130);
         draw_prompt(s, ox, oy);
     } else {
-        /* The clock, the notifications and the hint follow a swipe up. */
+        /* The clock, the notifications and the hint follow a swipe up; the PIN pad comes up from below. */
         int coy = oy - ls.lift;
         draw_clock(s, ox, coy);
         if (ls.view == V_PICK)
@@ -809,7 +846,10 @@ static void draw_into(struct gfx_surface *s, int ox, int oy)
         else
             draw_notes(s, ox, coy);
         const char *hint = ls.view == V_PICK ? "Choose who you are" : "Swipe up to unlock";
-        centred(s, ox, coy, S()->h - 64, hint, TEXT_BODY, gfx_mix(WHITE, 0, 190));
+        if (!p)                             /* the PIN pad takes its place */
+            centred(s, ox, coy, S()->h - 64, hint, TEXT_BODY, gfx_mix(WHITE, 0, 190));
+        if (p > 0)
+            draw_prompt(s, ox, oy - (1024 - p) * PAD_RISE / 1024);
     }
     draw_batt(s, ox, oy);
     if (ls.menu_open) {                     /* Power held: Restart, Power off */
@@ -1143,7 +1183,67 @@ static void show(enum view v)
     ls.message = 0;
     ls.pwlen = 0;
     ls.lift = 0;
+    ls.pin_p = 0;
     ls.pad_held = -1;
+    draw_all();
+}
+
+/* The PIN pad's way up and back: it follows a swipe (pin_p from how far the finger went), then a spring takes it
+ * the rest of the way, from the finger's speed. Drawn a frame at a time here, as the curtain is. */
+static int has_pin(void)
+{
+    const struct user *u = users_get(ls.who);
+    return u && u->has_password;
+}
+
+static void pad_follow(int lift)
+{
+    ls.lift = lift;
+    int p = has_pin() ? -lift * 1024 / PAD_TRAVEL : 0;
+    ls.pin_p = p < 0 ? 0 : p > 1024 ? 1024 : p;
+}
+
+static void pad_glide(int up, int speed)
+{
+    int x = ls.pin_p, t = up ? 1024 : 0, frames = 0;
+    int v = -speed * 16 / 1000 * 1024 / PAD_TRAVEL;     /* the finger's speed, in pad units a frame */
+    uint32_t t0 = uptime_ms(), worst = 0;
+    v = v > 160 ? 160 : v < -160 ? -160 : v;
+    for (;;) {
+        uint32_t f0 = uptime_ms();
+        v += (t - x) * 40 / 256 - v * 110 / 256;
+        x += v;
+        int done = (x - t < 6 && t - x < 6 && v < 6 && -v < 6) || uptime_ms() - t0 > 900;
+        if (done)
+            x = t;
+        ls.pin_p = x < 0 ? 0 : x > 1024 ? 1024 : x;
+        ls.lift = -ls.pin_p * PAD_TRAVEL / 1024;
+        draw_all();
+        frames++;
+        uint32_t took = uptime_ms() - f0;
+        worst = took > worst ? took : worst;
+        if (done)
+            break;
+        while (uptime_ms() - f0 < 16)
+            cpu_relax();
+    }
+    kprintf("anim: pin pad %s, %d frames, %u ms, slowest frame %u ms\n", up ? "up" : "down", frames,
+            (unsigned)(uptime_ms() - t0), (unsigned)worst);
+}
+
+/* From the PIN pad back to the clock: the pad slides down as the clock comes back. */
+static void back_to_clock(void)
+{
+    if (ls.view != V_PROMPT || !machine_screen_on()) {
+        show(V_CLOCK);
+        return;
+    }
+    show(V_CLOCK);
+    ls.pin_p = 1024;
+    ls.lift = -PAD_TRAVEL;
+    pad_glide(0, 0);
+    ls.pin_p = 0;
+    ls.lift = 0;
     draw_all();
 }
 
@@ -1220,7 +1320,7 @@ void lockscreen_tick(void)
             machine_screen(1);              /* held with the screen off: wake it, still locked */
     }
     if (ls.view == V_PROMPT && uptime_ms() - ls.last_input > PROMPT_IDLE_MS)
-        show(V_CLOCK);                      /* left alone: back to the clock */
+        back_to_clock();                    /* left alone: back to the clock */
     /* Left alone on the clock for LOCK_OFF_MS (counted from when the screen came on): the screen goes off, the lock stays. */
     static int was_on;
     int on = machine_screen_on();
@@ -1394,7 +1494,7 @@ void lockscreen_key(const struct key_event *k)
         return;
     case V_PROMPT:
         if (k->key == KEY_ESC)
-            show(V_CLOCK);
+            back_to_clock();
         else
             prompt_key(k);
         return;
@@ -1442,6 +1542,9 @@ void lockscreen_pointer(int x, int y, uint8_t buttons)
         if (ls.view == V_CLOCK) {
             ls.swiping = 1;
             ls.y0 = y;
+            ls.fy = 0;
+            ls.fly_y = y;
+            ls.fly_ms = uptime_ms();
         } else if (ls.view == V_PROMPT && h >= H_PAD && h < H_PAD + PAD_KEYS) {
             ls.pad_held = h - H_PAD;
             pad_press(ls.pad_held);
@@ -1454,8 +1557,15 @@ void lockscreen_pointer(int x, int y, uint8_t buttons)
     }
     if (ls.swiping && (buttons & MOUSE_LEFT)) {
         int lift = y < ls.y0 ? y - ls.y0 : 0;
+        uint32_t now = uptime_ms(), dt = now - ls.fly_ms;
+        if (dt) {                           /* the finger's speed, smoothed */
+            int v = (y - ls.fly_y) * 1000 / (int)dt;
+            ls.fy = dt > 80 ? v / 2 : (ls.fy + 2 * v) / 3;
+            ls.fly_y = y;
+            ls.fly_ms = now;
+        }
         if (lift != ls.lift) {
-            ls.lift = lift;
+            pad_follow(lift);
             draw_all();
         }
         return;
@@ -1465,14 +1575,25 @@ void lockscreen_pointer(int x, int y, uint8_t buttons)
     if (ls.swiping) {
         ls.swiping = 0;
         ls.last_input = uptime_ms();
-        if (-ls.lift >= SWIPE_UNLOCK) {
+        int speed = uptime_ms() - ls.fly_ms > 90 ? 0 : ls.fy;
+        /* a flick decides by its direction; a slow lift by how far it went */
+        int go = speed < -500 ? -ls.lift > SWIPE_SLOP_UP : speed > 500 ? 0 : -ls.lift >= SWIPE_UNLOCK;
+        if (go) {
             kprintf("lock: swiped up\n");
+            if (has_pin()) {
+                pad_glide(1, speed);
+                if (!ls.active)
+                    return;
+            }
             wake();
             return;
         }
         if (!ls.lift)
             kprintf("lock: swipe up to unlock\n");
-        ls.lift = 0;                        /* not far enough: back down */
+        if (ls.pin_p)
+            pad_glide(0, speed);            /* not far enough: back down */
+        ls.lift = 0;
+        ls.pin_p = 0;
         draw_all();
     } else if (ls.pad_held >= 0) {
         ls.pad_held = -1;

@@ -39,6 +39,7 @@ static const char *const words[] = { "hello", "bonjour", "hola", "ciao", "hallo"
 
 static struct {
     int active, page, from_page;
+    int slide, from_black;              /* this change slides (else it fades); the last picture was black (the film) */
     uint32_t page_at, start_at;
     struct gfx_surface bg, page_pic, prev_pic, tmp;    /* the blurred wallpaper; this page drawn; the last; a scratch */
     int film;                                           /* 0: no; 1: fading to black; 2: playing; 3: fading out */
@@ -181,6 +182,49 @@ static void make_word(int i)
     su.mx = (S()->w - su.mw) / 2;
     su.my = S()->h * 36 / 100 - su.mh / 2;
     su.word = i;
+}
+
+/* 0..1000 and a little past it before it settles: the pages' slide, springy like the control centre. */
+static int ease_back(int t, int d)
+{
+    if (t <= 0) return 0;
+    if (t >= d) return 1000;
+    int u = t * 1000 / d - 1000;                        /* -1000..0 */
+    return 1000 + 2300 * u / 1000 * u / 1000 * u / 1000 + 1300 * u / 1000 * u / 1000;
+}
+
+/* One frame of a slide: the background stays; the last page's things move off by `d_old` px and fade out, this
+ * page's come in from `d_new` px and fade in (a: 0..255). Each page is its picture less the background, so only
+ * what's on it moves. */
+#define SLIDE_PX 140
+static void slide_frame(struct gfx_surface *s, int d_old, int d_new, int a)
+{
+    int w = s->w;
+    for (int y = 0; y < s->h; y++) {
+        const uint32_t *bg = su.bg.px + (size_t)y * su.bg.stride, *po = su.prev_pic.px + (size_t)y * su.prev_pic.stride,
+                       *pn = su.page_pic.px + (size_t)y * su.page_pic.stride;
+        uint32_t *out = s->px + (size_t)y * s->stride;
+        for (int x = 0; x < w; x++) {
+            int b = (int)bg[x], r = b >> 16 & 255, g = b >> 8 & 255, bl = b & 255;
+            int xo = x - d_old, xn = x - d_new;
+            if (xo >= 0 && xo < w && po[xo] != bg[xo]) {
+                int o = (int)po[xo], q = (int)bg[xo];
+                r += ((o >> 16 & 255) - (q >> 16 & 255)) * (255 - a) / 255;
+                g += ((o >> 8 & 255) - (q >> 8 & 255)) * (255 - a) / 255;
+                bl += ((o & 255) - (q & 255)) * (255 - a) / 255;
+            }
+            if (xn >= 0 && xn < w && pn[xn] != bg[xn]) {
+                int o = (int)pn[xn], q = (int)bg[xn];
+                r += ((o >> 16 & 255) - (q >> 16 & 255)) * a / 255;
+                g += ((o >> 8 & 255) - (q >> 8 & 255)) * a / 255;
+                bl += ((o & 255) - (q & 255)) * a / 255;
+            }
+            r = r < 0 ? 0 : r > 255 ? 255 : r;
+            g = g < 0 ? 0 : g > 255 ? 255 : g;
+            bl = bl < 0 ? 0 : bl > 255 ? 255 : bl;
+            out[x] = (uint32_t)(r << 16 | g << 8 | bl);
+        }
+    }
 }
 
 static int ease_out(int t, int d)                       /* 0..1000, quick then gentle */
@@ -590,6 +634,7 @@ static void film_over(void)
     gfx_fill_rect(S(), 0, 0, S()->w, S()->h, 0);    /* go() fades from what shows */
     screen_damage_all();
     screen_present();
+    su.from_black = 1;
     go(P_WIFI);
 }
 
@@ -631,6 +676,8 @@ static void go(int page)
     su.from_page = su.page;
     su.page = page;
     su.page_at = uptime_ms();
+    su.slide = su.from_page >= 0 && su.from_page != page && !su.from_black;     /* (from black: a fade) */
+    su.from_black = 0;
     if (page == P_WIFI) {
         su.entering = 0;
         wifi_scan();
@@ -759,8 +806,18 @@ void setup_tick(void)
         return;                                     /* nothing moved */
     if (fading) {
         int a = ease_out(fade, FADE_MS) * 255 / 1000;
-        gfx_blit(s, 0, 0, &su.prev_pic, 0, 0, s->w, s->h);
-        gfx_blend(s, 0, 0, &su.page_pic, 0, 0, s->w, s->h, (uint32_t)a);
+        uint32_t f0 = uptime_ms();
+        if (su.slide) {                             /* forward: in from the right; back: from the left */
+            int dir = su.page > su.from_page ? 1 : -1, k = ease_back(fade, FADE_MS);
+            slide_frame(s, -dir * k * SLIDE_PX / 2000, dir * (1000 - k) * SLIDE_PX / 1000, a);
+            if (uptime_ms() - f0 > 40) {
+                su.slide = 0;                       /* too slow here: the plain fade for the rest */
+                kprintf("setup: slide too slow (%u ms a frame), fading\n", (unsigned)(uptime_ms() - f0));
+            }
+        } else {
+            gfx_blit(s, 0, 0, &su.prev_pic, 0, 0, s->w, s->h);
+            gfx_blend(s, 0, 0, &su.page_pic, 0, 0, s->w, s->h, (uint32_t)a);
+        }
         screen_damage_all();
         if (hello)
             draw_word(s, alpha * a / 255, rise);

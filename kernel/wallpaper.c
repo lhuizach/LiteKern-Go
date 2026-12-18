@@ -19,6 +19,7 @@ struct __attribute__((packed)) header {
 
 static struct gfx_surface image;    /* screen-sized, or px = 0 for the plain colour */
 static int shown;                   /* image holds a wallpaper (else: the plain colour) */
+static int gen;                     /* up by one each time image changes (the wide copy follows) */
 static char current[32];            /* its name, without "-light" */
 static int custom;                  /* it's a picture an app gave (WALLPAPER_CUSTOM) */
 
@@ -182,6 +183,7 @@ int wallpaper_set(const char *name)
         return custom ? 0 : -ENOENT;        /* already showing; it has no file to load */
     if (!name[0]) {             /* none: the theme's plain colour */
         shown = custom = 0;
+        gen++;
         current[0] = '\0';
         kprintf("wallpaper: none (plain colour)\n");
         return 0;
@@ -190,6 +192,7 @@ int wallpaper_set(const char *name)
     if (err)
         return err;
     shown = 1;
+    gen++;
     custom = 0;
     if (current != name) {
         for (n = 0; name[n] && n < (int)sizeof(current) - 1; n++)
@@ -257,6 +260,7 @@ int wallpaper_set_image(const uint32_t *px, int w, int h, int stride)
     int dw = image.w, dh = image.h;
     wallpaper_scale_cover(px, w, h, stride, &image);
     shown = custom = 1;
+    gen++;
     memcpy(current, WALLPAPER_CUSTOM, sizeof(WALLPAPER_CUSTOM));
     kprintf("wallpaper: %s, %dx%d picture, scaled to %dx%d in %u ms\n", current, w, h, dw, dh,
             uptime_ms() - t0);
@@ -332,6 +336,37 @@ int wallpaper_list(char names[][32], int max)
         count++;
     }
     return count;
+}
+
+/* The home screen's wallpaper (kernel/desktop.c): a copy `extra` px wider than the screen, made once a wallpaper,
+ * so it can drift behind the pages as they turn: `shift` (0..extra) px of it are off the left. */
+static struct gfx_surface wide;
+static int wide_gen = -1, wide_extra = -1;
+
+void wallpaper_draw_wide(struct gfx_surface *dst, int ox, int oy, int shift, int extra)
+{
+    if (!shown || !image.px || extra <= 0) {
+        wallpaper_draw(dst, ox, oy, 0);
+        return;
+    }
+    int w = image.w + extra, h = image.h * w / image.w;
+    if (wide_extra != extra) {              /* a new size: new memory (it only ever has one size) */
+        uint32_t bytes = ((uint32_t)w * (uint32_t)h * 4 + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+        uintptr_t px = wide.px ? (uintptr_t)wide.px : pmm_alloc_contiguous(bytes / PAGE_SIZE);
+        if (!px || (wide.px && wide.w * wide.h < w * h)) {
+            wallpaper_draw(dst, ox, oy, 0);
+            return;
+        }
+        wide = (struct gfx_surface){ (uint32_t *)px, w, h, w };
+        wide_extra = extra;
+        wide_gen = -1;
+    }
+    if (wide_gen != gen) {
+        gfx_blit_scaled(&wide, (struct gfx_rect){ 0, 0, w, h }, &image, (struct gfx_rect){ 0, 0, image.w, image.h }, 255, 0);
+        wide_gen = gen;
+    }
+    shift = shift < 0 ? 0 : shift > extra ? extra : shift;
+    gfx_blit(dst, 0, 0, &wide, ox + shift, oy + (h - image.h) / 2, dst->w, dst->h);
 }
 
 void wallpaper_draw(struct gfx_surface *dst, int ox, int oy, uint32_t dim)
@@ -542,6 +577,7 @@ int wallpaper_set_packed(const void *data, uint32_t size)
     if (err)
         return err;
     shown = custom = 1;
+    gen++;
     memcpy(current, WALLPAPER_CUSTOM, sizeof(WALLPAPER_CUSTOM));
     kprintf("wallpaper: %s, %dx%d, unpacked in %u ms\n", current, image.w, image.h, uptime_ms() - t0);
     return 0;
