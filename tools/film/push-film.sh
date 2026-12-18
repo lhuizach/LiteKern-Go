@@ -13,6 +13,9 @@ OPTS=(-i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o L
 size=$(stat -c %s "$file")
 [ "$size" -le $((48 << 20)) ] || { echo "$file is over the player's 48 MB" >&2; exit 1; }
 ssh "${OPTS[@]}" "$PHONE" 'test -d /extras && { [ ! -f /extras/lkx-film.avi ] || cp /extras/lkx-film.avi /extras/lkx-film.avi.prev; }'
-scp "${OPTS[@]}" "$file" "$PHONE:/extras/lkx-film.avi.new"
+# over plain ssh: the phone has no sftp-server, which newer scp needs
+ssh "${OPTS[@]}" "$PHONE" 'cat > /extras/lkx-film.avi.new' < "$file"
+got=$(ssh "${OPTS[@]}" "$PHONE" 'wc -c < /extras/lkx-film.avi.new')
+[ "$got" -eq "$size" ] || { echo "only $got of $size bytes arrived; the old film is untouched" >&2; exit 1; }
 ssh "${OPTS[@]}" "$PHONE" 'mv /extras/lkx-film.avi.new /extras/lkx-film.avi && sync && ls -l /extras/lkx-film.avi'
 echo "the film is on the phone ($size bytes)"
