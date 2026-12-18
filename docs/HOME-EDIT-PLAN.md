@@ -110,3 +110,23 @@ a swipe or a tap outside.
 - No wiggle: minus badges instead.
 - No pinch to open edit mode.
 - Alignment lines and snapping when moving the clock.
+
+## Built (18 Dec 2026, PC only, not on the phone)
+
+- The zoom: one spring straight away (about 250 ms on the PC), the page's picture made before the first frame
+  and only scaled while it moves; the badges grow in after it settles and shrink away before it zooms back in.
+- No wiggle: icons are in the card's picture; minus badges on top.
+- Done (accent pill, top right), the three category tiles (Widgets, Style, Pages, glyphs drawn in code), the
+  sheet with tabs (tap to switch, the content slides; drag or flick the tabs to lower it; a touch on the card
+  lowers it; Back lowers it, then leaves edit mode). The card moves up and shrinks above the sheet.
+- Widgets: real previews of each widget, tap to add; the apps not on the home screen below.
+- Style: Icons (shape tiles showing an icon in each shape, size slider, app names switch) and Clock (a tile per
+  font and per style showing the real clock on the wallpaper, a Date tile with a calendar, one slider with three
+  icon buttons for opacity, stretch and size).
+- Pages: thumbnails (the clock, a dot per app, widgets, the dock); tap shows a page, drag moves it, the minus
+  removes an empty one, "+" adds one.
+- Reset: quiet text, asks "Tap again to reset" first.
+- Clock alignment lines: page middles, the icons' area edges, each icon's and widget's edges and middles, equal
+  gaps above and below; snaps within 12 px, a light buzz in Vibrate.
+- Not built yet: dragging a widget from the sheet onto the card, the fly-in and shrink-away touches, a spring on
+  the snap, the icon pack row (waits for the packs). Frame times on the phone unmeasured.

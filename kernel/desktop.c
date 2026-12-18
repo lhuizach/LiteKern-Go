@@ -564,7 +564,7 @@ static int flick_kick(int speed)                    /* the finger's speed as a s
  * them a frame at a time and sets the *_alpha the drawing uses. */
 static struct spring swv, menuv, volv, toastv;
 /* Home edit mode (hold the home screen): wiggling icons, the page zoomed out, a bar of choices. */
-static int edit_on, edit_panel, edit_sel, edit_hide_icons;
+static int edit_on, edit_panel, edit_sel;
 static int home_shape, home_icon_px = 112, home_labels = 1, home_pages_n = 1;   /* the home screen's looks */
 static void shaped_flush(void);
 static void open_named(const char *name, struct gfx_rect from);
@@ -2087,89 +2087,12 @@ static void draw_folder_icon(int face, struct gfx_rect r, int hot)
 
 /* An icon image (sw x sh, ARGB) drawn dw x dh about (cx, cy) in screen coordinates, turned by sn
  * (256ths of a radian), smoothly. Opaque pixels take a quick blend of four; the edges, a weighted one. */
-static uint32_t lerp_rgb(uint32_t c0, uint32_t c1, int f)
-{
-    uint32_t rb = ((c0 & 0xff00ff) * (uint32_t)(256 - f) + (c1 & 0xff00ff) * (uint32_t)f) >> 8 & 0xff00ff;
-    uint32_t g = ((c0 & 0x00ff00) * (uint32_t)(256 - f) + (c1 & 0x00ff00) * (uint32_t)f) >> 8 & 0x00ff00;
-    return rb | g;
-}
-
-static void rot_icon(const uint32_t *src, int sw, int sh, int cx, int cy, int dw, int dh, int sn)
-{
-    int cs = 256 - sn * sn / 512;
-    int inv = sw * 256 / dw;                    /* source pixels per drawn pixel, 8.8 */
-    int hw = dw / 2 + 4, hh = dh / 2 + 4;
-    for (int dy = -hh; dy < hh; dy++) {
-        int y = cy + dy - V->oy;
-        if (y < 0 || y >= V->s.h)
-            continue;
-        uint32_t *row = V->s.px + (size_t)y * (size_t)V->s.stride;
-        for (int dx = -hw; dx < hw; dx++) {
-            int x = cx + dx - V->ox;
-            if (x < 0 || x >= V->s.w)
-                continue;
-            int rx = dx * cs + dy * sn, ry = dy * cs - dx * sn;
-            int su = rx * inv / 256 + sw * 128 - 128, sv = ry * inv / 256 + sh * 128 - 128;
-            int ix = su >> 8, iy = sv >> 8, fx = su & 255, fy = sv & 255;
-            if (ix < -1 || iy < -1 || ix >= sw || iy >= sh)
-                continue;
-            uint32_t t[4];
-            for (int k = 0; k < 4; k++) {
-                int tx = ix + (k & 1), ty = iy + (k >> 1);
-                t[k] = tx < 0 || ty < 0 || tx >= sw || ty >= sh ? 0 : src[ty * sw + tx];
-            }
-            if ((t[0] & t[1] & t[2] & t[3]) >> 24 == 255) {
-                row[x] = lerp_rgb(lerp_rgb(t[0], t[1], fx), lerp_rgb(t[2], t[3], fx), fy);
-                continue;
-            }
-            uint32_t w[4] = { (uint32_t)((256 - fx) * (256 - fy)), (uint32_t)(fx * (256 - fy)),
-                              (uint32_t)((256 - fx) * fy), (uint32_t)(fx * fy) };
-            uint64_t A = 0, R = 0, G = 0, B = 0;
-            for (int k = 0; k < 4; k++) {
-                uint64_t wa = (uint64_t)w[k] * (t[k] >> 24);
-                A += wa;
-                R += wa * (t[k] >> 16 & 255);
-                G += wa * (t[k] >> 8 & 255);
-                B += wa * (t[k] & 255);
-            }
-            if (!A)
-                continue;
-            uint32_t col = (uint32_t)(R / A) << 16 | (uint32_t)(G / A) << 8 | (uint32_t)(B / A);
-            uint32_t al = (uint32_t)(A >> 16);
-            row[x] = al >= 255 ? col : gfx_mix(col, row[x], al);
-        }
-    }
-}
-
 /* The red minus on an icon in edit mode: tap it to take the app off the home screen. */
 static void draw_badge(int cx, int cy, int r)
 {
     gfx_fill_circle(VS, VX(cx), VY(cy), r + 2, 0x2a2a2e);
     gfx_fill_circle(VS, VX(cx), VY(cy), r, 0xff453a);
     gfx_fill_rect(VS, VX(cx - r / 2), VY(cy - r / 8 - 1), r, r / 4 + 2, WHITE);
-}
-
-/* The wiggle's angle for icon idx now: its own beat, about +-2 degrees, in 256ths. */
-static int wiggle_sn(int idx)
-{
-    uint32_t period = 150 + (uint32_t)(idx * 37 % 80), t = uptime_ms() + (uint32_t)idx * 53;
-    int u = (int)(t % period * 512 / period), tri = u < 256 ? u : 511 - u;
-    return (tri * 2 - 255) * 9 / 255 * (idx % 2 ? 1 : -1);
-}
-
-/* An app's icon wiggling at page size. */
-static void draw_icon_wiggle(const struct app *a, struct gfx_rect r, int idx)
-{
-    const struct icon *ic = icon_find(a->icon);
-    if (!ic) {
-        draw_icon(a, r, 255);
-        return;
-    }
-    const uint32_t *sz = icon_shaped(ic, r.w);
-    if (sz)
-        rot_icon(sz, r.w, r.h, r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, wiggle_sn(idx));
-    else
-        rot_icon(ic->px, ic->w, ic->h, r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, wiggle_sn(idx));
 }
 
 /* The network (kernel/net.h): Wi-Fi as a fan whose arcs light up with the
@@ -2682,20 +2605,13 @@ static void draw_home(void)
         struct gfx_rect ir = tile_icon_rect(i);
         int is_fold = fold_of[i] >= 0;
         const char *label = is_fold ? "Folder" : a->name;
-        if (edit_hide_icons) {
-            ;                               /* the card's picture: its icons are drawn over it, wiggling */
-        } else if (is_fold) {
+        if (is_fold) {
             draw_folder_icon(i, ir, merge_hot(i));
         } else {
             if (merge_hot(i))               /* an icon held over this one: they will be a folder */
                 gfx_blend_round_rect(VS, VX(ir.x - 12), VY(ir.y - 12), ir.w + 24, ir.h + 24, ir.w / 4 + 8, WHITE, 70);
-            if (edit_on)
-                draw_icon_wiggle(a, ir, i);
-            else
-                draw_icon(a, ir, 255);
+            draw_icon(a, ir, 255);
         }
-        if (edit_on && !edit_hide_icons)
-            draw_badge(ir.x + 10, ir.y + 10, BADGE_R);
         if (dock_slot(i) >= 0 || !home_labels)
             continue;                       /* the dock's apps have no labels: their icons are enough */
         int ty = ir.y + ir.h + 12, max_w = r.w - 8;
@@ -2711,8 +2627,6 @@ static void draw_home(void)
         if (!visible(wr))
             continue;
         draw_widget(w, wr);
-        if (edit_on && !edit_hide_icons)
-            draw_badge(wr.x + 18, wr.y + 18, BADGE_R);
     }
     if (edit_on && ed_lift && ed_wg >= 0) {             /* the widget in the finger */
         struct gfx_rect wr = wg_rect(ed_wg);
@@ -2934,18 +2848,16 @@ static void drw_tick(void)
  * the top and bottom ones stretch) and can be dragged. Everything is saved as it changes. */
 
 #define EDIT_HOLD_MS 450                /* a finger held this long on the home screen */
-#define EDIT_ZOOM_DELAY_MS 380          /* the wiggle first, then the zoom out */
-#define EDIT_ZOOM 184                   /* the card's size, 256ths: 72% */
-#define EDIT_CARD_Y 104                 /* the card's top, under the status bar */
-#define EDIT_BAR_H 120
-#define PANEL_H 540
-#define EDIT_FRAME_MS 24                /* the wiggle's frames */
+#define EDIT_ZOOM 176                   /* the card's size, 256ths: 69% */
+#define EDIT_ZOOM_SHEET 112             /* ... with a sheet up: it moves up and shrinks to stay in sight */
+#define EDIT_CARD_Y 140                 /* the card's top, under the Done row */
+#define PANEL_H 560
 #define HANDLE_R 11
 #define HANDLE_HIT 40
 #define KNOB_R 22
-#define SNAP_PCT 6                      /* % from the middle where the clock snaps to it */
+#define SNAP_PX 12                      /* page px: the clock snaps to a line this close */
 
-static uint32_t edit_start_ms, last_wiggle, hold_since;
+static uint32_t edit_start_ms, hold_since;
 static int hold_x, hold_y, hold_swallow;
 static int edit_moving, ed_drag, ed_grab_x, ed_grab_y;
 static int ed_size0, ed_stretch0, ed_dist0;
@@ -2953,8 +2865,19 @@ static uint32_t last_edit_tick;
 static uint32_t *pg_px;                 /* the page at full size, drawn when it changes */
 static int pg_ok;
 
-enum { D_NONE, D_MOVE, D_CORNER, D_STRETCH, D_ICON, D_PAGE, D_WIDGET, D_WGSIZE, D_SLIDER };
-static int panel_kind;                  /* 1 Clock, 2 Apps: the sheet that's up, or sliding away */
+enum { D_NONE, D_MOVE, D_CORNER, D_STRETCH, D_ICON, D_PAGE, D_WIDGET, D_WGSIZE, D_SHEET, D_THUMB, D_SLIDER };
+static int panel_kind;                  /* 1 Clock, 2 Widgets, 3 Pages, 4 Icons: the sheet that's up, or sliding away */
+static struct spring badge_sp;          /* the minus badges, FX(256) all there: they grow in once the card settles */
+static void guides_clear(void);
+static void edit_render_page(void);
+static int wpv_ok;
+static void edit_turn(int p);
+
+static int sheet_q(void)                /* how far the sheet is up: 0..256 */
+{
+    int q = panel_sp.x / PANEL_H;
+    return q < 0 ? 0 : q > 256 ? 256 : q;
+}
 
 static int edit_p(void)                 /* how far zoomed out: 0..256 */
 {
@@ -2991,7 +2914,7 @@ static int edit_zoomed(void)
 
 static int edit_zoom(void)              /* the page's scale, 256ths */
 {
-    return 256 - (256 - EDIT_ZOOM) * edit_p() / 256;
+    return 256 - (256 - EDIT_ZOOM) * edit_p() / 256 - (EDIT_ZOOM - EDIT_ZOOM_SHEET) * sheet_q() / 256;
 }
 
 static struct gfx_rect edit_card(void)
@@ -3076,22 +2999,6 @@ static void edit_dirty(struct gfx_rect r)
     edit_page_rect((struct gfx_rect){ r.x - 24, r.y - 24, r.w + 48, r.h + 48 });    /* a margin: the frame's dots */
 }
 
-static void edit_frame(void)            /* only the wiggle moves: each icon's own box, so little has to be drawn and sent */
-{
-    layout_sync();
-    for (int i = 0; i < builtin_app_count; i++) {
-        if (!home_has(i))
-            continue;
-        struct gfx_rect ir = tile_icon_rect(i);
-        if (ir.x + ir.w < 0 || ir.x > S()->w)
-            continue;
-        int x0, y0, x1, y1;
-        page_to_screen(ir.x - 16, ir.y - 16, &x0, &y0);
-        page_to_screen(ir.x + ir.w + 16, ir.y + ir.h + 16, &x1, &y1);
-        shell_damage((struct gfx_rect){ x0, y0, x1 - x0, y1 - y0 });
-    }
-}
-
 static void edit_enter(void)
 {
     if (edit_on || !home_shown())
@@ -3101,7 +3008,7 @@ static void edit_enter(void)
     edit_panel = 0;
     edit_sel = 0;
     ed_drag = D_NONE;
-    edit_start_ms = last_wiggle = last_edit_tick = uptime_ms();
+    edit_start_ms = last_edit_tick = uptime_ms();
     drw_y0 = -1;
     swipe_x0 = -1;
     swipe_on = 0;
@@ -3109,10 +3016,13 @@ static void edit_enter(void)
     pressed = (struct hit){ H_NONE, 0 };
     hold_swallow = 1;                   /* the finger that held is still down: ignore it until it lifts */
     turn_to(page, 1);
-    edit_sp.t = 0;                  /* the zoom follows the wiggle, in edit_tick */
+    edit_damage();
+    edit_render_page();                 /* the page's picture, before the zoom's first frame */
+    wpv_ok = 0;                         /* the Widgets sheet's previews are made again (the time, the battery) */
+    edit_sp.t = FX(256);                /* the zoom starts at once; the badges follow when it settles */
+    badge_sp = (struct spring){ 0, 0, 0 };
     panel_sp.t = 0;
     edit_moving = 1;
-    edit_damage();
 }
 
 static void edit_exit(void)
@@ -3127,7 +3037,10 @@ static void edit_exit(void)
     edit_panel = 0;
     edit_sel = 0;
     ed_drag = D_NONE;
-    edit_sp.t = 0;
+    guides_clear();
+    badge_sp.t = 0;                     /* the badges shrink away first, then the zoom goes back in (edit_tick) */
+    if (badge_sp.x <= FX(40))
+        edit_sp.t = 0;
     panel_sp.t = 0;
     edit_moving = 1;
     last_edit_tick = uptime_ms();
@@ -3191,9 +3104,7 @@ static void edit_refresh_part(struct gfx_rect r)
     struct gfx_view *outer = V;
     V = &v;
     home_wallpaper(v.ox, v.oy);
-    edit_hide_icons = !edit_dyn();
     draw_home();
-    edit_hide_icons = 0;
     V = outer;
     int z = edit_zoom();
     int x0 = r.x * z / 256 - 2, y0 = r.y * z / 256 - 2, x1 = (r.x + r.w) * z / 256 + 3, y1 = (r.y + r.h) * z / 256 + 3;
@@ -3216,51 +3127,141 @@ static void edit_render_page(void)
     struct gfx_view *outer = V;
     V = &v;
     home_wallpaper(0, 0);
-    edit_hide_icons = !edit_dyn();
     cc_dyn = edit_dyn();
     draw_home();
-    edit_hide_icons = 0;
     V = outer;
     pg_ok = 1;
     npd = 0;
 }
+
+/* --- the edit mode's controls: Done, the category strip, the sheet -------------------------------
+ * Done at the top right; three categories along the bottom (Widgets, Style, Pages). A category raises a sheet and
+ * the card moves up and shrinks above it, so every change shows on it. Tabs at the sheet's top switch category (the
+ * content slides across); a drag or a flick on them lowers it, and so does a touch on the card. */
+
+#define PANEL_SIDE 36
+#define CHIP_H 56
+#define PN_HEAD 112                     /* the sheet's grab handle and tabs */
+#define THUMB_W 90
+#define THUMB_H 160
+static struct spring cat_sp;            /* the sheet's content sliding in from the side, FX px */
+static int style_sub;                   /* Style: 0 Icons, 1 Clock */
+static int reset_ask;                   /* a Reset tapped once: its sheet's kind, until the second tap or 3 s */
+static uint32_t reset_ask_ms;
+static struct flick sheet_fl;
+static int sheet_y0, sheet_from, sheet_moved;
+static int thumb_k = -1, thumb_moved, thumb_fx, thumb_fy;   /* a page's thumbnail held, and where the finger is */
 
 static int panel_top(void)
 {
     return S()->h - panel_sp.x / 256;
 }
 
-static struct gfx_rect bar_chip(int i)
+static int pn_ct(void) { return panel_top() + PN_HEAD; }       /* where a sheet's content starts */
+static int pn_x(void) { return PANEL_SIDE + cat_sp.x / 256; }  /* ... and its left edge, sliding */
+static int pn_w(void) { return S()->w - 2 * PANEL_SIDE; }
+static uint32_t pn_dim(void) { return gfx_mix(T()->fg, T()->window_bg, 150); }
+
+static struct gfx_rect done_rect(void)
 {
-    int w = (S()->w - 48 - 4 * 10) / 5;
-    int slide = (256 - edit_p()) * (EDIT_BAR_H + 40) / 256;
-    return (struct gfx_rect){ 24 + i * (w + 10), S()->h - 24 - EDIT_BAR_H + 16 + slide, w, 88 };
+    int slide = (256 - edit_p()) * 150 / 256;
+    return (struct gfx_rect){ S()->w - 24 - 150, 66 - slide, 150, 60 };
 }
 
-static const char *const bar_names[5] = { "Clock", "Add", "Icons", "Pages", "Done" };
-
-#define PANEL_SIDE 36
-#define CHIP_H 56
-static struct gfx_rect pn_close(void) { return (struct gfx_rect){ S()->w - 24 - 130, panel_top() + 16, 130, CHIP_H }; }
-static struct gfx_rect pn_reset(void) { return (struct gfx_rect){ S()->w - 24 - 130 - 12 - 130, panel_top() + 16, 130, CHIP_H }; }
-static struct gfx_rect pn_date(void) { return (struct gfx_rect){ S()->w - 24 - 3 * 130 - 2 * 12, panel_top() + 16, 130, CHIP_H }; }
-static struct gfx_rect pn_font(int i)
+static int strip_off(void)              /* the strip slides down out of the way: as the card zooms, under a sheet */
 {
-    int w = (S()->w - 2 * PANEL_SIDE - 3 * 10) / 4;
-    return (struct gfx_rect){ PANEL_SIDE + i % 4 * (w + 10), panel_top() + 96 + i / 4 * (CHIP_H + 10), w, CHIP_H };
+    int a = (256 - edit_p()) * 280 / 256, b = sheet_q() * 280 / 256;
+    return a > b ? a : b;
+}
+
+static struct gfx_rect strip_tile(int i)
+{
+    int cx = S()->w / 2 + (i - 1) * 200;
+    return (struct gfx_rect){ cx - 76, S()->h - 206 + strip_off(), 152, 150 };
+}
+
+static const char *const cat_names[3] = { "Widgets", "Style", "Pages" };
+static int cat_of(int kind) { return kind == 2 ? 0 : kind == 3 ? 2 : 1; }
+static int kind_of_cat(int c) { return c == 0 ? 2 : c == 2 ? 3 : style_sub ? 1 : 4; }
+
+static struct gfx_rect pn_tab(int i)
+{
+    int w = (pn_w() - 2 * 10) / 3;
+    return (struct gfx_rect){ PANEL_SIDE + i * (w + 10), panel_top() + 36, w, 54 };
+}
+
+static const char *reset_label(void)
+{
+    return reset_ask == panel_kind ? "Tap again to reset" : "Reset";
+}
+
+static struct gfx_rect pn_reset(void)
+{
+    int w = text_width(reset_label(), TEXT_SMALL) + 28;
+    return (struct gfx_rect){ pn_x() + pn_w() - w + 14, pn_ct() - 6, w, 46 };
+}
+
+/* Widgets: the widgets not on the home screen, then the apps not on it. */
+static struct gfx_rect pn_wcard(int k)
+{
+    int w = (pn_w() - 4 * 10) / 5;
+    return (struct gfx_rect){ pn_x() + k * (w + 10), pn_ct() + 40, w, 112 };
+}
+static struct gfx_rect pn_happ(int k)
+{
+    int w = pn_w() / 5;
+    return (struct gfx_rect){ pn_x() + k % 5 * w, pn_ct() + 200 + k / 5 * 112, w, 112 };
+}
+static int wg_missing(int k)            /* the k-th widget that isn't on the home screen, or -1 */
+{
+    for (int w = 0; w < WG_COUNT; w++)
+        if (wg_cell[w] < 0 && k-- == 0)
+            return w;
+    return -1;
+}
+
+/* Style: Icons or Clock. */
+static struct gfx_rect pn_seg(void) { return (struct gfx_rect){ pn_x(), pn_ct() - 8, 288, 54 }; }
+static struct gfx_rect pn_sub(int i) { return (struct gfx_rect){ pn_x() + 4 + i * 140, pn_ct() - 4, 140, 46 }; }
+static struct gfx_rect pn_shape(int i)
+{
+    int w = (pn_w() - 3 * 12) / 4;
+    return (struct gfx_rect){ pn_x() + i * (w + 12), pn_ct() + 66, w, 136 };
+}
+static int pn_size_y(void) { return pn_ct() + 222; }          /* a 64 px row */
+static struct gfx_rect pn_size_track(void)
+{
+    return (struct gfx_rect){ pn_x() + 150, pn_size_y() + 26, pn_w() - 150 - KNOB_R, 12 };
+}
+static struct gfx_rect pn_names(void) { return (struct gfx_rect){ pn_x() + pn_w() - 92, pn_ct() + 300, 92, 50 }; }
+static struct gfx_rect pn_font(int i)   /* 0-6 the fonts, 7 the date: tiles with a picture of the clock */
+{
+    int w = (pn_w() - 3 * 10) / 4;
+    return (struct gfx_rect){ pn_x() + i % 4 * (w + 10), pn_ct() + 56 + i / 4 * 106, w, 100 };
 }
 static struct gfx_rect pn_style(int i)
 {
-    int w = (S()->w - 2 * PANEL_SIDE - 3 * 10) / 4;
-    return (struct gfx_rect){ PANEL_SIDE + i * (w + 10), panel_top() + 96 + 2 * (CHIP_H + 10) + 8, w, CHIP_H };
+    int w = (pn_w() - 3 * 10) / 4;
+    return (struct gfx_rect){ pn_x() + i * (w + 10), pn_ct() + 270, w, 80 };
 }
+static int clock_prop = 2;              /* the one slider sets: 0 opacity, 1 stretch, 2 size */
+static struct gfx_rect pn_prop(int k) { return (struct gfx_rect){ pn_x() + k * 62, pn_ct() + 366, 52, 52 }; }
 static int pn_slider_y(int k)
 {
-    return panel_top() + 96 + 2 * (CHIP_H + 10) + 8 + CHIP_H + 14 + k * 70;
+    (void)k;
+    return pn_ct() + 358;               /* a 68 px row */
 }
 static struct gfx_rect pn_slider(int k)
 {
-    return (struct gfx_rect){ 210, pn_slider_y(k) + 29, S()->w - 210 - PANEL_SIDE - KNOB_R, 12 };
+    (void)k;
+    return (struct gfx_rect){ pn_x() + 214, pn_ct() + 392, pn_w() - 214 - KNOB_R, 12 };
+}
+
+/* Pages: a thumbnail for each page, then a "+" one. */
+static struct gfx_rect pn_thumb(int k)
+{
+    int gap = (pn_w() - 6 * THUMB_W) / 5;
+    return (struct gfx_rect){ pn_x() + k % 6 * (THUMB_W + gap), pn_ct() + 46 + k / 6 * (THUMB_H + 46), THUMB_W, THUMB_H };
 }
 
 static const char *const font_names[7] = { "Bold", "Light", "Thin", "Condensed", "Mono", "Serif", "Slim" };
@@ -3286,6 +3287,36 @@ static void ed_chip(struct gfx_rect r, const char *label, int on, int dark)
     text_draw_fit(VS, VX(r.x + (r.w - (tw < mw ? tw : mw)) / 2), VY(r.y + (r.h - text_height(st)) / 2), label, mw, st, fg);
 }
 
+static void ed_switch(struct gfx_rect r, int on)
+{
+    const struct theme *t = T();
+    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, on ? t->accent_bg : t->button_bg);
+    int kx = on ? r.x + r.w - r.h / 2 : r.x + r.h / 2;
+    gfx_fill_circle(VS, VX(kx), VY(r.y + r.h / 2), r.h / 2 - 6, on ? t->accent_fg : t->fg);
+}
+
+static void ed_slider(struct gfx_rect r, int pc, int held)
+{
+    const struct theme *t = T();
+    int kx = r.x + r.w * pc / 100;
+    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, t->button_bg);
+    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), kx - r.x + r.h / 2, r.h, r.h / 2, t->accent_bg);
+    gfx_fill_circle(VS, VX(kx), VY(r.y + r.h / 2), KNOB_R, held ? t->accent_bg : t->fg);
+}
+
+static void ed_label(int x, int y, const char *m)       /* a section's small grey name */
+{
+    text_draw(VS, VX(x), VY(y), m, TEXT_SMALL, pn_dim());
+}
+
+static void ed_reset(void)
+{
+    struct gfx_rect r = pn_reset();
+    const char *m = reset_label();
+    text_draw(VS, VX(r.x + 14), VY(r.y + (r.h - text_height(TEXT_SMALL)) / 2), m, TEXT_SMALL,
+              reset_ask == panel_kind ? 0xff453a : pn_dim());
+}
+
 static void draw_handles(void)
 {
     if (!edit_sel || page != 0 || edit_p() < 240 || !clk_box_r.w)
@@ -3303,97 +3334,6 @@ static void draw_handles(void)
         gfx_fill_circle(VS, VX(hx[i]), VY(hy[i]), HANDLE_R + 3, t->accent_bg);
         gfx_fill_circle(VS, VX(hx[i]), VY(hy[i]), HANDLE_R, WHITE);
     }
-}
-
-static struct gfx_rect pn_app(int k)    /* the Apps sheet's k-th tile */
-{
-    int w = (S()->w - 2 * PANEL_SIDE) / 4;
-    return (struct gfx_rect){ PANEL_SIDE + k % 4 * w, panel_top() + 96 + k / 4 * 130, w, 130 };
-}
-
-/* The Add sheet's tiles: the widgets that aren't on the home screen, then the apps that aren't. */
-static int add_count(void)
-{
-    layout_sync();
-    int n = n_hid;
-    for (int w = 0; w < WG_COUNT; w++)
-        n += wg_cell[w] < 0;
-    return n;
-}
-
-static void add_item(int k, int *widget, int *id)
-{
-    for (int w = 0; w < WG_COUNT; w++)
-        if (wg_cell[w] < 0) {
-            if (k-- == 0) {
-                *widget = 1;
-                *id = w;
-                return;
-            }
-        }
-    *widget = 0;
-    *id = hid_idx[k];
-}
-
-static void draw_apps_panel(void)
-{
-    const struct theme *t = T();
-    int top = panel_top();
-    layout_sync();
-    text_draw(VS, VX(PANEL_SIDE), VY(top + 20), "Add", TEXT_HEADING, t->fg);
-    ed_chip(pn_reset(), "Reset", 0, 0);
-    ed_chip(pn_close(), "Close", 0, 0);
-    int n = add_count();
-    if (!n) {
-        const char *m = "Everything is on the home screen";
-        text_draw(VS, VX((S()->w - text_width(m, TEXT_BODY)) / 2), VY(top + 200), m, TEXT_BODY, t->fg);
-        return;
-    }
-    for (int k = 0; k < n && k < 12; k++) {
-        struct gfx_rect r = pn_app(k);
-        int widget, id;
-        add_item(k, &widget, &id);
-        if (widget) {                   /* a widget: a card with its name and size */
-            struct gfx_rect card = { r.x + 8, r.y + 4, r.w - 16, 64 };
-            gfx_fill_round_rect(VS, VX(card.x), VY(card.y), card.w, card.h, 18, t->button_bg);
-            const char *nm = wg_info[id].name;
-            text_draw(VS, VX(card.x + (card.w - text_width(nm, TEXT_SMALL)) / 2), VY(card.y + 10), nm, TEXT_SMALL, t->fg);
-            char sz[8];
-            ksnprintf(sz, sizeof(sz), "%dx%d", wg_info[id].cw, wg_info[id].ch);
-            text_draw(VS, VX(card.x + (card.w - text_width(sz, TEXT_SMALL)) / 2), VY(card.y + 34), sz, TEXT_SMALL,
-                      gfx_mix(t->fg, t->button_bg, 140));
-            text_draw(VS, VX(r.x + (r.w - text_width("Widget", TEXT_SMALL)) / 2), VY(r.y + 80), "Widget", TEXT_SMALL,
-                      gfx_mix(t->fg, t->window_bg, 150));
-            continue;
-        }
-        struct gfx_rect ir = { r.x + (r.w - 64) / 2, r.y + 4, 64, 64 };
-        draw_icon(&builtin_apps[id], ir, 255);
-        const char *nm = builtin_apps[id].name;
-        int tw = text_width(nm, TEXT_SMALL), mw = r.w - 8;
-        text_draw_fit(VS, VX(r.x + (r.w - (tw < mw ? tw : mw)) / 2), VY(ir.y + 64 + 8), nm, mw, TEXT_SMALL, t->fg);
-    }
-}
-
-/* --- the Icons sheet (shape, size, app names) and the Pages sheet ---------------------------------- */
-
-static const char *const shape_names[4] = { "Original", "Rounded", "Circle", "Square" };
-
-static struct gfx_rect pn_shape(int i)
-{
-    int w = (S()->w - 2 * PANEL_SIDE - 3 * 10) / 4;
-    return (struct gfx_rect){ PANEL_SIDE + i * (w + 10), panel_top() + 96, w, CHIP_H };
-}
-static int pn_size_y(void) { return panel_top() + 96 + CHIP_H + 24; }
-static struct gfx_rect pn_size_track(void)
-{
-    return (struct gfx_rect){ 210, pn_size_y() + 29, S()->w - 210 - PANEL_SIDE - KNOB_R, 12 };
-}
-static struct gfx_rect pn_names(void) { return (struct gfx_rect){ PANEL_SIDE, pn_size_y() + 90, 330, CHIP_H }; }
-static struct gfx_rect pn_add_page(void) { return (struct gfx_rect){ PANEL_SIDE, panel_top() + 96, 300, CHIP_H }; }
-static struct gfx_rect pn_remove_page(void) { return (struct gfx_rect){ PANEL_SIDE + 312, panel_top() + 96, 300, CHIP_H }; }
-static struct gfx_rect pn_page_chip(int k)
-{
-    return (struct gfx_rect){ PANEL_SIDE + k * 84, panel_top() + 96 + CHIP_H + 28, 74, CHIP_H };
 }
 
 static void style_changed(int save)
@@ -3419,40 +3359,390 @@ static int page_has_apps(int pg)
     return 0;
 }
 
+/* The category glyphs, drawn in code: Widgets four tiles, Style three paint dots, Pages two sheets. */
+static void cat_glyph(int c, int cx, int cy, uint32_t fg)
+{
+    if (c == 0) {
+        gfx_fill_round_rect(VS, VX(cx - 20), VY(cy - 20), 40, 17, 6, fg);
+        gfx_fill_round_rect(VS, VX(cx - 20), VY(cy + 3), 17, 17, 6, fg);
+        gfx_fill_round_rect(VS, VX(cx + 3), VY(cy + 3), 17, 17, 6, fg);
+    } else if (c == 1) {
+        gfx_fill_circle(VS, VX(cx - 10), VY(cy - 8), 11, 0xff6b5e);
+        gfx_fill_circle(VS, VX(cx + 10), VY(cy - 8), 11, 0x5ec2ff);
+        gfx_fill_circle(VS, VX(cx), VY(cy + 10), 11, 0x7be08a);
+    } else {
+        gfx_fill_round_rect(VS, VX(cx - 8), VY(cy - 22), 28, 38, 7, gfx_mix(fg, 0, 140));
+        gfx_fill_round_rect(VS, VX(cx - 20), VY(cy - 14), 28, 38, 7, fg);
+    }
+}
+
+static void draw_done(void)
+{
+    struct gfx_rect r = done_rect();
+    if (r.y + r.h <= 0 || !visible(r))
+        return;
+    const struct theme *t = T();
+    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, t->accent_bg);
+    int tw = text_width("Done", TEXT_BOLD);
+    text_draw(VS, VX(r.x + (r.w - tw) / 2), VY(r.y + (r.h - text_height(TEXT_BOLD)) / 2), "Done", TEXT_BOLD,
+              t->accent_fg);
+}
+
+static void draw_strip(void)
+{
+    for (int i = 0; i < 3; i++) {
+        struct gfx_rect r = strip_tile(i);
+        if (r.y >= S()->h || !visible(r))
+            continue;
+        int cx = r.x + r.w / 2, cy = r.y + 48;
+        gfx_fill_circle(VS, VX(cx), VY(cy), 46, 0x3a3a40);
+        gfx_fill_circle(VS, VX(cx), VY(cy), 44, 0x2c2c31);
+        cat_glyph(i, cx, cy, WHITE);
+        int tw = text_width(cat_names[i], TEXT_SMALL);
+        text_draw(VS, VX(cx - tw / 2), VY(r.y + 106), cat_names[i], TEXT_SMALL, SHELL_FG);
+    }
+}
+
+/* Each widget drawn once at its real size and shrunk, for the Widgets sheet; made again each time edit mode opens. */
+static uint32_t *wpv_px[WG_COUNT], *wpv_big;
+static int wpv_w[WG_COUNT], wpv_h[WG_COUNT];
+
+static void wg_previews(int box_w, int box_h)
+{
+    const struct theme *t = T();
+    if (!wpv_big) {
+        uint32_t bytes = (uint32_t)(HOME_COLS * t->tile_w * 2 * t->tile_h * 4);
+        wpv_big = (uint32_t *)pmm_alloc_contiguous((bytes + PAGE_SIZE - 1) / PAGE_SIZE);
+        if (!wpv_big)
+            return;
+    }
+    for (int w = 0; w < WG_COUNT; w++) {
+        int bw = wg_info[w].cw * t->tile_w, bh = wg_info[w].ch * t->tile_h;
+        if (bw > HOME_COLS * t->tile_w || bh > 2 * t->tile_h)
+            continue;
+        int ow = box_w, oh = box_w * bh / bw;
+        if (oh > box_h) {
+            oh = box_h;
+            ow = box_h * bw / bh;
+        }
+        if (!wpv_px[w])
+            wpv_px[w] = (uint32_t *)pmm_alloc_contiguous((uint32_t)(box_w * box_h * 4 + PAGE_SIZE - 1) / PAGE_SIZE);
+        if (!wpv_px[w])
+            continue;
+        struct gfx_view v = { { wpv_big, bw, bh, bw }, 0, 0 };
+        struct gfx_view *outer = V;
+        V = &v;
+        gfx_fill_rect(VS, 0, 0, bw, bh, t->button_bg);
+        draw_widget(w, (struct gfx_rect){ 0, 0, bw, bh });
+        V = outer;
+        for (int i = 0; i < bw * bh; i++)       /* opaque: the shrink weighs pixels by their alpha */
+            wpv_big[i] |= 0xff000000u;
+        gfx_scale_argb(wpv_big, bw, bh, bw, wpv_px[w], ow, oh);
+        wpv_w[w] = ow;
+        wpv_h[w] = oh;
+    }
+    wpv_ok = 1;
+}
+
+static void draw_widgets_panel(void)
+{
+    const struct theme *t = T();
+    int ct = pn_ct(), x = pn_x();
+    layout_sync();
+    ed_label(x, ct, "Widgets");
+    ed_reset();
+    int nw = 0;
+    for (int k = 0; wg_missing(k) >= 0; k++, nw++) {
+        int w = wg_missing(k);
+        struct gfx_rect r = pn_wcard(k);
+        gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 20, t->button_bg);
+        if (!wpv_ok)
+            wg_previews(r.w - 12, r.h - 38);
+        if (wpv_px[w] && wpv_w[w]) {            /* the widget itself, small */
+            struct gfx_surface pv = { wpv_px[w], wpv_w[w], wpv_h[w], wpv_w[w] };
+            gfx_blit(VS, VX(r.x + (r.w - wpv_w[w]) / 2), VY(r.y + 6 + (r.h - 38 - wpv_h[w]) / 2), &pv, 0, 0, wpv_w[w], wpv_h[w]);
+        }
+        const char *nm = wg_info[w].name;
+        int tw = text_width(nm, TEXT_SMALL), mw = r.w - 12;
+        text_draw_fit(VS, VX(r.x + (r.w - (tw < mw ? tw : mw)) / 2), VY(r.y + r.h - 30), nm, mw, TEXT_SMALL, t->fg);
+    }
+    if (!nw)
+        text_draw(VS, VX(x), VY(ct + 80), "All the widgets are on the home screen", TEXT_SMALL, t->fg);
+    ed_label(x, ct + 162, "Apps");
+    if (!n_hid)
+        text_draw(VS, VX(x), VY(ct + 210), "Every app is on the home screen", TEXT_SMALL, t->fg);
+    for (int k = 0; k < n_hid && k < 10; k++) {
+        struct gfx_rect r = pn_happ(k);
+        int id = hid_idx[k];
+        struct gfx_rect ir = { r.x + (r.w - 64) / 2, r.y + 6, 64, 64 };
+        draw_icon(&builtin_apps[id], ir, 255);
+        const char *nm = builtin_apps[id].name;
+        int tw = text_width(nm, TEXT_SMALL), mw = r.w - 8;
+        text_draw_fit(VS, VX(r.x + (r.w - (tw < mw ? tw : mw)) / 2), VY(ir.y + 64 + 8), nm, mw, TEXT_SMALL, t->fg);
+    }
+}
+
+static void shape_sample(int shape, struct gfx_rect r)  /* an app's icon in that shape, for the Style sheet */
+{
+    const struct icon *ic = icon_find("weather");
+    if (!ic)
+        return;
+    int keep = home_shape;
+    home_shape = shape;
+    const uint32_t *px = icon_shaped(ic, r.w);
+    home_shape = keep;
+    if (px)
+        gfx_blit_alpha(VS, VX(r.x), VY(r.y), px, r.w, r.w, r.w);
+}
+
+static const char *const shape_names[4] = { "Original", "Rounded", "Circle", "Square" };
+
+/* The clock in one font and style, on the wallpaper behind it, shrunk to a tile's picture (pw x ph). */
+static uint32_t *cpv_big, *cpv_px[11];
+static int cpv_fonts_for = -1, cpv_styles_for = -1;     /* the style the font pictures were made in, the font of the others */
+
+static void clock_preview(int font, int style, uint32_t **out, int pw, int ph)
+{
+    const int BW = 720, BH = 400;
+    if (!cpv_big)
+        cpv_big = (uint32_t *)pmm_alloc_contiguous((uint32_t)(BW * BH * 4 + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!*out)
+        *out = (uint32_t *)pmm_alloc_contiguous((uint32_t)(pw * ph * 4 + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!cpv_big || !*out || !rtc)
+        return;
+    struct home_clock keep = *lockscreen_home_clock(), h = keep;
+    h.show = 1;
+    h.font = font;
+    h.style = style;
+    h.opacity = 100;
+    h.stretch = 100;
+    h.size = 100;
+    h.date = 0;
+    h.x = 500;
+    h.y = 400;
+    lockscreen_set_home_clock(&h);
+    struct gfx_rect mask, box;
+    lockscreen_home_clock_draw(0, 0, 0, &clock_shown, &mask, &box);
+    int rw = box.w + 40, rh = rw * ph / pw;
+    if (rh < box.h + 24) {
+        rh = box.h + 24;
+        rw = rh * pw / ph;
+    }
+    rw = rw > BW ? BW : rw;
+    rh = rh > BH ? BH : rh;
+    int ox = box.x + box.w / 2 - rw / 2, oy = box.y + box.h / 2 - rh / 2;
+    struct gfx_surface b = { cpv_big, rw, rh, rw };
+    wallpaper_draw(&b, ox, oy, 40);
+    lockscreen_home_clock_draw(&b, ox, oy, &clock_shown, 0, 0);
+    lockscreen_set_home_clock(&keep);
+    for (int i = 0; i < rw * rh; i++)
+        cpv_big[i] |= 0xff000000u;
+    gfx_scale_argb(cpv_big, rw, rh, rw, *out, pw, ph);
+}
+
+static void blit_pic(const uint32_t *px, int x, int y, int w, int h, int r)  /* a picture with rounded corners */
+{
+    if (!px)
+        return;
+    struct gfx_surface pv = { (uint32_t *)px, w, h, w };
+    gfx_blit(VS, VX(x), VY(y), &pv, 0, 0, w, h);
+    gfx_round_corners(VS, VX(x), VY(y), w, h, r, T()->button_bg);
+}
+
+static void tile_frame(struct gfx_rect r, int on)       /* a choice's tile: lit by an accent ring when chosen */
+{
+    const struct theme *t = T();
+    if (on) {
+        gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 20, t->accent_bg);
+        gfx_fill_round_rect(VS, VX(r.x + 4), VY(r.y + 4), r.w - 8, r.h - 8, 16, t->button_bg);
+    } else {
+        gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 20, t->button_bg);
+    }
+}
+
+/* The slider's three settings, drawn in code: opacity a half-filled circle, stretch an up-and-down arrow, size two
+ * squares. */
+static void prop_glyph(int k, int cx, int cy, uint32_t fg, uint32_t bg)
+{
+    if (k == 0) {
+        gfx_fill_circle(VS, VX(cx), VY(cy), 13, fg);
+        gfx_fill_circle(VS, VX(cx), VY(cy), 10, bg);
+        gfx_fill_rect(VS, VX(cx - 10), VY(cy - 10), 10, 21, bg);
+        for (int y = -10; y <= 10; y++) {           /* the left half filled */
+            int hw = 0;
+            while ((hw + 1) * (hw + 1) + y * y <= 100)
+                hw++;
+            gfx_fill_rect(VS, VX(cx - hw), VY(cy + y), hw, 1, fg);
+        }
+    } else if (k == 1) {
+        gfx_fill_rect(VS, VX(cx - 2), VY(cy - 10), 4, 20, fg);
+        for (int i = 0; i < 7; i++) {
+            gfx_fill_rect(VS, VX(cx - i), VY(cy - 16 + i), 2 * i + 1, 1, fg);
+            gfx_fill_rect(VS, VX(cx - i), VY(cy + 16 - i), 2 * i + 1, 1, fg);
+        }
+    } else {
+        gfx_fill_round_rect(VS, VX(cx - 14), VY(cy - 2), 12, 12, 3, fg);
+        gfx_fill_round_rect(VS, VX(cx - 4), VY(cy - 14), 18, 18, 4, fg);
+        gfx_fill_round_rect(VS, VX(cx - 1), VY(cy - 11), 12, 12, 2, bg);
+    }
+}
+
+static void calendar_glyph(int cx, int cy, uint32_t fg, uint32_t bg)
+{
+    gfx_fill_round_rect(VS, VX(cx - 20), VY(cy - 16), 40, 36, 8, fg);
+    gfx_fill_rect(VS, VX(cx - 16), VY(cy - 4), 32, 20, bg);
+    gfx_fill_round_rect(VS, VX(cx - 12), VY(cy - 22), 6, 12, 3, fg);
+    gfx_fill_round_rect(VS, VX(cx + 6), VY(cy - 22), 6, 12, 3, fg);
+    for (int k = 0; k < 6; k++)
+        gfx_fill_rect(VS, VX(cx - 12 + k % 3 * 10), VY(cy + k / 3 * 8), 5, 5, fg);
+}
+
 static void draw_style_panel(void)
 {
     const struct theme *t = T();
-    int top = panel_top();
-    text_draw(VS, VX(PANEL_SIDE), VY(top + 20), "Icons", TEXT_HEADING, t->fg);
-    ed_chip(pn_reset(), "Reset", 0, 0);
-    ed_chip(pn_close(), "Close", 0, 0);
-    for (int i = 0; i < 4; i++)
-        ed_chip(pn_shape(i), shape_names[i], home_shape == i, 0);
-    struct gfx_rect r = pn_size_track();
-    int kx = r.x + r.w * (home_icon_px - 72) / 52;
-    text_draw(VS, VX(PANEL_SIDE), VY(pn_size_y() + (70 - text_height(TEXT_BODY)) / 2), "Size", TEXT_BODY, t->fg);
-    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, t->button_bg);
-    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), kx - r.x + r.h / 2, r.h, r.h / 2, t->accent_bg);
-    gfx_fill_circle(VS, VX(kx), VY(r.y + r.h / 2), KNOB_R, ed_drag == D_SLIDER + 10 ? t->accent_bg : t->fg);
-    ed_chip(pn_names(), home_labels ? "App names: on" : "App names: off", home_labels, 0);
+    int x = pn_x();
+    struct gfx_rect sg = pn_seg();             /* Icons or Clock: one control, the chosen half lit */
+    gfx_fill_round_rect(VS, VX(sg.x), VY(sg.y), sg.w, sg.h, sg.h / 2, t->button_bg);
+    for (int i = 0; i < 2; i++) {
+        struct gfx_rect r = pn_sub(i);
+        const char *m = i ? "Clock" : "Icons";
+        if (style_sub == i)
+            gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, t->accent_bg);
+        int tw = text_width(m, TEXT_BODY);
+        text_draw(VS, VX(r.x + (r.w - tw) / 2), VY(r.y + (r.h - text_height(TEXT_BODY)) / 2), m, TEXT_BODY,
+                  style_sub == i ? t->accent_fg : t->fg);
+    }
+    ed_reset();
+    if (!style_sub) {
+        for (int i = 0; i < 4; i++) {
+            struct gfx_rect r = pn_shape(i);
+            if (home_shape == i) {
+                gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 24, t->accent_bg);
+                gfx_fill_round_rect(VS, VX(r.x + 4), VY(r.y + 4), r.w - 8, r.h - 8, 20, t->button_bg);
+            } else {
+                gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 24, t->button_bg);
+            }
+            shape_sample(i, (struct gfx_rect){ r.x + (r.w - 72) / 2, r.y + 16, 72, 72 });
+            int tw = text_width(shape_names[i], TEXT_SMALL);
+            text_draw(VS, VX(r.x + (r.w - tw) / 2), VY(r.y + 98), shape_names[i], TEXT_SMALL,
+                      home_shape == i ? t->fg : pn_dim());
+        }
+        text_draw(VS, VX(x), VY(pn_size_y() + (64 - text_height(TEXT_BODY)) / 2), "Size", TEXT_BODY, t->fg);
+        ed_slider(pn_size_track(), (home_icon_px - 72) * 100 / 52, ed_drag == D_SLIDER + 10);
+        struct gfx_rect nr = pn_names();
+        text_draw(VS, VX(x), VY(nr.y + (nr.h - text_height(TEXT_BODY)) / 2), "App names", TEXT_BODY, t->fg);
+        ed_switch(nr, home_labels);
+        return;
+    }
+    const struct home_clock *h = lockscreen_home_clock();
+    struct gfx_rect f0 = pn_font(0), s0 = pn_style(0);
+    int fpw = f0.w - 16, fph = f0.h - 46, spw = s0.w - 16, sph = s0.h - 42;
+    if (cpv_fonts_for != h->style) {        /* the pictures are made again when what they show changes */
+        for (int i = 0; i < 7; i++)
+            clock_preview(i, h->style, &cpv_px[i], fpw, fph);
+        cpv_fonts_for = h->style;
+    }
+    if (cpv_styles_for != h->font) {
+        for (int i = 0; i < 4; i++)
+            clock_preview(h->font, i, &cpv_px[7 + i], spw, sph);
+        cpv_styles_for = h->font;
+    }
+    for (int i = 0; i < 7; i++) {
+        struct gfx_rect r = pn_font(i);
+        tile_frame(r, h->font == i);
+        blit_pic(cpv_px[i], r.x + 8, r.y + 8, fpw, fph, 10);
+        int tw = text_width(font_names[i], TEXT_SMALL), mw = r.w - 12;
+        text_draw_fit(VS, VX(r.x + (r.w - (tw < mw ? tw : mw)) / 2), VY(r.y + r.h - 33), font_names[i], mw, TEXT_SMALL,
+                      h->font == i ? t->fg : pn_dim());
+    }
+    struct gfx_rect dr = pn_font(7);        /* the date under the digits: on or off */
+    tile_frame(dr, h->date);
+    calendar_glyph(dr.x + dr.w / 2, dr.y + 34, h->date ? t->accent_bg : t->fg, t->button_bg);
+    const char *dm = h->date ? "Date on" : "Date off";
+    text_draw(VS, VX(dr.x + (dr.w - text_width(dm, TEXT_SMALL)) / 2), VY(dr.y + dr.h - 33), dm, TEXT_SMALL,
+              h->date ? t->fg : pn_dim());
+    for (int i = 0; i < 4; i++) {
+        struct gfx_rect r = pn_style(i);
+        tile_frame(r, h->style == i);
+        blit_pic(cpv_px[7 + i], r.x + 8, r.y + 8, spw, sph, 8);
+        int tw = text_width(style_names[i], TEXT_SMALL);
+        text_draw(VS, VX(r.x + (r.w - tw) / 2), VY(r.y + r.h - 31), style_names[i], TEXT_SMALL,
+                  h->style == i ? t->fg : pn_dim());
+    }
+    for (int k = 0; k < 3; k++) {           /* which setting the slider moves */
+        struct gfx_rect r = pn_prop(k);
+        int on = clock_prop == k;
+        gfx_fill_circle(VS, VX(r.x + r.w / 2), VY(r.y + r.h / 2), r.w / 2, on ? t->accent_bg : t->button_bg);
+        prop_glyph(k, r.x + r.w / 2, r.y + r.h / 2, on ? t->accent_fg : t->fg, on ? t->accent_bg : t->button_bg);
+    }
+    int v = slider_value(clock_prop, h);
+    char val[24];
+    ksnprintf(val, sizeof(val), "%s %d%%", slider_names[clock_prop], v);
+    struct gfx_rect sr = pn_slider(clock_prop);
+    text_draw(VS, VX(sr.x), VY(sr.y - 42), val, TEXT_SMALL, pn_dim());
+    ed_slider(sr, (v - slider_lo[clock_prop]) * 100 / (slider_hi[clock_prop] - slider_lo[clock_prop]),
+              ed_drag == D_SLIDER + clock_prop);
+}
+
+/* A page in small: the clock on the first, a dot for each app, a block for each widget, the dock. */
+static void draw_thumb(int pg, struct gfx_rect r, int lifted)
+{
+    const struct theme *t = T();
+    if (lifted)
+        gfx_shadow(VS, VX(r.x), VY(r.y), r.w, r.h, 14, 18, 140);
+    gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 14, pg == page ? t->accent_bg : 0x3a3a40);
+    gfx_fill_round_rect(VS, VX(r.x + 3), VY(r.y + 3), r.w - 6, r.h - 6, 11, 0x1f2026);
+    int x0 = (S()->w - HOME_COLS * t->tile_w) / 2;
+    if (pg == 0 && lockscreen_home_clock()->show)
+        gfx_fill_round_rect(VS, VX(r.x + r.w / 2 - 26), VY(r.y + 16), 52, 12, 6, 0x8a8f9e);
+    for (int i = 0; i < APPS_MAX; i++) {
+        int c = cell_of[i];
+        if (c < 0 || c / HOME_PER_PAGE != pg)
+            continue;
+        int k = c % HOME_PER_PAGE;
+        int px = x0 + (k % HOME_COLS) * t->tile_w + t->tile_w / 2, py = HOME_TOP + (k / HOME_COLS) * t->tile_h + t->tile_h / 3;
+        gfx_fill_round_rect(VS, VX(r.x + px * r.w / S()->w - 6), VY(r.y + py * r.h / S()->h - 6), 12, 12, 4, 0xd8dae2);
+    }
+    for (int w = 0; w < WG_COUNT; w++) {
+        int c = wg_cell[w];
+        if (c < 0 || c / HOME_PER_PAGE != pg)
+            continue;
+        int k = c % HOME_PER_PAGE;
+        int px = x0 + (k % HOME_COLS) * t->tile_w, py = HOME_TOP + (k / HOME_COLS) * t->tile_h;
+        int pw = wg_info[w].cw * t->tile_w, ph = wg_info[w].ch * t->tile_h;
+        gfx_fill_round_rect(VS, VX(r.x + px * r.w / S()->w + 2), VY(r.y + py * r.h / S()->h + 2),
+                            pw * r.w / S()->w - 4, ph * r.h / S()->h - 4, 5, 0x8a8f9e);
+    }
+    gfx_fill_round_rect(VS, VX(r.x + 10), VY(r.y + r.h - 22), r.w - 20, 10, 5, 0x4a4d58);
 }
 
 static void draw_pages_panel(void)
 {
     const struct theme *t = T();
-    int top = panel_top(), n = home_pages();
-    char title[24];
-    ksnprintf(title, sizeof(title), "Page %d of %d", page + 1, n);
-    text_draw(VS, VX(PANEL_SIDE), VY(top + 20), title, TEXT_HEADING, t->fg);
-    ed_chip(pn_close(), "Close", 0, 0);
-    ed_chip(pn_add_page(), "Add a page", 0, 0);
-    ed_chip(pn_remove_page(), "Remove this page", 0, 0);
-    for (int k = 0; k < n && k < 8; k++) {
+    int ct = pn_ct(), x = pn_x(), n = home_pages();
+    layout_sync();
+    ed_label(x, ct, n > 1 ? "Tap a page to show it, drag one to move it" : "Add a page for more apps");
+    for (int k = 0; k <= n && k < 8; k++) {
+        struct gfx_rect r = pn_thumb(k);
+        if (k == n) {                       /* the "+" */
+            gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, 14, t->button_bg);
+            gfx_fill_rect(VS, VX(r.x + r.w / 2 - 16), VY(r.y + r.h / 2 - 3), 32, 6, t->fg);
+            gfx_fill_rect(VS, VX(r.x + r.w / 2 - 3), VY(r.y + r.h / 2 - 16), 6, 32, t->fg);
+            continue;
+        }
+        if (k == thumb_k && thumb_moved)    /* held and moving: drawn at the finger, last */
+            continue;
+        draw_thumb(k, r, 0);
         char num[4] = { (char)('1' + k), 0, 0, 0 };
-        ed_chip(pn_page_chip(k), num, k == page, 0);
+        text_draw(VS, VX(r.x + (r.w - text_width(num, TEXT_SMALL)) / 2), VY(r.y + r.h + 8), num, TEXT_SMALL,
+                  k == page ? t->fg : pn_dim());
+        if (n > 1)
+            draw_badge(r.x + 8, r.y + 8, 15);
     }
-    const char *m = n > 1 && page_has_apps(page) ? "Move its apps first to remove a page" : "Drag an app to the screen's edge to put it on another page";
-    text_draw(VS, VX(PANEL_SIDE), VY(top + 96 + 2 * CHIP_H + 70), m, TEXT_SMALL, gfx_mix(t->fg, t->window_bg, 150));
+    if (thumb_k >= 0 && thumb_moved) {
+        struct gfx_rect r = { thumb_fx - THUMB_W / 2, thumb_fy - THUMB_H / 2, THUMB_W, THUMB_H };
+        draw_thumb(thumb_k, r, 1);
+    }
 }
 
 static void draw_panel(void)
@@ -3461,37 +3751,178 @@ static void draw_panel(void)
     if (top >= S()->h)
         return;
     const struct theme *t = T();
-    const struct home_clock *h = lockscreen_home_clock();
     gfx_shadow(VS, VX(0), VY(top), S()->w, S()->h - top + 64, 40, 28, 110);
     gfx_fill_round_rect(VS, VX(0), VY(top), S()->w, S()->h - top + 64, 40, t->window_bg);
-    if (panel_kind == 2) {
-        draw_apps_panel();
-        return;
-    }
-    if (panel_kind == 3) {
+    gfx_fill_round_rect(VS, VX(S()->w / 2 - 24), VY(top + 14), 48, 6, 3, gfx_mix(t->fg, t->window_bg, 90));
+    for (int i = 0; i < 3; i++)
+        ed_chip(pn_tab(i), cat_names[i], cat_of(panel_kind) == i, 0);
+    if (panel_kind == 2)
+        draw_widgets_panel();
+    else if (panel_kind == 3)
         draw_pages_panel();
-        return;
-    }
-    if (panel_kind == 4) {
+    else
         draw_style_panel();
-        return;
+}
+
+/* --- alignment lines for the clock ---------------------------------------------------------------
+ * While the clock is dragged, it snaps to lines within SNAP_PX: the page's middle both ways, the edges of the
+ * icons' area, the edges and middles of each icon and widget on the page, and an equal gap above and below.
+ * The lines that match are drawn across the card. Page coordinates. */
+#define GUIDES_MAX 8
+static int gx[GUIDES_MAX], ngx, gy[GUIDES_MAX], ngy;     /* lines showing: x of the vertical ones, y of the others */
+static int geq_top, geq_bot, geq_a, geq_b;               /* the equal gaps: [geq_top, geq_a] and [geq_b, geq_bot] */
+static int geq_on;
+
+static struct gfx_rect guides_area(void)                 /* everything the lines are drawn over, on screen */
+{
+    struct gfx_rect c = edit_card();
+    return (struct gfx_rect){ c.x - 4, c.y - 4, c.w + 8, c.h + 8 };
+}
+
+static void guides_clear(void)
+{
+    if (ngx || ngy || geq_on)
+        shell_damage(guides_area());
+    ngx = ngy = geq_on = 0;
+}
+
+/* The things on page 0 that lines come from (icons and widgets), page coordinates. */
+static int guide_boxes(struct gfx_rect *out, int max)
+{
+    int n = 0;
+    layout_sync();
+    for (int i = 0; i < builtin_app_count && n < max; i++)
+        if (home_has(i) && dock_slot(i) < 0 && grid_index(i) >= 0 && grid_index(i) / HOME_PER_PAGE == 0)
+            out[n++] = tile_icon_rect(i);
+    for (int w = 0; w < WG_COUNT && n < max; w++)
+        if (wg_cell[w] >= 0 && wg_cell[w] / HOME_PER_PAGE == 0)
+            out[n++] = wg_rect(w);
+    return n;
+}
+
+/* Snaps one axis: the clock's edges and middle (c + off[0..2]) against the lines; returns the shift, sets *line. */
+static int snap_axis(int c, const int *off, const int *lines, int nl, int *line)
+{
+    int best = SNAP_PX + 1, shift = 0;
+    *line = -1;
+    for (int k = 0; k < nl; k++)
+        for (int e = 0; e < 3; e++) {
+            int d = lines[k] - (c + off[e]);
+            if ((d < 0 ? -d : d) < best) {
+                best = d < 0 ? -d : d;
+                shift = d;
+                *line = lines[k];
+            }
+        }
+    if (best > SNAP_PX) {
+        *line = -1;
+        return 0;
     }
-    text_draw(VS, VX(PANEL_SIDE), VY(top + 20), "Clock", TEXT_HEADING, t->fg);
-    ed_chip(pn_reset(), "Reset", 0, 0);
-    ed_chip(pn_close(), "Close", 0, 0);
-    for (int i = 0; i < 7; i++)
-        ed_chip(pn_font(i), font_names[i], h->font == i, 0);
-    ed_chip(pn_date(), h->date ? "Date: on" : "Date: off", h->date, 0);
-    for (int i = 0; i < 4; i++)
-        ed_chip(pn_style(i), style_names[i], h->style == i, 0);
-    for (int k = 0; k < 3; k++) {
-        struct gfx_rect r = pn_slider(k);
-        int v = slider_value(k, h), kx = r.x + r.w * (v - slider_lo[k]) / (slider_hi[k] - slider_lo[k]);
-        text_draw(VS, VX(PANEL_SIDE), VY(pn_slider_y(k) + (70 - text_height(TEXT_BODY)) / 2), slider_names[k],
-                  TEXT_BODY, t->fg);
-        gfx_fill_round_rect(VS, VX(r.x), VY(r.y), r.w, r.h, r.h / 2, t->button_bg);
-        gfx_fill_round_rect(VS, VX(r.x), VY(r.y), kx - r.x + r.h / 2, r.h, r.h / 2, t->accent_bg);
-        gfx_fill_circle(VS, VX(kx), VY(r.y + r.h / 2), KNOB_R, ed_drag == D_SLIDER + k ? t->accent_bg : t->fg);
+    return shift;
+}
+
+/* The clock's middle (cx, cy), page px, moved onto the nearest lines; the matching lines are kept for drawing. */
+static void clock_snap(int *cx, int *cy)
+{
+    static struct gfx_rect boxes[APPS_MAX + WG_COUNT];
+    int nb = guide_boxes(boxes, APPS_MAX + WG_COUNT);
+    const struct theme *t = T();
+    int bx = clk_box_r.x, by = clk_box_r.y, bw = clk_box_r.w, bh = clk_box_r.h;
+    int ox = clk_mask_r.x + clk_mask_r.w / 2, oy = clk_mask_r.y + clk_mask_r.h / 2;  /* the middle now */
+    int offx[3] = { bx - ox, bx + bw / 2 - ox, bx + bw - ox }, offy[3] = { by - oy, by + bh / 2 - oy, by + bh - oy };
+    static int lx[3 * (APPS_MAX + WG_COUNT) + 4], ly[3 * (APPS_MAX + WG_COUNT) + 4];
+    int nlx = 0, nly = 0, gl = (S()->w - HOME_COLS * t->tile_w) / 2;
+    lx[nlx++] = S()->w / 2;
+    lx[nlx++] = gl + 20;
+    lx[nlx++] = S()->w - gl - 20;
+    ly[nly++] = S()->h / 2;
+    ly[nly++] = HOME_TOP;
+    for (int k = 0; k < nb; k++) {
+        struct gfx_rect b = boxes[k];
+        lx[nlx++] = b.x;
+        lx[nlx++] = b.x + b.w / 2;
+        lx[nlx++] = b.x + b.w;
+        ly[nly++] = b.y;
+        ly[nly++] = b.y + b.h / 2;
+        ly[nly++] = b.y + b.h;
+    }
+    int linex, liney;
+    int sx = snap_axis(*cx, offx, lx, nlx, &linex);
+    int sy = snap_axis(*cy, offy, ly, nly, &liney);
+    /* an equal gap above and below: the nearest thing above the clock and below it (the icons' area top too) */
+    int top = -1, bot = S()->h * 2, newy = *cy + sy;
+    for (int k = 0; k < nb; k++) {
+        struct gfx_rect b = boxes[k];
+        if (b.x + b.w < *cx + sx + offx[0] || b.x > *cx + sx + offx[2])
+            continue;                       /* not above or below it */
+        if (b.y + b.h <= newy + offy[0] && b.y + b.h > top)
+            top = b.y + b.h;
+        if (b.y >= newy + offy[2] && b.y < bot)
+            bot = b.y;
+    }
+    if (top < 0)
+        top = 56;                           /* the status bar's bottom */
+    if (bot > S()->h)
+        bot = -1;
+    int eq = 0;
+    if (bot > 0) {
+        int want = (top + bot) / 2 - (offy[0] + offy[2]) / 2;   /* the middle that leaves equal gaps */
+        int d = want - *cy;
+        if ((d < 0 ? -d : d) <= SNAP_PX && (liney < 0 || (d < 0 ? -d : d) < (sy < 0 ? -sy : sy))) {
+            sy = d;
+            liney = -1;
+            eq = 1;
+        }
+    }
+    int was = ngx + ngy * 8 + geq_on * 64 + (ngx ? gx[0] : 0) * 3 + (ngy ? gy[0] : 0) * 7;
+    guides_clear();
+    *cx += sx;
+    *cy += sy;
+    if (linex >= 0)
+        gx[ngx++] = linex;
+    if (liney >= 0)
+        gy[ngy++] = liney;
+    if (eq) {
+        geq_on = 1;
+        geq_top = top;
+        geq_a = *cy + offy[0];
+        geq_b = *cy + offy[2];
+        geq_bot = bot;
+    }
+    int now = ngx + ngy * 8 + geq_on * 64 + (ngx ? gx[0] : 0) * 3 + (ngy ? gy[0] : 0) * 7;
+    if (now != was && (ngx || ngy || geq_on))
+        machine_haptic(15);                 /* a light tick when it snaps (in Vibrate) */
+    if (ngx || ngy || geq_on)
+        shell_damage(guides_area());
+}
+
+static void draw_guides(void)
+{
+    if (!(ngx || ngy || geq_on) || edit_p() < 240)
+        return;
+    struct gfx_rect c = edit_card();
+    uint32_t col = T()->accent_bg;
+    for (int k = 0; k < ngx; k++) {
+        int sx, sy;
+        page_to_screen(gx[k], 0, &sx, &sy);
+        gfx_fill_rect(VS, VX(sx - 1), VY(c.y), 2, c.h, col);
+    }
+    for (int k = 0; k < ngy; k++) {
+        int sx, sy;
+        page_to_screen(0, gy[k], &sx, &sy);
+        gfx_fill_rect(VS, VX(c.x), VY(sy - 1), c.w, 2, col);
+    }
+    if (geq_on) {                           /* two short markers, one in each gap */
+        int cx = clk_box_r.x + clk_box_r.w / 2;
+        const int y0[2] = { geq_top, geq_b }, y1[2] = { geq_a, geq_bot };
+        for (int k = 0; k < 2; k++) {
+            int ax, ay, bx2, by2;
+            page_to_screen(cx, y0[k], &ax, &ay);
+            page_to_screen(cx, y1[k], &bx2, &by2);
+            gfx_fill_rect(VS, VX(ax - 1), VY(ay), 2, by2 - ay, col);
+            gfx_fill_rect(VS, VX(ax - 8), VY(ay), 16, 2, col);
+            gfx_fill_rect(VS, VX(ax - 8), VY(by2 - 2), 16, 2, col);
+        }
     }
 }
 
@@ -3536,11 +3967,11 @@ static void draw_edit(void)
     struct gfx_rect view = { V->ox, V->oy, V->s.w, V->s.h };
     struct gfx_rect vis = gfx_rect_intersect(card, view);
     int inside_card = vis.x == view.x && vis.y == view.y && vis.w == view.w && vis.h == view.h;
-    if (!inside_card) {                 /* the wiggle's frames are all inside it: no need to draw the rest */
+    if (!inside_card) {
         edit_surround(card, view);
         gfx_shadow(VS, VX(card.x), VY(card.y), card.w, card.h, 0, 26, (uint32_t)(130 * p / 256));
     }
-    int moving = edit_moving && edit_sp.x != edit_sp.t;
+    int moving = edit_moving && (edit_sp.x != edit_sp.t || panel_sp.x != panel_sp.t || ed_drag == D_SHEET);
     if (!cc_ok || cc_rect.w != card.w || cc_rect.h != card.h || cc_dyn != edit_dyn() || cc_fast != moving) {
         if (!pg_ok || cc_dyn != edit_dyn())
             edit_render_page();
@@ -3558,65 +3989,37 @@ static void draw_edit(void)
     if (!inside_card)
         gfx_rect_outline(VS, VX(card.x) - 1, VY(card.y) - 1, card.w + 2, card.h + 2,
                          gfx_mix(WHITE, 0, (uint32_t)(60 * p / 256)));
-    /* The icons, wiggling, at the card's scale (while one's being dragged, or sliding, they're in the card). */
-    int z = edit_zoom();
-    for (int i = 0; i < builtin_app_count && !edit_dyn(); i++) {
-        if (!home_has(i))
-            continue;
-        struct gfx_rect ir = tile_icon_rect(i);
-        if (ir.x + ir.w < 0 || ir.x > S()->w)       /* on another page */
-            continue;
-        int sx, sy, sz_w = ir.w * z / 256, sz_h = ir.h * z / 256;
-        page_to_screen(ir.x + ir.w / 2, ir.y + ir.h / 2, &sx, &sy);
-        struct gfx_rect box = { sx - sz_w / 2 - 6, sy - sz_h / 2 - 6, sz_w + 12, sz_h + 12 };
-        if (!visible(box))
-            continue;
-        if (fold_of[i] >= 0) {                      /* a folder: its plate, not wiggling */
-            draw_folder_icon(i, (struct gfx_rect){ sx - sz_w / 2, sy - sz_h / 2, sz_w, sz_h }, 0);
-            if (edit_on && p > 200) {
-                int bx, by;
-                page_to_screen(ir.x + 10, ir.y + 10, &bx, &by);
-                draw_badge(bx, by, BADGE_R * z / 256);
-            }
-            continue;
-        }
-        const struct icon *ic = icon_find(builtin_apps[i].icon);
-        int sn = edit_on ? wiggle_sn(i) : 0;
-        if (!ic) {
-            struct gfx_rect r = { sx - sz_w / 2, sy - sz_h / 2, sz_w, sz_h };
-            draw_icon(&builtin_apps[i], r, 255);
-            continue;
-        }
-        const uint32_t *sz = icon_shaped(ic, ir.w);
-        if (sz)
-            rot_icon(sz, ir.w, ir.h, sx, sy, sz_w, sz_h, sn);
-        else
-            rot_icon(ic->px, ic->w, ic->h, sx, sy, sz_w, sz_h, sn);
-        if (edit_on && p > 200) {
+    /* The minus badges, over the card's picture: they grow in once it has settled, and go before it zooms back. */
+    int z = edit_zoom(), br = BADGE_R * z / 256 * (badge_sp.x / 256) / 256;
+    if (br >= 3 && !edit_dyn()) {
+        for (int i = 0; i < builtin_app_count; i++) {
+            if (!home_has(i))
+                continue;
+            struct gfx_rect ir = tile_icon_rect(i);
+            if (ir.x + ir.w < 0 || ir.x > S()->w)       /* on another page */
+                continue;
             int bx, by;
             page_to_screen(ir.x + 10, ir.y + 10, &bx, &by);
-            draw_badge(bx, by, BADGE_R * z / 256);
+            if (visible((struct gfx_rect){ bx - br - 3, by - br - 3, 2 * br + 6, 2 * br + 6 }))
+                draw_badge(bx, by, br);
+        }
+        for (int w = 0; w < WG_COUNT; w++) {
+            if (wg_cell[w] < 0)
+                continue;
+            struct gfx_rect wr = wg_rect(w);
+            if (wr.x + wr.w < 0 || wr.x > S()->w)
+                continue;
+            int bx, by;
+            page_to_screen(wr.x + 18, wr.y + 18, &bx, &by);
+            draw_badge(bx, by, br);
         }
     }
-    for (int w = 0; w < WG_COUNT && !edit_dyn(); w++) {         /* a widget's minus */
-        if (wg_cell[w] < 0 || !edit_on || p <= 200)
-            continue;
-        struct gfx_rect wr = wg_rect(w);
-        if (wr.x + wr.w < 0 || wr.x > S()->w)
-            continue;
-        int bx, by;
-        page_to_screen(wr.x + 18, wr.y + 18, &bx, &by);
-        draw_badge(bx, by, BADGE_R * z / 256);
-    }
+    draw_guides();
     draw_handles();
     draw_wg_handles();
-    if (panel_sp.x < FX(PANEL_H) && p > 8) {
-        for (int i = 0; i < 5; i++) {
-            struct gfx_rect r = bar_chip(i);
-            if (visible(r))
-                ed_chip(r, bar_names[i], 0, 1);
-        }
-    }
+    draw_done();
+    if (sheet_q() < 256)
+        draw_strip();
     draw_panel();
 }
 
@@ -3689,18 +4092,34 @@ static void slider_to(int k, int x)
     home_clock_set(&h, 0);
 }
 
-static void edit_open_panel(int kind)   /* 0 closes it */
+static void edit_open_panel(int kind)   /* 0 lowers it */
 {
     edit_panel = kind;
     if (kind)
         panel_kind = kind;
+    if (kind == 1 || kind == 4)
+        style_sub = kind == 1;
     panel_sp.t = kind ? FX(PANEL_H) : 0;
+    reset_ask = 0;
     edit_moving = 1;
     last_edit_tick = uptime_ms();
     edit_sel = kind == 1;
     if (kind == 1)
         wg_sel = -1;
     edit_damage();
+}
+
+static void edit_switch_cat(int kind)   /* the sheet's content slides across to another category */
+{
+    if (edit_panel && kind == panel_kind)
+        return;
+    int a = cat_of(panel_kind), b = cat_of(kind);
+    int dir = b > a ? 1 : b < a ? -1 : kind == 1 ? 1 : -1;
+    if (edit_panel) {
+        cat_sp = (struct spring){ FX(dir * 160), 0, 0 };
+        kprintf("shell: home edit: %s\n", kind == 1 ? "Clock" : kind == 4 ? "Icons" : cat_names[b]);
+    }
+    edit_open_panel(kind);
 }
 
 /* A free cell on page pg, or 1000 (the first free one anywhere). */
@@ -3717,6 +4136,62 @@ static int free_cell_on_page(int pg)
             return c;
     }
     return 1000;
+}
+
+/* Page `from` moved to be page `to`; the others close up. */
+static void page_move(int from, int to)
+{
+    int n = home_pages(), order[8], map[8], m = 0, tmp[8];
+    if (from == to || from < 0 || to < 0 || from >= n || to >= n || n > 8)
+        return;
+    for (int k = 0; k < n; k++)
+        if (k != from)
+            tmp[m++] = k;
+    for (int k = 0, j = 0; k < n; k++)
+        order[k] = k == to ? from : tmp[j++];
+    for (int k = 0; k < n; k++)
+        map[order[k]] = k;
+    for (int i = 0; i < APPS_MAX; i++)
+        if (cell_of[i] >= 0 && cell_of[i] / HOME_PER_PAGE < n)
+            cell_of[i] = map[cell_of[i] / HOME_PER_PAGE] * HOME_PER_PAGE + cell_of[i] % HOME_PER_PAGE;
+    for (int w = 0; w < WG_COUNT; w++)
+        if (wg_cell[w] >= 0 && wg_cell[w] / HOME_PER_PAGE < n)
+            wg_cell[w] = map[wg_cell[w] / HOME_PER_PAGE] * HOME_PER_PAGE + wg_cell[w] % HOME_PER_PAGE;
+    int shown = page >= 0 && page < n ? map[page] : 0;
+    layout_rebuild();
+    layout_sync();
+    page = -1;
+    edit_turn(shown);
+    kprintf("shell: home pages: page %d moved to %d\n", from + 1, to + 1);
+    settings_save();
+    edit_damage();
+}
+
+static void page_remove(int k)
+{
+    int n = home_pages();
+    if (n < 2)
+        return;
+    if (page_has_apps(k)) {
+        show_toast("Move its apps first");
+        return;
+    }
+    for (int i = 0; i < APPS_MAX; i++)
+        if (cell_of[i] >= (k + 1) * HOME_PER_PAGE)
+            cell_of[i] -= HOME_PER_PAGE;
+    for (int w = 0; w < WG_COUNT; w++)
+        if (wg_cell[w] >= (k + 1) * HOME_PER_PAGE)
+            wg_cell[w] -= HOME_PER_PAGE;
+    home_pages_n = n - 1;
+    layout_rebuild();
+    layout_sync();
+    int np = page > k ? page - 1 : page;
+    np = np > n - 2 ? n - 2 : np;
+    page = -1;
+    edit_turn(np);
+    kprintf("shell: home pages: %d\n", home_pages());
+    settings_save();
+    edit_damage();
 }
 
 /* The home screen shown in edit mode is page p (the clock is on the first). */
@@ -4094,6 +4569,156 @@ static void layout_saved(const char *what, int app)
     settings_save();
 }
 
+/* A finger down on the sheet. */
+static void sheet_down(int x, int y)
+{
+    if (y < panel_top() + PN_HEAD - 16) {       /* the handle and the tabs: a tap switches, a drag moves the sheet */
+        ed_drag = D_SHEET;
+        sheet_y0 = y;
+        sheet_from = panel_sp.x;
+        sheet_moved = 0;
+        flick_start(&sheet_fl, y);
+        return;
+    }
+    struct home_clock h = *lockscreen_home_clock();
+    if (panel_kind != 3 && inside(pn_reset(), x, y)) {      /* Reset: a second tap does it */
+        if (reset_ask != panel_kind || uptime_ms() - reset_ask_ms > 3000) {
+            reset_ask = panel_kind;
+            reset_ask_ms = uptime_ms();
+            edit_sheet_damage();
+            return;
+        }
+        reset_ask = 0;
+        if (panel_kind == 2) {
+            layout_default();
+            layout_dirty = 1;
+            layout_sync();
+            memset(off_x, 0, sizeof(off_x));
+            memset(off_y, 0, sizeof(off_y));
+            kprintf("shell: home layout reset\n");
+            settings_save();
+            edit_damage();
+        } else if (panel_kind == 4) {
+            home_shape = 0;
+            home_icon_px = 112;
+            home_labels = 1;
+            style_changed(1);
+        } else {
+            h = (struct home_clock){ 1, 0, 0, 100, 100, 100, 500, -1, 1 };
+            home_clock_set(&h, 1);
+        }
+        edit_sheet_damage();
+        return;
+    }
+    if (reset_ask) {
+        reset_ask = 0;
+        edit_sheet_damage();
+    }
+    if (panel_kind == 2) {                      /* Widgets: tap one to add it to this page */
+        for (int k = 0; wg_missing(k) >= 0; k++)
+            if (inside(pn_wcard(k), x, y)) {
+                int w = wg_missing(k);
+                if (wg_add(w))
+                    wg_saved("added", w);
+                else
+                    show_toast("No room on the home screen for it");
+                edit_sheet_damage();
+                return;
+            }
+        layout_sync();
+        for (int k = 0; k < n_hid && k < 10; k++)
+            if (inside(pn_happ(k), x, y)) {
+                int id = hid_idx[k];
+                layout_place(id, W_GRID, free_cell_on_page(page));
+                layout_saved("added", id);
+                edit_sheet_damage();
+                return;
+            }
+        return;
+    }
+    if (panel_kind == 4 || panel_kind == 1) {
+        for (int i = 0; i < 2; i++)
+            if (inside(pn_sub(i), x, y)) {
+                if (style_sub != i)
+                    edit_switch_cat(i ? 1 : 4);
+                return;
+            }
+    }
+    if (panel_kind == 4) {                      /* Style: Icons */
+        for (int i = 0; i < 4; i++)
+            if (inside(pn_shape(i), x, y)) {
+                home_shape = i;
+                style_changed(1);
+                return;
+            }
+        if (y >= pn_size_y() && y < pn_size_y() + 64 && x >= pn_size_track().x - KNOB_R) {
+            ed_drag = D_SLIDER + 10;
+            slider_to(10, x);
+            return;
+        }
+        struct gfx_rect nr = pn_names();
+        if (y >= nr.y - 8 && y < nr.y + nr.h + 8) {
+            home_labels = !home_labels;
+            style_changed(1);
+        }
+        return;
+    }
+    if (panel_kind == 1) {                      /* Style: Clock */
+        for (int i = 0; i < 7; i++)
+            if (inside(pn_font(i), x, y)) {
+                h.font = i;
+                home_clock_set(&h, 1);
+                return;
+            }
+        if (inside(pn_font(7), x, y)) {
+            h.date = !h.date;
+            home_clock_set(&h, 1);
+            return;
+        }
+        for (int i = 0; i < 4; i++)
+            if (inside(pn_style(i), x, y)) {
+                h.style = i;
+                home_clock_set(&h, 1);
+                return;
+            }
+        for (int k = 0; k < 3; k++)
+            if (inside(pn_prop(k), x, y)) {
+                clock_prop = k;
+                edit_sheet_damage();
+                return;
+            }
+        if (y >= pn_slider_y(0) && y < pn_slider_y(0) + 68 && x >= pn_slider(0).x - KNOB_R) {
+            ed_drag = D_SLIDER + clock_prop;
+            slider_to(clock_prop, x);
+        }
+        return;
+    }
+    int n = home_pages();                       /* Pages */
+    for (int k = 0; k <= n && k < 8; k++) {
+        struct gfx_rect r = pn_thumb(k);
+        if (!inside((struct gfx_rect){ r.x - 6, r.y - 6, r.w + 12, r.h + 12 }, x, y))
+            continue;
+        if (k == n) {                           /* the "+" */
+            home_pages_n = n + 1;
+            edit_turn(n);
+            kprintf("shell: home pages: %d\n", home_pages());
+            settings_save();
+            edit_damage();
+            return;
+        }
+        if (n > 1 && (x - r.x - 8) * (x - r.x - 8) + (y - r.y - 8) * (y - r.y - 8) <= 28 * 28) {
+            page_remove(k);
+            return;
+        }
+        ed_drag = D_THUMB;                      /* a tap shows it; a drag moves it */
+        thumb_k = k;
+        thumb_moved = 0;
+        thumb_fx = x;
+        thumb_fy = y;
+        return;
+    }
+}
+
 static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)
 {
     if (hold_swallow) {
@@ -4107,138 +4732,28 @@ static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)
     struct home_clock h = *lockscreen_home_clock();
     if (down) {
         ed_drag = D_NONE;
-        if (panel_top() < S()->h && y >= panel_top() && panel_kind == 3) {      /* the Pages sheet */
-            if (inside(pn_close(), x, y)) {
-                edit_open_panel(0);
-            } else if (inside(pn_add_page(), x, y)) {
-                if (home_pages() < 8) {
-                    home_pages_n = home_pages() + 1;
-                    edit_turn(home_pages() - 1);
-                    kprintf("shell: home pages: %d\n", home_pages());
-                    settings_save();
-                    edit_damage();
-                }
-            } else if (inside(pn_remove_page(), x, y)) {
-                int n = home_pages();
-                if (n > 1 && !page_has_apps(page)) {
-                    for (int i = 0; i < APPS_MAX; i++)
-                        if (cell_of[i] >= (page + 1) * HOME_PER_PAGE)
-                            cell_of[i] -= HOME_PER_PAGE;
-                    for (int w = 0; w < WG_COUNT; w++)
-                        if (wg_cell[w] >= (page + 1) * HOME_PER_PAGE)
-                            wg_cell[w] -= HOME_PER_PAGE;
-                    home_pages_n = n - 1;
-                    layout_rebuild();
-                    layout_sync();
-                    int np = page > n - 2 ? n - 2 : page;
-                    page = -1;
-                    edit_turn(np);
-                    kprintf("shell: home pages: %d\n", home_pages());
-                    settings_save();
-                    edit_damage();
-                }
-            } else {
-                for (int k = 0; k < home_pages() && k < 8; k++)
-                    if (inside(pn_page_chip(k), x, y))
-                        edit_turn(k);
-            }
+        int p = edit_p();
+        if (p > 200 && inside(done_rect(), x, y)) {
+            edit_exit();
             return 1;
         }
-        if (panel_top() < S()->h && y >= panel_top() && panel_kind == 4) {      /* the Icons sheet */
-            if (inside(pn_close(), x, y)) {
-                edit_open_panel(0);
-            } else if (inside(pn_reset(), x, y)) {
-                home_shape = 0;
-                home_icon_px = 112;
-                home_labels = 1;
-                style_changed(1);
-            } else if (inside(pn_names(), x, y)) {
-                home_labels = !home_labels;
-                style_changed(1);
-            } else {
-                for (int i = 0; i < 4; i++)
-                    if (inside(pn_shape(i), x, y)) {
-                        home_shape = i;
-                        style_changed(1);
-                    }
-                if (y >= pn_size_y() && y < pn_size_y() + 70 && x >= pn_size_track().x - KNOB_R) {
-                    ed_drag = D_SLIDER + 10;
-                    slider_to(10, x);
-                }
-            }
+        if (panel_top() < S()->h && y >= panel_top()) {
+            sheet_down(x, y);
             return 1;
         }
-        if (panel_top() < S()->h && y >= panel_top() && panel_kind == 2) {      /* the Apps sheet */
-            if (inside(pn_close(), x, y)) {
-                edit_open_panel(0);
-            } else if (inside(pn_reset(), x, y)) {
-                layout_default();
-                layout_dirty = 1;
-                layout_sync();
-                memset(off_x, 0, sizeof(off_x));
-                memset(off_y, 0, sizeof(off_y));
-                kprintf("shell: home layout reset\n");
-                settings_save();
-                edit_damage();
-            } else {
-                int n = add_count();
-                for (int k = 0; k < n && k < 12; k++)
-                    if (inside(pn_app(k), x, y)) {
-                        int widget, id;
-                        add_item(k, &widget, &id);
-                        if (widget) {
-                            if (wg_add(id))
-                                wg_saved("added", id);
-                            else
-                                show_toast("No room on the home screen for it");
-                        } else {
-                            layout_place(id, W_GRID, free_cell_on_page(page));
-                            layout_saved("added", id);
-                        }
-                        break;
-                    }
-            }
+        if (edit_panel) {                       /* a touch above the sheet lowers it, and does nothing else */
+            edit_open_panel(0);
+            hold_swallow = 1;
             return 1;
         }
-        if (panel_top() < S()->h && y >= panel_top()) {         /* the popup */
-            if (inside(pn_close(), x, y)) {
-                edit_open_panel(0);
-            } else if (inside(pn_reset(), x, y)) {
-                h = (struct home_clock){ 1, 0, 0, 100, 100, 100, 500, -1, 1 };
-                home_clock_set(&h, 1);
-            } else {
-                for (int i = 0; i < 7; i++)
-                    if (inside(pn_font(i), x, y)) {
-                        h.font = i;
-                        home_clock_set(&h, 1);
-                    }
-                if (inside(pn_date(), x, y)) {
-                    h.date = !h.date;
-                    home_clock_set(&h, 1);
-                }
-                for (int i = 0; i < 4; i++)
-                    if (inside(pn_style(i), x, y)) {
-                        h.style = i;
-                        home_clock_set(&h, 1);
-                    }
-                for (int k = 0; k < 3; k++)
-                    if (y >= pn_slider_y(k) && y < pn_slider_y(k) + 70 && x >= pn_slider(k).x - KNOB_R) {
-                        ed_drag = D_SLIDER + k;
-                        slider_to(k, x);
-                    }
-            }
-            return 1;
-        }
-        if (!edit_panel && edit_p() > 200) {                    /* the bar */
-            for (int i = 0; i < 5; i++)
-                if (inside(bar_chip(i), x, y)) {
-                    if (i == 4)
-                        edit_exit();
-                    else
-                        edit_open_panel(i == 0 ? 1 : i == 1 ? 2 : i == 2 ? 4 : 3);     /* Clock, Apps, Icons, Pages */
+        if (p > 200)
+            for (int i = 0; i < 3; i++)
+                if (inside(strip_tile(i), x, y)) {
+                    cat_sp = (struct spring){ 0, 0, 0 };
+                    kprintf("shell: home edit: %s\n", cat_names[i]);
+                    edit_open_panel(kind_of_cat(i));
                     return 1;
                 }
-        }
         int hd = handle_at(x, y);
         int px, py;
         screen_to_page(x, y, &px, &py);
@@ -4373,6 +4888,32 @@ static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)
         }
         return 1;
     }
+    if (ed_drag == D_SHEET && held) {          /* the sheet follows the finger */
+        flick_track(&sheet_fl, y);
+        if (!sheet_moved && (y - sheet_y0 > 12 || sheet_y0 - y > 12))
+            sheet_moved = 1;
+        if (sheet_moved) {
+            int v = sheet_from - FX(y - sheet_y0);
+            v = v < 0 ? 0 : v > FX(PANEL_H + 30) ? FX(PANEL_H + 30) : v;
+            panel_sp.x = panel_sp.t = v;
+            panel_sp.v = 0;
+            edit_moving = 1;
+            last_edit_tick = uptime_ms();
+            cc_ok = 0;
+            damage_all();
+        }
+        return 1;
+    }
+    if (ed_drag == D_THUMB && held) {          /* a page's thumbnail follows the finger */
+        if (!thumb_moved && (x - thumb_fx > 16 || thumb_fx - x > 16 || y - thumb_fy > 16 || thumb_fy - y > 16))
+            thumb_moved = 1;
+        if (thumb_moved) {
+            thumb_fx = x;
+            thumb_fy = y;
+            edit_sheet_damage();
+        }
+        return 1;
+    }
     if (ed_drag != D_NONE && held) {
         int px, py;
         screen_to_page(x, y, &px, &py);
@@ -4449,10 +4990,10 @@ static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)
                     layout_place(ed_app, where, idx);
             }
         } else if (ed_drag == D_MOVE) {
-            int nx = (px + ed_grab_x) * 1000 / S()->w, ny = (py + ed_grab_y) * 1000 / S()->h;
+            int ncx = px + ed_grab_x, ncy = py + ed_grab_y;
+            clock_snap(&ncx, &ncy);             /* onto the alignment lines near it */
+            int nx = ncx * 1000 / S()->w, ny = ncy * 1000 / S()->h;
             h.x = nx < 0 ? 0 : nx > 1000 ? 1000 : nx;
-            if (h.x >= 500 - SNAP_PCT * 10 && h.x <= 500 + SNAP_PCT * 10)
-                h.x = 500;              /* the middle is easy to find */
             h.y = ny < 30 ? 30 : ny > 970 ? 970 : ny;
             home_clock_set(&h, 0);
         } else if (ed_drag == D_CORNER) {
@@ -4466,6 +5007,46 @@ static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)
             h.stretch = v < 100 ? 100 : v > 250 ? 250 : v;
             home_clock_set(&h, 0);
         }
+        return 1;
+    }
+    if (ed_drag == D_SHEET) {           /* let go of the sheet: a tap on a tab, or a flick decides */
+        ed_drag = D_NONE;
+        if (!sheet_moved) {
+            for (int i = 0; i < 3; i++)
+                if (inside(pn_tab(i), x, y))
+                    edit_switch_cat(kind_of_cat(i));
+            return 1;
+        }
+        int sp = flick_speed(&sheet_fl);
+        if (sp > 700 || (sp > -700 && panel_sp.x < FX(PANEL_H * 2 / 3))) {
+            edit_open_panel(0);
+        } else {
+            panel_sp.t = FX(PANEL_H);
+            edit_moving = 1;
+            last_edit_tick = uptime_ms();
+        }
+        panel_sp.v = -flick_kick(sp);
+        return 1;
+    }
+    if (ed_drag == D_THUMB) {           /* let go of a page: a tap shows it, a drag moves it */
+        int k = thumb_k;
+        ed_drag = D_NONE;
+        thumb_k = -1;
+        if (!thumb_moved) {
+            edit_turn(k);
+            edit_sheet_damage();
+            return 1;
+        }
+        thumb_moved = 0;
+        int to = -1;
+        for (int j = 0; j < home_pages(); j++) {
+            struct gfx_rect r = pn_thumb(j);
+            if (inside((struct gfx_rect){ r.x - 24, r.y - 24, r.w + 48, r.h + 48 }, x, y))
+                to = j;
+        }
+        if (to >= 0 && to != k)
+            page_move(k, to);
+        edit_sheet_damage();
         return 1;
     }
     if (ed_drag == D_ICON) {            /* let go: it settles into its place */
@@ -4526,6 +5107,7 @@ static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)
     }
     if (ed_drag != D_NONE) {            /* let go: keep it */
         ed_drag = D_NONE;
+        guides_clear();
         home_clock_set(&h, 1);
         return 1;
     }
@@ -4566,34 +5148,47 @@ static void edit_tick(void)
         edit_panel = 0;
         edit_sp.x = edit_sp.t = 0;
         panel_sp.x = panel_sp.t = 0;
+        badge_sp = (struct spring){ 0, 0, 0 };
+        cat_sp = (struct spring){ 0, 0, 0 };
         edit_moving = 0;
         edit_damage();
+    }
+    if (reset_ask && now - reset_ask_ms > 3000) {      /* Reset asked once, not again: it goes back */
+        reset_ask = 0;
+        edit_sheet_damage();
     }
     if (edit_moving) {
         uint32_t steps = (now - last_edit_tick) / TICK_MS;
         if (steps) {
             last_edit_tick = now;
-            if (edit_on && edit_sp.t == 0 && now - edit_start_ms >= EDIT_ZOOM_DELAY_MS)
-                edit_sp.t = FX(256);
-            int a = 1, b = 1, was_x = edit_sp.x, was_top = panel_top();
+            if (edit_on && edit_p() >= 250 && !badge_sp.t)
+                badge_sp.t = FX(256);           /* the card has settled: the badges grow in */
+            if (!edit_on && edit_sp.t && badge_sp.x <= FX(40))
+                edit_sp.t = 0;                  /* the badges have gone: the zoom goes back in */
+            int a = 0, b = 0, c = 0, d = 0, was_p = edit_p(), was_q = sheet_q(), was_top = panel_top();
+            int was_b = badge_sp.x, was_c = cat_sp.x;
             struct gfx_rect was_card = edit_card();
             for (uint32_t s = 0; s < (steps > 4 ? 4 : steps); s++) {
-                if (!(edit_on && now - edit_start_ms < EDIT_ZOOM_DELAY_MS))
-                    a = spring_step(&edit_sp, 30, 150);
-                b = spring_step(&panel_sp, 36, 150);
+                a |= spring_step(&edit_sp, 30, 150);
+                if (ed_drag != D_SHEET)
+                    b |= spring_step(&panel_sp, 36, 150);
+                c |= spring_step(&badge_sp, 42, 105);
+                d |= spring_step(&cat_sp, 44, 160);
             }
-            edit_moving = a || b || (edit_on && now - edit_start_ms < EDIT_ZOOM_DELAY_MS);
-            if (edit_sp.x != was_x) {   /* the zoom moved: the card is scaled again from the page, drawn once */
-                cc_ok = 0;
-                struct gfx_rect u = gfx_rect_union(was_card, edit_card());
-                shell_damage((struct gfx_rect){ u.x - 30, u.y - 30, u.w + 60, u.h + 60 });
-                if (edit_p() >= 256 || edit_p() == 0)
-                    shell_damage((struct gfx_rect){ 0, 0, S()->w, S()->h });
-            }
-            if (panel_top() != was_top) {                       /* the sheet slid: only its strip */
+            edit_moving = a || b || c || d || (!edit_on && edit_sp.t) || (edit_on && !badge_sp.t) || ed_drag == D_SHEET;
+            struct gfx_rect nc = edit_card();
+            if (nc.x != was_card.x || nc.y != was_card.y || nc.w != was_card.w || nc.h != was_card.h ||
+                edit_p() != was_p || sheet_q() != was_q) {
+                cc_ok = 0;                      /* the card moved or changed size: scaled again, the whole screen */
+                damage_all();
+            } else if (panel_top() != was_top) {                /* only the sheet slid: its strip */
                 int top = (panel_top() < was_top ? panel_top() : was_top) - 40;
                 shell_damage((struct gfx_rect){ 0, top, S()->w, S()->h - top });
             }
+            if (badge_sp.x != was_b)
+                shell_damage(guides_area());
+            if (cat_sp.x != was_c)
+                edit_sheet_damage();
             if (!edit_moving && cc_fast) {                      /* it has stopped: the smooth picture */
                 cc_ok = 0;
                 damage_all();
@@ -4639,11 +5234,6 @@ static void edit_tick(void)
     }
     if (edit_on && !pg_ok && edit_p() == 0 && now - edit_start_ms > 120)
         edit_render_page();             /* ready before the zoom starts */
-    if (edit_on && now - last_wiggle >= EDIT_FRAME_MS) {        /* the wiggle: a frame at a time */
-        last_wiggle = now;
-        if (!edit_dyn())
-            edit_frame();
-    }
     if (edit_on || edit_moving)
         shell_flush();
 }
@@ -7784,6 +8374,11 @@ static int phone_key(const struct key_event *k)
         struct wm_window *w = wm_top_visible();
         if (menu_open) {
             menu_set(0);
+        } else if (edit_on) {
+            if (edit_panel)
+                edit_open_panel(0);
+            else
+                edit_exit();
         } else if (sw_open) {
             sw_set(0);
         } else if (qs_shown()) {
@@ -8011,7 +8606,7 @@ void desktop_tick(void)
 int desktop_busy(void)
 {
     /* A key held: its long press (or repeat) is timed, so no sleeping. */
-    return panic_on || hold_since || fold_hold_ms || edit_on || edit_moving || dock_moving || hide_at || pager_moving || qs_moving || vol_key || power_down_ms || home_down_ms || drw_moving ||
+    return panic_on || hold_since || fold_hold_ms || (edit_on && (ed_drag != D_NONE || merge_target >= 0 || reset_ask)) || edit_moving || dock_moving || hide_at || pager_moving || qs_moving || vol_key || power_down_ms || home_down_ms || drw_moving ||
            fx_moving || fold_moving || shot_on || osk_moving();
 }
 

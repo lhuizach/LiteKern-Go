@@ -853,12 +853,15 @@ check "notifications: posted, in the pulled-down panel, a tap opens the app; the
     '^shell: quick settings \(Home held\)$' \
     '!crashed|PANIC'
 
-# Home edit mode: hold the home screen (wiggle, then zoom out), the Clock popup, a style, drag the
-# clock, Done. The home clock's choices are kept in settings.txt.
-path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 103 1200; click; add sleep:1.2
-go 605 1004; click; add sleep:0.5
-go 360 270; add sleep:0.1 press:1 sleep:0.2; go 300 330; add sleep:0.2 release sleep:0.4
-go 630 783; click; add sleep:0.8; go 615 1200; click; add sleep:1.5
+# Home edit mode (the plan: docs/HOME-EDIT-PLAN.md): hold the home screen (it zooms out to a card), Style, its
+# Clock half, a style (Glass), a touch on the card lowers the sheet, drag the clock, Done (top right). The home
+# clock's choices are kept in settings.txt. The card is 69% from y 140; the categories' tiles sit at y 1122
+# (Widgets x 160, Style 360, Pages 560); a sheet's tabs at y 783 (x 140, 360, 578).
+path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 360 1122; click; add sleep:1.2
+go 250 851; click; add sleep:0.8; go 605 1142; click; add sleep:0.5
+go 360 400; click; add sleep:1.0
+go 360 298; add sleep:0.1 press:1 sleep:0.2; go 300 358; add sleep:0.2 release sleep:0.4
+go 621 96; click; add sleep:1.5
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "home edit: hold, the Clock popup, a style, a drag, Done" \
     '^shell: home edit$' \
@@ -867,26 +870,29 @@ check "home edit: hold, the Clock popup, a style, a drag, Done" \
     '!crashed|PANIC'
 
 # Home edit mode: an app taken off the home screen with its minus, kept across a restart.
-path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 146 640; click; add sleep:0.8; go 615 1200; click; add sleep:1.2
+path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 153 399; click; add sleep:0.8; go 621 96; click; add sleep:1.2
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "home edit: an app's minus takes it off the home screen"     '^shell: home layout: removed '     '^shell: home edit done'     '!crashed|PANIC'
 run $SHELL_BIN build-linux/test/disk.img "sleep:1"
 check "the home screen's layout is kept across a restart"     '^home: [0-9]+ on the grid, [0-9]+ in the dock, [1-9][0-9]* off the home screen$'     '!crashed|PANIC'
 
 # Home edit: the Icons sheet (a shape, no app names), a page added; kept across a restart.
-path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 359 1196; click; add sleep:1.2
-go 441 864; click; add sleep:0.6; go 201 1034; click; add sleep:0.6; go 630 783; click; add sleep:1
-go 495 1196; click; add sleep:1.2; go 186 864; click; add sleep:0.8
+path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 360 1122; click; add sleep:1.2
+go 442 966; click; add sleep:0.6; go 638 1157; click; add sleep:0.6; go 578 783; click; add sleep:1
+go 303 958; click; add sleep:0.8; go 621 96; click; add sleep:1.2
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "home edit: icon shape and app names, a page added"     '^shell: home icons: shape 2, size 112, names off$'     '^shell: home pages: 3$'     '!crashed|PANIC'
 run $SHELL_BIN build-linux/test/disk.img "sleep:1"
 check "the icons' shape, the app names and the pages are kept across a restart"     '^home: style shape 2, size 112, names 0, pages 3$'     '!crashed|PANIC'
 
-# Home edit: a widget (Date) added from the Add sheet, kept across a restart.
-path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 223 1196; click; add sleep:1.2
-go 117 870; click; add sleep:0.8; go 630 783; click; add sleep:0.8; go 631 1196; click; add sleep:1.2
+# Home edit: a widget (Date) added from the Widgets sheet, kept across a restart. Pages first, to show the empty
+# third page (added by the test before): the widget goes to the shown page's first free cell, so it is at cell 0
+# there, with room to grow (the test after this one).
+path; go 360 200; add press:1 sleep:2.6 release sleep:0.3; go 560 1122; click; add sleep:1.2
+go 303 958; click; add sleep:0.8; go 140 783; click; add sleep:0.8
+go 96 928; click; add sleep:0.8; go 621 96; click; add sleep:1.2
 run $SHELL_BIN build-linux/test/disk.img "$P"
-check "home edit: a widget is added from the Add sheet" \
+check "home edit: a widget is added from the Widgets sheet" \
     '^shell: home widget: added Date$' \
     '^shell: home edit done' \
     '!crashed|PANIC'
@@ -895,12 +901,13 @@ check "the widget is kept across a restart" \
     '^home: 1 widgets$' \
     '!crashed|PANIC'
 
-# Home edit: the widget (Date, kept from the test before) selected and made wider by the dot on its right side.
-# The first page has no two free cells side by side (LiteSuite took one), so it's on the second: swipe there.
-path; go 600 560; add sleep:0.2 press:1 sleep:0.1; go 450 560; add sleep:0.05; go 300 560; add sleep:0.05; go 150 560; add sleep:0.1 release sleep:1.2
+# Home edit: the widget (Date, kept from the test before, at cell 0 of the third page) selected and made wider by
+# the dot on its right side: swipe to that page twice, hold, tap the widget, drag the dot one cell to the right.
+path
+for _ in 1 2; do go 600 560; add sleep:0.2 press:1 sleep:0.1; go 450 560; add sleep:0.05; go 300 560; add sleep:0.05; go 150 560; add sleep:0.1 release sleep:1.2; done
 go 360 200; add press:1 sleep:2.6 release sleep:0.3
-go 300 423; click; add sleep:0.5
-go 473 423; add sleep:0.2 press:1 sleep:0.2; go 519 423; add sleep:0.1; go 589 423; add sleep:0.3 release sleep:0.8
+go 244 445; click; add sleep:0.5
+go 354 445; add sleep:0.2 press:1 sleep:0.2; go 400 445; add sleep:0.1; go 469 445; add sleep:0.3 release sleep:0.8
 run $SHELL_BIN build-linux/test/disk.img "$P"
 check "home edit: a widget is selected and a dot on its frame makes it wider" \
     '^shell: home widget: Date is 3x1$' \
