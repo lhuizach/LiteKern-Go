@@ -273,3 +273,9 @@ Built and tried on the PC only (strict build, a made-up camera); not on the phon
 
 - Written to the phone's system with the owner's yes: the charging picture (`kernel/chargeanim.c`) and the new About Phone page ("LiteKern Go 12"; its big figures come from `tools/make-about-digits.py`). The image's sha256 starts c0d83956; the one before is `~/lkx-phone/backup/initramfs-2026-12-17-before-charge-picture`. Not yet confirmed after a restart; the full test suite was not rerun.
 - The product film for the brother: `docs/PRODUCT-VIDEO-PROMPT.md`, `tools/film/` (real screenshots, and frames to a Gallery video; the packed video has not been played in Gallery yet).
+
+## Work of 18 Dec 2026 (the product film)
+
+- The welcome film is made (`docs/PRODUCT-FILM.md`: what's in it, what's real, how to rebuild it). 15.0 s, 128 BPM, cuts on the beat, Figtree, original synthesized music. Real Go screens and real Go motion from the PC build (`tools/film/shoot.py`: unlock, paging, control centre, folder, app-open zoom, games), a mockup phone around them (`tools/film/render.py`, Pillow only), demo pictures and songs made by `tools/film/make_demo.py`. Traffic Racer's road is a real `lkx-gld` frame (`tools/film/gld-road.png`). R3lay isn't shown. Ends "LiteKern Go 12", then "Made for you." / "by your brother".
+- PC-only hooks added for it: headless `nopointer`, `timescale:X`, `rec:DIR`/`recstop`; `LKX_FAKE_CLOCK`; `LKX_FAKE_CAMERA=FILE.ppm`.
+- Outputs (not in git): `build/film/go-film-preview.avi` (720x1280, 30 fps), `build/film/lkx-film.avi` (the phone's: 540x960, 24 fps, 16 kHz mono, 13.6 MB). It plays through in the PC setup (`film: showed 360 of 360 pictures in 15010 ms`). Not on the phone yet: `tools/film/push-film.sh` copies it to `/extras/lkx-film.avi` (needs the phone's address); how fast the phone decodes it is unmeasured.
