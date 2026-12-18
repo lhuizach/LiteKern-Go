@@ -81,6 +81,10 @@ int settings_write_file(const char *name, const void *data, uint32_t len);
  * home folder ("/" without accounts), made if missing. 0 or an error. */
 int settings_save_screenshot(const char *name, const void *data, uint32_t len);
 int settings_read_file(const char *name, void *buf, uint32_t len);
+
+/* Handing the phone over (platform/handover.c): everything on the settings disk is deleted (the settings, the
+ * accounts and PIN, Wi-Fi, family controls, every file). The number of things deleted at the top, or an error. */
+int settings_erase_all(void);
 /* The same in LiteKern/family, the family controls' own folder (made on a write). No app may reach
  * it: settings_private says 1 for it whoever is logged in, with or without accounts. */
 int settings_family_write(const char *name, const void *data, uint32_t len);

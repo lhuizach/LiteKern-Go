@@ -461,6 +461,7 @@ int main(int argc, char **argv)
 #endif
 
     storage_init();
+    handover_reset();                       /* before anything is read from the disk it may empty */
     users_load();
     settings_load();
     machine_init();

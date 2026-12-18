@@ -78,6 +78,9 @@ int plat_screenshot(const char *path);
 int plat_ready(void);
 /* The PC's slow motion: the shell's clock runs at s of real time (1: normal). */
 void plat_time_scale(double s);
+/* The reset for handing the phone over, if /extras/lkx-reset asks for it (platform/handover.c). Call before
+ * anything is loaded from the data disk. */
+void handover_reset(void);
 /* Sleep up to `ms` (0: just look), waking for input, the apps, or the
  * backend's next turn; then hand over the input. */
 void plat_wait(int ms);

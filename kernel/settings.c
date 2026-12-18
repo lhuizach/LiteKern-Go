@@ -688,3 +688,41 @@ int settings_locked(const char *path)
         q++;
     return same_n(p, n, FOLDER) && !*q;
 }
+
+/* --- handing the phone over (platform/handover.c) ------------------------------------------------ */
+
+#define ERASE_BATCH 32
+
+struct erase_list {
+    struct fat_entry e[ERASE_BATCH];
+    int n;
+};
+
+static int erase_collect(void *ctx, const struct fat_entry *e)
+{
+    struct erase_list *l = ctx;
+    l->e[l->n++] = *e;
+    return l->n == ERASE_BATCH;
+}
+
+int settings_erase_all(void)
+{
+    static struct erase_list list;
+    struct erase_list *l = &list;
+    struct fat_volume *v = boot_volume();
+    int gone = 0, err = 0;
+    if (!v)
+        return -ENODEV;
+    for (;;) {                              /* listed in batches: a folder can't be changed while it's walked */
+        l->n = 0;
+        err = fat_list(v, fat_root(v), erase_collect, l);
+        if (err < 0 || !l->n)
+            break;
+        for (int i = 0; i < l->n && err >= 0; i++)
+            if ((err = fat_delete(v, &l->e[i])) == 0)
+                gone++;
+        if (err < 0)
+            break;
+    }
+    return err < 0 ? err : gone;
+}
