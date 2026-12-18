@@ -84,7 +84,7 @@ Status key: **Done** (on the phone, owner confirmed), **On phone** (in the image
 
 | Feature | Status | What we're doing next |
 |---|---|---|
-| Home edit mode redo (categories, Done at the top right, smooth zoom) | Planned (18 Dec) | Plan and open decisions in `docs/HOME-EDIT-PLAN.md`. |
+| Home edit mode redo (categories, Done at the top right, smooth zoom) | Planned (18 Dec) | Plan in `docs/HOME-EDIT-PLAN.md`; decisions made 18 Dec (three categories, no wiggle, clock alignment lines). |
 | Icon packs (Default, Aero, Garage, Minimal, Arcade) | Planned (18 Dec) | Plan and open decisions in `docs/ICON-PACKS-PLAN.md`. |
 | Folders, apps menu | Done (owner, 19 Nov) | Folder rename is not built. Full suite rerun 30 Nov: all 62 pass. |
 | Drive over USB (MTP "Phone" folder) | Done (owner, 27 Nov) | Unverified: speed and how long the screen pauses during large copies. |

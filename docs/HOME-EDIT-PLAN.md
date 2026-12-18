@@ -21,8 +21,9 @@ closes. Planning only; nothing is built. Goes with the icon packs
 ## The new layout
 
 **Opening:** hold an empty spot or an icon (as now). The page shrinks into a
-card in one smooth movement, the wallpaper around it frosts, and the icons
-start to wiggle once it settles.
+card in one smooth movement and the wallpaper around it frosts. No wiggle
+(owner, 18 Dec): once the card settles, each removable icon and widget gets a
+small round minus badge that fades in. Pinching does not open edit mode.
 
 **Top:** a **Done** pill at the top right (the accent colour, so it stands
 out), and the page's name or dots at the top left. Back does the same as Done.
@@ -30,13 +31,12 @@ out), and the page's name or dots at the top left. Back does the same as Done.
 **Middle:** the card (the page, smaller). Drag icons and widgets as now. Swipe
 the card sideways to change page; the next page's card peeks at the edges.
 
-**Bottom: a category strip**, four round tiles with an icon and a short name:
+**Bottom: a category strip**, three round tiles with an icon and a short name:
 
 | Category | Inside |
 |---|---|
 | **Widgets** | A row of real previews (Date, Battery, Clock, Music, Weather) at their real look. Tap one to add it to the page, or drag it straight onto the card. Apps that aren't on the home screen sit below. |
-| **Style** | Icon pack (a carousel, each pack showing four of its icons), shape (four small pictures of an icon in each shape, not words), size (a slider, the card updates live), app names (a switch). |
-| **Clock** | The home clock: a row of previews of each font and style on the real wallpaper, the sliders (opacity, stretch, size), a date switch. |
+| **Style** | Two parts, Icons and Clock, as a small two-way switch at the top of the sheet. Icons: icon pack (a carousel, each pack showing four of its icons), shape (four small pictures of an icon in each shape, not words), size (a slider, the card updates live), app names (a switch). Clock: a row of previews of each font and style on the real wallpaper, the sliders (opacity, stretch, size), a date switch. |
 | **Pages** | Thumbnails of every page side by side: drag to reorder, a minus to remove one (not the only page, nor one with apps on it without asking), a "+" thumbnail at the end to add one. |
 
 Tapping a category raises a short sheet (about 40% of the screen) and the card
@@ -44,6 +44,21 @@ slides up and shrinks a little, so the page stays in sight above it and every
 change shows on it at once. Tap the category again, swipe the sheet down or
 tap the card to lower it. Switching categories with the sheet up slides the
 content sideways (like the app kit's page turns); the sheet doesn't jump.
+
+**Moving the clock: alignment lines** (owner, 18 Dec). While the clock is
+dragged on the card, thin accent-coloured lines appear when it lines up, and it
+snaps to them within about 12 px (in page pixels; a slow drag past the line
+lets it go):
+- the page's vertical centre line and horizontal centre line;
+- the left, right, top and bottom edges of the grid's area (the usual margins);
+- the edges and centre lines of each widget and app icon on the page (its
+  left, right, top, bottom, and middle in each direction);
+- equal spacing: when the gap to the thing above equals the gap to the thing
+  below (or left and right), two short markers show the matching gaps.
+
+Only the lines that match show, each drawn across the card while it matches;
+a light tick (the key buzz, if Vibrate is on) when it snaps. The same lines
+are planned for moving and resizing widgets later, not in this round.
 
 **Reset** moves to a small quiet "Reset" text at the bottom of each sheet,
 asking "Reset the clock?" before it acts. No Close chips: the sheet closes by
@@ -61,6 +76,10 @@ a swipe or a tap outside.
   is done once, when the card settles. Same trick as the control centre.
 - **Sheet:** follows the finger when dragged, a flick decides (`struct flick`),
   springs with a little give; the card moves with it on the same spring.
+- **Badges:** the minus badges fade and scale in once the card settles, and
+  out when Done is pressed, before the zoom back in.
+- **Alignment lines:** fade in over about 80 ms when they match, out when
+  they stop matching; the snap is a short spring, not a jump.
 - **Category switch:** content slides 140 px with a fade, under 250 ms.
 - **Adding a widget:** it flies from the sheet into its spot on the card.
 - **Removing a page:** its thumbnail shrinks away and the others close up.
@@ -72,20 +91,22 @@ a swipe or a tap outside.
 
 1. The zoom: one spring, the kept picture, wiggle after, exact landing. Check
    frame recordings on the PC (headless `rec:`), then the log on the phone.
-2. The top bar (Done) and the category strip, with the sheet and the card
+2. Minus badges instead of the wiggle.
+3. The top bar (Done) and the category strip, with the sheet and the card
    moving together. Old sheets' contents moved in as they are.
-3. Each category redone with pictures: Style (with a stand-in icon pack
-   until the packs exist), Widgets (previews, drag in), Clock, Pages
+4. Each category redone with pictures: Widgets (previews, drag in), Style
+   (Icons with a stand-in pack until the packs exist, and Clock), Pages
    (thumbnails, reorder).
-4. Reset prompts, Back, the little animations (fly in, shrink away).
-5. Tests: the tap positions in `tests/linux/test-linux.sh` for edit mode move;
+5. Alignment lines and snapping for the clock (a headless test drags it near
+   the centre and checks where it lands).
+6. Reset prompts, Back, the little animations (fly in, shrink away).
+7. Tests: the tap positions in `tests/linux/test-linux.sh` for edit mode move;
    the two home-widget checks that fail today get fixed on the way.
-6. Build the system and write it to the phone (owner's yes, backup first).
+8. Build the system and write it to the phone (owner's yes, backup first).
 
-## Open decisions
+## Decided (owner, 18 Dec 2026)
 
-- The four category names and order (Widgets, Style, Clock, Pages)?
-- Keep the wiggle, or a calmer look (icons with a small minus badge and no
-  wiggle)?
-- Also open edit mode by pinching in on the home screen?
-- Should the clock settings move into Style instead of their own category?
+- Categories: Widgets, Style, Pages (the clock folds into Style, so three).
+- No wiggle: minus badges instead.
+- No pinch to open edit mode.
+- Alignment lines and snapping when moving the clock.
