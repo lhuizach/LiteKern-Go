@@ -99,6 +99,12 @@ static uint32_t copy_out_with_overlay(struct gfx_rect r)
 }
 
 static int held;
+static void (*presented)(void);
+
+void screen_on_present(void (*fn)(void))
+{
+    presented = fn;
+}
 
 void screen_hold(int on)
 {
@@ -132,6 +138,8 @@ uint32_t screen_present(void)
         pixels += copy_out((struct gfx_rect){ o.x + o.w, o.y, r.x + r.w - (o.x + o.w), o.h });
     }
     ndamage = 0;
+    if (presented && pixels)
+        presented();
     return pixels;
 }
 

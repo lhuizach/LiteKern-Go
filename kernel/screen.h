@@ -34,6 +34,9 @@ void screen_damage_all(void);
  * number of pixels copied. */
 uint32_t screen_present(void);
 
+/* Called after each screen_present() that showed something (the PC's frame recorder, platform/headless.c). */
+void screen_on_present(void (*fn)(void));
+
 /* LiteKern Go: while held, screen_present() shows nothing and keeps the
  * damage (a screen is drawn, unseen, to fade into: kernel/splash.c). */
 void screen_hold(int on);

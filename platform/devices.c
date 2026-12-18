@@ -24,6 +24,7 @@
 #include "defaults.h"
 
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <linux/fs.h>
@@ -326,6 +327,20 @@ uint16_t plat_evdev_key(unsigned code)
 
 static uint32_t wake_hz;
 
+/* LKX_FAKE_CLOCK="YYYY-MM-DD HH:MM" (the PC only): the clock stands still there, so every screenshot of the
+ * product film (tools/film/shoot.py) shows the same time. */
+static int fake_clock(struct tm *tm)
+{
+    const char *s = getenv("LKX_FAKE_CLOCK");
+    int y, mo, d, h, mi;
+    if (!s || sscanf(s, "%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi) != 5)
+        return 0;
+    *tm = (struct tm){ .tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = d, .tm_hour = h, .tm_min = mi, .tm_isdst = -1 };
+    time_t t = mktime(tm);
+    localtime_r(&t, tm);                    /* the weekday */
+    return 1;
+}
+
 static int rtc_read(device_t *dev, void *buf, size_t len)
 {
     (void)dev;
@@ -333,7 +348,8 @@ static int rtc_read(device_t *dev, void *buf, size_t len)
         return -EINVAL;
     time_t now = time(0);
     struct tm tm;
-    localtime_r(&now, &tm);
+    if (!fake_clock(&tm))
+        localtime_r(&now, &tm);
     *(struct rtc_time *)buf = (struct rtc_time){ (uint16_t)(tm.tm_year + 1900), (uint8_t)(tm.tm_mon + 1),
                                                  (uint8_t)tm.tm_mday, (uint8_t)tm.tm_hour,
                                                  (uint8_t)tm.tm_min, (uint8_t)tm.tm_sec,

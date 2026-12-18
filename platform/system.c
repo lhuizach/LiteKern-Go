@@ -145,8 +145,27 @@ uint32_t tsc_mhz(void)
     return mhz;
 }
 
+/* The PC's slow motion (platform/headless.c "timescale:"): the shell's clock runs at `scale` of real time,
+ * so its animations can be recorded frame by frame. 1 everywhere else. */
+static double scale = 1;
+static uint64_t scale_real, scale_virt;     /* scale_real 0: never changed */
+
+void plat_time_scale(double s)
+{
+    uint64_t now = now_ns();
+    if (!scale_real)
+        scale_real = start_ns;
+    scale_virt += (uint64_t)((double)(now - scale_real) * scale);
+    scale_real = now;
+    scale = s > 0 ? s : 1;
+}
+
 uint32_t uptime_ms(void)
 {
+    if (scale_real) {
+        uint64_t now = now_ns();
+        return (uint32_t)((scale_virt + (uint64_t)((double)(now - scale_real) * scale)) / 1000000u);
+    }
     return (uint32_t)((now_ns() - start_ns) / 1000000u);
 }
 

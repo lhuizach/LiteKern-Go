@@ -8,12 +8,19 @@
  *   NAME, MOD-NAME  a key, QEMU's names: a, 1, ret, esc, backspace, spc,
  *                shift-a, ctrl-c, meta_l-l, alt_r-0, up, f5 ...
  *   shot:FILE    a PNG of the screen         quit   exit
+ *   nopointer    hide the mouse pointer for good (screenshots look like the phone's)
+ *   timescale:X  the shell's clock runs at X of real time (0.25: four times slower), for recording
+ *   rec:DIR      every frame shown from now on goes to DIR/<uptime ms>.bgra (720x1280x4, raw)
+ *   recstop      stop recording           (tools/film/shoot.py uses these for the product film)
  *
  * The script starts once the desktop is ready (plat_ready()). */
 #include "platform/platform.h"
+#include "kernel/cursor.h"
 #include "kernel/input.h"
 #include "kernel/printk.h"
+#include "kernel/screen.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "kernel/timing.h"
@@ -23,6 +30,21 @@ static uint32_t next_ms;        /* uptime when the next step may run */
 static uint32_t gap_ms = 150;
 static int sw, sh, x, y;
 static uint8_t buttons;
+static char rec_dir[256];
+
+/* The frame recorder: the whole screen after each present, named by the shell's clock. */
+static void record(void)
+{
+    int w, h;
+    const uint32_t *px = plat_framebuffer(&w, &h);
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%08u.bgra", rec_dir, (unsigned)uptime_ms());
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return;
+    fwrite(px, 4, (size_t)w * (size_t)h, f);
+    fclose(f);
+}
 
 void headless_script(const char *s)
 {
@@ -128,6 +150,17 @@ static uint32_t step(const char *tok)
             plat_key(k, down);
         else
             kprintf("headless: unknown key \"%s\"\n", name);
+    } else if (!strcmp(tok, "nopointer")) {         /* screenshots without the mouse pointer, as on the phone */
+        cursor_hide();
+        screen_present();                           /* the screen now, without it */
+    } else if (!strncmp(tok, "timescale:", 10)) {
+        plat_time_scale(atof(tok + 10));
+    } else if (!strncmp(tok, "rec:", 4)) {
+        snprintf(rec_dir, sizeof(rec_dir), "%s", tok + 4);
+        screen_on_present(record);
+        record();
+    } else if (!strcmp(tok, "recstop")) {
+        screen_on_present(0);
     } else if (!strcmp(tok, "quit")) {
         plat_exit(0);
     } else {

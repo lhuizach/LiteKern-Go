@@ -299,10 +299,27 @@ int cam_front(void)
 }
 
 /* LKX_FAKE_CAMERA=1 (the PC build, which has no sensor): a made-up moving picture in the sensor's own packed
- * RAW10 form, about 30 a second, so the whole app and its recording can be tried. */
+ * RAW10 form, about 30 a second, so the whole app and its recording can be tried. LKX_FAKE_CAMERA=FILE.ppm
+ * (a binary PPM, CAM_W x CAM_H) shows that picture instead (the product film, tools/film/shoot.py). */
 static int fake;
-static uint8_t *fake_buf;
+static uint8_t *fake_buf, *fake_img;
 static uint32_t fake_at;
+
+static void fake_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    int w = 0, h = 0, max = 0;
+    if (!f)
+        return;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &max) == 3 && w == CAM_W && h == CAM_H && max == 255 && fgetc(f) != EOF) {
+        fake_img = malloc((size_t)CAM_W * CAM_H * 3);
+        if (fake_img && fread(fake_img, 3, (size_t)CAM_W * CAM_H, f) != (size_t)CAM_W * CAM_H) {
+            free(fake_img);
+            fake_img = 0;
+        }
+    }
+    fclose(f);
+}
 
 static const uint8_t *fake_frame(void)
 {
@@ -318,7 +335,10 @@ static const uint8_t *fake_frame(void)
             int low = 0;
             for (int k = 0; k < 4; k++) {
                 int px = x + k, r = px * 255 / CAM_W, g = y * 255 / CAM_H, b = 128 + (((px + t) / 64 + y / 64) & 1) * 80;
-                if ((px - bx) * (px - bx) + (y - by) * (y - by) < 80 * 80) {
+                if (fake_img) {
+                    const uint8_t *p = fake_img + ((size_t)y * CAM_W + (size_t)px) * 3;
+                    r = p[0], g = p[1], b = p[2];
+                } else if ((px - bx) * (px - bx) + (y - by) * (y - by) < 80 * 80) {
                     r = 255;
                     g = 60;
                     b = 40;
@@ -339,6 +359,8 @@ int cam_open(void)
     if (getenv("LKX_FAKE_CAMERA")) {
         fake_buf = malloc((size_t)(CAM_W / 4 * 5) * CAM_H);
         fake = fake_buf != 0;
+        if (strcmp(getenv("LKX_FAKE_CAMERA"), "1"))
+            fake_load(getenv("LKX_FAKE_CAMERA"));
         return fake ? 0 : -1;
     }
     for (int i = 0; i < 4 && media < 0; i++) {

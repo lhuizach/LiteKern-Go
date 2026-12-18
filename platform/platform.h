@@ -76,6 +76,8 @@ const uint32_t *plat_framebuffer(int *w, int *h);
 int plat_screenshot(const char *path);
 /* 1 once the desktop is up (scripts start then). */
 int plat_ready(void);
+/* The PC's slow motion: the shell's clock runs at s of real time (1: normal). */
+void plat_time_scale(double s);
 /* Sleep up to `ms` (0: just look), waking for input, the apps, or the
  * backend's next turn; then hand over the input. */
 void plat_wait(int ms);
