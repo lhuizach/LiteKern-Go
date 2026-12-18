@@ -206,6 +206,47 @@ const uint32_t *iconpack_preview(int i, const char *name, int w)
     return out;
 }
 
+/* --- a pack's matching wallpaper --------------------------------------------------------------- */
+#define WALL_MAX (1u << 20)
+static uint8_t *wall_buf;
+static int wall_of = -1, wall_len, wall_seen[ICONPACKS];   /* wall_seen: 0 not looked, 1 there, -1 not */
+
+int iconpack_wallpaper(int i, const void **data, uint32_t *size)
+{
+    if (i <= 0 || i >= ICONPACKS || !plat_asset_read)
+        return -ENOENT;
+    if (wall_of != i) {
+        if (!wall_buf)
+            wall_buf = (uint8_t *)pmm_alloc_contiguous(WALL_MAX / PAGE_SIZE);
+        if (!wall_buf)
+            return -ENOMEM;
+        char rel[64];
+        ksnprintf(rel, sizeof(rel), "icon-packs/%s.lkxw", names[i]);
+        wall_of = -1;
+        int n = plat_asset_read(rel, wall_buf, WALL_MAX);
+        wall_seen[i] = n > 16 ? 1 : -1;
+        if (n <= 16)
+            return n < 0 ? n : -EINVAL;
+        wall_of = i;
+        wall_len = n;
+    }
+    *data = wall_buf;
+    *size = (uint32_t)wall_len;
+    return 0;
+}
+
+int iconpack_has_wallpaper(int i)
+{
+    if (i <= 0 || i >= ICONPACKS)
+        return 0;
+    if (!wall_seen[i]) {
+        const void *d;
+        uint32_t n;
+        iconpack_wallpaper(i, &d, &n);
+    }
+    return wall_seen[i] > 0;
+}
+
 void iconpack_previews_flush(void)
 {
     for (int k = 0; k < PREVIEWS; k++) {

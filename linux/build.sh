@@ -130,9 +130,9 @@ if make -s -f platform/Makefile CC="$CROSS" ARCH_FLAGS= OPT=$([ "$PHONE" = 1 ] &
 else
     echo "== lkx-connektd was not built: LiteConnekt will be off in this system"
 fi
-# The icon packs (kernel/iconpack.h), beside the apps.
+# The icon packs (kernel/iconpack.h) and their wallpapers, beside the apps.
 mkdir -p "$OUT/lkx-overlay/usr/lib/litekern/icon-packs"
-cp $LBUILD/icon-packs/*.lkxi "$OUT/lkx-overlay/usr/lib/litekern/icon-packs/" 2>/dev/null || true
+cp $LBUILD/icon-packs/*.lkxi $LBUILD/icon-packs/*.lkxw "$OUT/lkx-overlay/usr/lib/litekern/icon-packs/" 2>/dev/null || true
 for app in apps/*/; do
     n=$(basename "$app")
     mkdir -p "$OUT/lkx-overlay/usr/lib/litekern/apps/$n"

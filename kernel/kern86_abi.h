@@ -354,6 +354,24 @@ struct k86_family {
  * -EPERM (wrong PIN, or none set), -EBUSY (too many wrong ones: wait_s), -EINVAL, -ENODEV (no data
  * disk). Times of day are minutes from midnight; limits are minutes, -1: none. */
 #define SYS_FAMILY_CTL      55
+/* LiteKern Go: icon packs (docs/ICON-PACKS-PLAN.md). ebx: struct k86_iconpack * in and out. GET fills the chosen
+ * pack, which are there and which have a wallpaper; SET chooses pack `index` (0 Default, saved, as home edit mode
+ * does); PREVIEW gives pack `index`'s icon `icon` in px (K86_ICON square, ARGB); WALLPAPER makes pack `index`'s
+ * matching wallpaper the home screen's (saved). 0, or -ENOENT (not in this system), -EINVAL. */
+#define SYS_ICONPACK        56
+#define K86_ICONPACKS        5
+#define K86_ICONPACK_GET       0
+#define K86_ICONPACK_SET       1
+#define K86_ICONPACK_PREVIEW   2
+#define K86_ICONPACK_WALLPAPER 3
+struct k86_iconpack {
+    int32_t op, index;                  /* in */
+    int32_t current;                    /* out: the chosen pack */
+    uint32_t available, wallpaper;      /* out: bit i: pack i is there; it has a wallpaper */
+    char title[K86_ICONPACKS][16];      /* out: "Default", "Aero", ... */
+    char icon[24];                      /* PREVIEW, in: an icon's name (an app's kerns.json "icon") */
+    uint32_t px[K86_ICON * K86_ICON];   /* PREVIEW, out */
+};
 #define K86_FAMCTL_GET       0
 #define K86_FAMCTL_CHECK     1  /* only checks pin */
 #define K86_FAMCTL_SET_PIN   2  /* new_pin: 6 to 12 digits */

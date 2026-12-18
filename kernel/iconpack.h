@@ -21,6 +21,10 @@ const struct icon *iconpack_find(const char *name);
  * the pack or the icon isn't there. */
 const uint32_t *iconpack_preview(int i, const char *name, int w);
 void iconpack_previews_flush(void);
+/* Pack i's matching wallpaper (<LKX_APPS>/icon-packs/<name>.lkxw): 1 if it's there. */
+int iconpack_has_wallpaper(int i);
+/* ... read into *data (kept until the next call), its size; 0 or an error. */
+int iconpack_wallpaper(int i, const void **data, uint32_t *size);
 
 /* The platform's: reads <LKX_APPS>/<rel> into buf (at most max bytes); the size read, or a negative error.
  * Weak: a system without it has only Default. */

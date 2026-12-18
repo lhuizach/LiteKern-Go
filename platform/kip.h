@@ -128,6 +128,7 @@ static const struct kip_call kip_calls[] = {
     [SYS_NET_WIFI]        = { { V } },
     [SYS_KEYLIGHT]        = { { V } },
     [SYS_FAMILY_CTL]      = { { INOUT(sizeof(struct k86_family_ctl)) } },
+    [SYS_ICONPACK]        = { { INOUT(sizeof(struct k86_iconpack)) } },
     [SYS_FAMILY]          = { { OUT(sizeof(struct k86_family)) } },
     [SYS_LOCK_PREVIEW]    = { { IN(sizeof(struct k86_lock)), { KIP_OUT, 3, 4, 4 }, V, V } },
 };

@@ -13,6 +13,7 @@
 #include "kernel/driver.h"
 #include "kernel/icon.h"
 #include "kernel/iconpack.h"
+#include "kernel/errno.h"
 #include "kernel/input.h"
 #include "kernel/keymap.h"
 #include "kernel/osk.h"
@@ -3174,6 +3175,7 @@ static void edit_render_page(void)
 #define THUMB_H 160
 static struct spring cat_sp;            /* the sheet's content sliding in from the side, FX px */
 static int style_sub;                   /* Style: 0 Icons, 1 Clock */
+static int wall_offer;                  /* a pack just chosen whose wallpaper is offered (0: none) */
 static int reset_ask;                   /* a Reset tapped once: its sheet's kind, until the second tap or 3 s */
 static uint32_t reset_ask_ms;
 static struct flick sheet_fl;
@@ -3255,6 +3257,14 @@ static struct gfx_rect pn_pack(int i)  /* the icon packs: 0 Default */
 {
     int w = (pn_w() - 4 * 10) / 5;
     return (struct gfx_rect){ pn_x() + i * (w + 10), pn_ct() + 52, w, 122 };
+}
+/* The matching wallpaper's offer, over the size and names rows: "Use Aero's wallpaper too?" */
+static struct gfx_rect pn_offer(void) { return (struct gfx_rect){ pn_x(), pn_ct() + 300, pn_w(), 134 }; }
+static struct gfx_rect pn_offer_btn(int yes)
+{
+    struct gfx_rect r = pn_offer();
+    return (struct gfx_rect){ yes ? r.x + r.w - 20 - 190 : r.x + r.w - 20 - 190 - 12 - 170, r.y + r.h - 20 - 54,
+                              yes ? 190 : 170, 54 };
 }
 static struct gfx_rect pn_shape(int i)
 {
@@ -3676,6 +3686,16 @@ static void draw_style_panel(void)
         struct gfx_rect nr = pn_names();
         text_draw(VS, VX(x), VY(nr.y + (nr.h - text_height(TEXT_BODY)) / 2), "App names", TEXT_BODY, t->fg);
         ed_switch(nr, home_labels);
+        if (wall_offer) {                       /* the pack's own wallpaper, offered once, never forced */
+            struct gfx_rect o = pn_offer();
+            gfx_shadow(VS, VX(o.x), VY(o.y), o.w, o.h, 24, 18, 120);
+            gfx_fill_round_rect(VS, VX(o.x), VY(o.y), o.w, o.h, 24, t->button_bg);
+            char m[48];
+            ksnprintf(m, sizeof(m), "Use %s's wallpaper too?", iconpack_title(wall_offer));
+            text_draw(VS, VX(o.x + 24), VY(o.y + 18), m, TEXT_BODY, t->fg);
+            ed_chip(pn_offer_btn(0), "No thanks", 0, 0);
+            ed_chip(pn_offer_btn(1), "Use it", 1, 0);
+        }
         return;
     }
     const struct home_clock *h = lockscreen_home_clock();
@@ -4145,6 +4165,7 @@ static void edit_open_panel(int kind)   /* 0 lowers it */
         style_sub = kind == 1;
     panel_sp.t = kind ? FX(PANEL_H) : 0;
     reset_ask = 0;
+    wall_offer = 0;
     edit_moving = 1;
     last_edit_tick = uptime_ms();
     edit_sel = kind == 1;
@@ -4690,18 +4711,29 @@ static void sheet_down(int x, int y)
                 return;
             }
     }
+    if (panel_kind == 4 && wall_offer) {        /* the wallpaper's offer is answered first */
+        int pack = wall_offer;
+        if (inside(pn_offer_btn(1), x, y) && desktop_iconpack_wallpaper(pack))
+            show_toast("Its wallpaper couldn't be used");
+        if (inside(pn_offer(), x, y) || inside(pn_offer_btn(0), x, y) || inside(pn_offer_btn(1), x, y)) {
+            wall_offer = 0;
+            edit_sheet_damage();
+            return;
+        }
+        wall_offer = 0;
+        edit_sheet_damage();
+    }
     if (panel_kind == 4) {                      /* Style: Icons */
         for (int i = 0; i < ICONPACKS; i++)
             if (inside(pn_pack(i), x, y)) {
                 if (i == iconpack_current())
                     return;
-                if (!iconpack_available(i) || iconpack_set(i)) {
+                if (desktop_iconpack(i)) {
                     show_toast("That icon pack isn't in this system");
                     return;
                 }
-                icon_caches_flush();
-                kprintf("shell: home icons: pack %s\n", iconpack_name(i));
-                style_changed(1);
+                wall_offer = iconpack_has_wallpaper(i) ? i : 0;
+                edit_sheet_damage();
                 return;
             }
         for (int i = 0; i < 4; i++)
@@ -4776,6 +4808,37 @@ static void sheet_down(int x, int y)
         thumb_fy = y;
         return;
     }
+}
+
+int desktop_iconpack(int i)
+{
+    if (i == iconpack_current())
+        return 0;
+    if (!iconpack_available(i) || iconpack_set(i))
+        return -ENOENT;
+    icon_caches_flush();
+    kprintf("shell: home icons: pack %s\n", iconpack_name(i));
+    style_changed(1);
+    return 0;
+}
+
+int desktop_iconpack_wallpaper(int i)
+{
+    const void *data;
+    uint32_t size;
+    int err = iconpack_wallpaper(i, &data, &size);
+    if (!err)
+        err = wallpaper_set_packed(data, size);
+    if (err) {
+        kprintf("shell: home icons: %s's wallpaper couldn't be used (%d)\n", iconpack_name(i), err);
+        return err;
+    }
+    kprintf("shell: home icons: %s's wallpaper\n", iconpack_name(i));
+    bgd_ok = 0;                         /* edit mode's frosted copy and the page's picture are made again */
+    edit_damage();
+    desktop_refresh();
+    settings_save_wallpaper();
+    return 0;
 }
 
 static int edit_pointer(int x, int y, uint8_t buttons, int down, int up)

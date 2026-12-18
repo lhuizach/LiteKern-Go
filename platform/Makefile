@@ -82,11 +82,16 @@ CONNEKTD_C := connekt/connektd.c connekt/tls.c connekt/pair.c
 # time from LKX_APPS (on the phone /usr/lib/litekern/icon-packs, copied there by linux/build.sh).
 .DEFAULT_GOAL := all
 ICON_PACK_DIRS := $(patsubst assets/icon-packs/%/,%,$(wildcard assets/icon-packs/*/))
-ICON_PACKS := $(foreach p,$(ICON_PACK_DIRS),$(LBUILD)/icon-packs/$(p).lkxi)
+# A pack's matching wallpaper (assets/icon-packs/<name>/wallpaper.png) goes beside it as <name>.lkxw.
+ICON_PACKS := $(foreach p,$(ICON_PACK_DIRS),$(LBUILD)/icon-packs/$(p).lkxi) \
+              $(foreach p,$(ICON_PACK_DIRS),$(if $(wildcard assets/icon-packs/$(p)/wallpaper.png),$(LBUILD)/icon-packs/$(p).lkxw))
 define pack_rule
 $(LBUILD)/icon-packs/$(1).lkxi: $(wildcard assets/icon-packs/$(1)/*.png) tools/iconpack-pack.py tools/lkx_png.py
 	@mkdir -p $$(dir $$@)
 	python3 tools/iconpack-pack.py assets/icon-packs/$(1) $$@
+$(LBUILD)/icon-packs/$(1).lkxw: assets/icon-packs/$(1)/wallpaper.png tools/wallpaper-pack.py tools/lkx_png.py
+	@mkdir -p $$(dir $$@)
+	python3 tools/wallpaper-pack.py $$< $$@
 endef
 $(foreach p,$(ICON_PACK_DIRS),$(eval $(call pack_rule,$(p))))
 

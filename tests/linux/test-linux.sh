@@ -918,6 +918,16 @@ check "the widget's size is kept across a restart" \
     '^home: widget Date 3x1 at cell [0-9]+$' \
     '!crashed|PANIC'
 
+# Settings > Display > App Icons: Arcade chosen, then its matching wallpaper (kernel/iconpack.c, SYS_ICONPACK).
+path; tap_app Settings; go 360 345; click; add sleep:1.2; go 360 867; click; add sleep:1.2
+go 360 676; click; add sleep:1.2; go 360 816; click; add sleep:1.5
+run $SHELL_BIN build-linux/test/disk.img "$P"
+check "Settings' App Icons: a pack, then its wallpaper" \
+    '^user: settings: icons Arcade$' \
+    '^shell: home icons: pack arcade$' \
+    '^shell: home icons: arcade.s wallpaper$' \
+    '!crashed|PANIC'
+
 # The cover screen (a fake failing boot): a long hold on the control centre's flashlight tile starts it; Power,
 # Home and the volume keys then do nothing (no lock, no screen off); a held Power ends it like a restart.
 path; add keydown:phone_home sleep:0.8 keyup:phone_home sleep:1.0; go 105 760; add sleep:0.2 press:1 sleep:1.6 release sleep:1.0

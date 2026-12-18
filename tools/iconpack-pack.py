@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An icon pack's PNGs (assets/icon-packs/<name>/<icon>.png, 112x112) -> one .lkxi file (kernel/iconpack.c):
+"""An icon pack's PNGs (not its sheet.png or wallpaper.png) (assets/icon-packs/<name>/<icon>.png, 112x112) -> one .lkxi file (kernel/iconpack.c):
 "LKXI" u32 1, u32 count, u32 112; count x (name[24], u32 offset, u32 len); each icon 0xAARRGGBB words, raw deflate.
 Usage: python3 tools/iconpack-pack.py assets/icon-packs/aero OUT.lkxi"""
 import os, struct, sys, zlib
@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lkx_png import read_rgba  # noqa: E402
 
 src, out = sys.argv[1], sys.argv[2]
-names = sorted(n[:-4] for n in os.listdir(src) if n.endswith(".png") and n != "sheet.png")
+names = sorted(n[:-4] for n in os.listdir(src) if n.endswith(".png") and n not in ("sheet.png", "wallpaper.png"))
 blobs = []
 for n in names:
     w, h, px = read_rgba(os.path.join(src, n + ".png"))

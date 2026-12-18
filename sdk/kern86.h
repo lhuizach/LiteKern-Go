@@ -252,6 +252,12 @@ static inline int k86_keylight(int mode)
     return k86_call(SYS_KEYLIGHT, (uintptr_t)mode, 0, 0, 0);
 }
 
+/* LiteKern Go: icon packs (kernel/kern86_abi.h, SYS_ICONPACK). */
+static inline int k86_iconpack(struct k86_iconpack *p)
+{
+    return k86_call(SYS_ICONPACK, (uintptr_t)p, 0, 0, 0);
+}
+
 /* LiteKern Go: the family controls' rules (kernel/kern86_abi.h, SYS_FAMILY_CTL). */
 static inline int k86_family_ctl(struct k86_family_ctl *c)
 {

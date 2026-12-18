@@ -2,6 +2,7 @@
 #include "kernel/setup.h"
 #include "kernel/errno.h"
 #include "kernel/desktop.h"
+#include "kernel/iconpack.h"
 #include "kernel/driver.h"
 #include "kernel/ec.h"
 #include "kernel/fat32.h"
@@ -667,6 +668,40 @@ int sys_app(uint32_t nr, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
     case SYS_NET_JOIN:       return net_join_user(a1, a2);
     case SYS_NET_FORGET:     return net_forget_user(a1);
     case SYS_NET_WIFI:       return net_wifi_user(a1);
+    case SYS_ICONPACK: {
+        if (user_check(a1, sizeof(struct k86_iconpack), 1))
+            return -EFAULT;
+        struct k86_iconpack *k = (struct k86_iconpack *)a1;
+        int err = 0;
+        if (k->op == K86_ICONPACK_SET) {
+            err = desktop_iconpack(k->index);
+        } else if (k->op == K86_ICONPACK_WALLPAPER) {
+            err = desktop_iconpack_wallpaper(k->index);
+        } else if (k->op == K86_ICONPACK_PREVIEW) {
+            k->icon[sizeof(k->icon) - 1] = '\0';
+            const uint32_t *px = iconpack_preview(k->index, k->icon, K86_ICON);
+            if (px)
+                memcpy(k->px, px, sizeof(k->px));
+            else
+                err = -ENOENT;
+        } else if (k->op != K86_ICONPACK_GET) {
+            return -EINVAL;
+        }
+        k->current = iconpack_current();
+        k->available = k->wallpaper = 0;
+        for (int i = 0; i < K86_ICONPACKS && i < ICONPACKS; i++) {
+            if (iconpack_available(i))
+                k->available |= 1u << i;
+            if (iconpack_has_wallpaper(i))
+                k->wallpaper |= 1u << i;
+            const char *t = iconpack_title(i);
+            int n = 0;
+            for (; t[n] && n < 15; n++)
+                k->title[i][n] = t[n];
+            k->title[i][n] = '\0';
+        }
+        return err;
+    }
     case SYS_KEYLIGHT:
         if ((int)a1 >= 0 && machine_set_keylight((int)a1))
             return -EINVAL;
