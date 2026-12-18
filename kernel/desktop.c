@@ -496,6 +496,7 @@ void shell_flush(void)
 
 #define TICK_MS (16 * ANIM_SLOW)
 #define FX(v) ((v) * 256)
+#define ONE FX(16)              /* "all there" for a 0..1 spring: fine enough that its stop test (24) is near the end */
 
 struct spring {
     int x, v, t;
@@ -1718,9 +1719,11 @@ static struct gfx_rect fold_cell(int k, int n)
 
 static struct spring fold_sp;
 static int fold_moving, fold_pic_ok;
-static uint32_t last_fold_tick;
+static uint32_t last_fold_tick, fold_began;
+static int fold_frames;
 static struct gfx_rect fold_from;
 static void backdrop_take(int with_bar);
+static void fold_prepare(void);
 
 static void fold_set(int f)
 {
@@ -1736,12 +1739,15 @@ static void fold_set(int f)
         backdrop_take(0);
         fold_shown_id = f;
         fold_pic_ok = 0;
+        fold_prepare();                 /* the slow parts now, not in its first frame */
     }
     fold_open_id = f;
     fold_hold_ms = 0;
-    fold_sp.t = f >= 0 ? FX(1) : 0;
+    fold_sp.t = f >= 0 ? ONE : 0;
     fold_moving = 1;
-    last_fold_tick = uptime_ms();
+    last_fold_tick = uptime_ms();       /* (after the preparing) */
+    fold_frames = 0;
+    fold_began = last_fold_tick;
     kprintf("shell: folder %s\n", f >= 0 ? "open" : "closed");
     damage_all();
 }
@@ -2740,7 +2746,7 @@ static int fold_shown_id = -1;
 
 static int fold_alpha(void)
 {
-    int a = fold_sp.x * 255 / FX(1);
+    int a = fold_sp.x * 255 / ONE;
     return a < 0 ? 0 : a > 255 ? 255 : a;
 }
 
@@ -2793,9 +2799,9 @@ static void draw_fold(void)
         V = outer;
         fold_pic_ok = 1;
     }
-    int u = fold_sp.x;                  /* FX(1): its own place and size; past it a little as it settles */
-    struct gfx_rect d = { fold_from.x + (p.x - fold_from.x) * u / FX(1), fold_from.y + (p.y - fold_from.y) * u / FX(1),
-                          fold_from.w + (p.w - fold_from.w) * u / FX(1), fold_from.h + (p.h - fold_from.h) * u / FX(1) };
+    int u = fold_sp.x;                  /* ONE: its own place and size; past it a little as it settles */
+    struct gfx_rect d = { fold_from.x + (p.x - fold_from.x) * u / ONE, fold_from.y + (p.y - fold_from.y) * u / ONE,
+                          fold_from.w + (p.w - fold_from.w) * u / ONE, fold_from.h + (p.h - fold_from.h) * u / ONE };
     if (d.w < 8 || d.h < 8)
         return;
     int a = fold_alpha() * 2;
@@ -2812,11 +2818,30 @@ static void fold_tick(void)
         return;
     last_fold_tick = steps > 4 ? now : last_fold_tick + steps * TICK_MS;
     for (uint32_t s = 0; s < (steps > 4 ? 4 : steps); s++)
-        fold_moving = spring_step(&fold_sp, 38, 120);   /* quick, a little give */
+        fold_moving = spring_step(&fold_sp, 28, 100);   /* about a third of a second, a little give */
     if (!fold_moving && !fold_sp.x)
         fold_shown_id = -1;
     damage_all();
     shell_flush();
+    fold_frames++;
+    if (!fold_moving)
+        kprintf("anim: folder %s, %d frames, %u ms\n", fold_sp.t ? "open" : "close", fold_frames,
+                (unsigned)(uptime_ms() - fold_began));
+}
+
+/* Before the folder moves: the frosted backdrop and the card's picture, so its first frame is like the rest. */
+static void fold_prepare(void)
+{
+    struct gfx_surface *scr = S();
+    struct gfx_view v = { gfx_sub(scr, (struct gfx_rect){ 0, 0, 1, 1 }), 0, 0 }, *outer = V;
+    V = &v;                             /* a one-pixel view: the frost makes its pictures, draws next to nothing */
+    int a = fold_sp.x;
+    fold_sp.x = ONE / 2;              /* a moving card: draw_fold makes its picture */
+    fold_moving = 1;
+    fold_frost();
+    draw_fold();
+    fold_sp.x = a;
+    V = outer;
 }
 
 /* All apps, A to Z, on a sheet that slides up over the home screen. */
@@ -6997,7 +7022,7 @@ static void shot_start(void)
         return;
     struct gfx_surface d = { shot_px, SHOT_W, SHOT_H, SHOT_W };
     gfx_blit_scaled(&d, (struct gfx_rect){ 0, 0, SHOT_W, SHOT_H }, S(), (struct gfx_rect){ 0, 0, S()->w, S()->h }, 255, 0);
-    shot_in = (struct spring){ 0, 0, FX(1) };
+    shot_in = (struct spring){ 0, 0, ONE };
     shot_out = (struct spring){ 0, 0, 0 };
     shot_on = 1;
     shot_at = last_shot_tick = uptime_ms();
@@ -7013,7 +7038,7 @@ static void shot_tick(void)
         return;
     last_shot_tick = steps > 4 ? now : last_shot_tick + steps * TICK_MS;
     if (now - shot_at > SHOT_STAY_MS)
-        shot_out.t = FX(1);
+        shot_out.t = ONE;
     for (uint32_t k = 0; k < (steps > 4 ? 4 : steps); k++) {
         spring_step(&shot_in, 30, 105);
         spring_step(&shot_out, 22, 128);
@@ -7030,9 +7055,9 @@ static void shot_draw(void)
         return;
     struct gfx_rect c = shot_corner();
     int u = shot_in.x;
-    struct gfx_rect d = { c.x * u / FX(1), c.y * u / FX(1), S()->w + (c.w - S()->w) * u / FX(1),
-                          S()->h + (c.h - S()->h) * u / FX(1) };
-    d.x -= (c.x + c.w + 40) * shot_out.x / FX(1);
+    struct gfx_rect d = { c.x * u / ONE, c.y * u / ONE, S()->w + (c.w - S()->w) * u / ONE,
+                          S()->h + (c.h - S()->h) * u / ONE };
+    d.x -= (c.x + c.w + 40) * shot_out.x / ONE;
     if (d.w < 8 || d.h < 8 || d.x + d.w + 6 < 0)
         return;
     struct gfx_surface src = { shot_px, SHOT_W, SHOT_H, SHOT_W };
@@ -7987,7 +8012,7 @@ int desktop_busy(void)
 {
     /* A key held: its long press (or repeat) is timed, so no sleeping. */
     return panic_on || hold_since || fold_hold_ms || edit_on || edit_moving || dock_moving || hide_at || pager_moving || qs_moving || vol_key || power_down_ms || home_down_ms || drw_moving ||
-           fx_moving || osk_moving();
+           fx_moving || fold_moving || shot_on || osk_moving();
 }
 
 static void log_event(const struct wm_event *ev)

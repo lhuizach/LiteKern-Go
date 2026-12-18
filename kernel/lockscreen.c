@@ -33,7 +33,7 @@
 #define SWIPE_UNLOCK 200                /* px up that unlock; less springs back */
 #define SWIPE_SLOP_UP 40                /* ... or a flick up of at least this much */
 #define PAD_TRAVEL 520                  /* px of swipe for the PIN pad to be all the way up */
-#define PAD_RISE 420                    /* how far below its place the pad starts */
+#define PAD_RISE 560                    /* how far below its place the pad starts */
 #define PAD_R       72                  /* the PIN pad's keys */
 #define PAD_DX      210
 #define PAD_DY      176
@@ -600,7 +600,7 @@ static struct gfx_rect middle_rect(void)
 
 static int dots_cy(void)
 {
-    return S()->h * 28 / 100;
+    return S()->h * 32 / 100;
 }
 
 static void pad_centre(int k, int *cx, int *cy)
@@ -724,13 +724,8 @@ static void draw_clock(struct gfx_surface *s, int ox, int oy)
  * typed, then the keys (1-9, Del, 0, OK). */
 static void draw_prompt(struct gfx_surface *s, int ox, int oy)
 {
-    char hm[8], ampm[4];
-    if (ls.shown.year) {
-        time_text(&ls.shown, hm, ampm);
-        centred(s, ox, oy, S()->h * 6 / 100, hm, TEXT_LARGE, WHITE);
-    }
     int waiting = (int32_t)(ls.wait_until - uptime_ms()) > 0;
-    centred(s, ox, oy, S()->h * 17 / 100, waiting ? "Wait a moment" TEXT_ELLIPSIS : "Enter PIN", TEXT_HEADING, WHITE);
+    centred(s, ox, oy, S()->h * 20 / 100, waiting ? "Wait a moment" TEXT_ELLIPSIS : "Enter PIN", TEXT_HEADING, WHITE);
     int shown = ls.ok ? ls.ok_dots : ls.pwlen;
     int n = shown > 16 ? 16 : shown, w = n * 40 - 16, x = (S()->w - w) / 2 + ls.shake;
     for (int i = 0; i < n; i++) {
@@ -839,7 +834,7 @@ static void draw_into(struct gfx_surface *s, int ox, int oy)
         draw_prompt(s, ox, oy);
     } else {
         /* The clock, the notifications and the hint follow a swipe up; the PIN pad comes up from below. */
-        int coy = oy - ls.lift;
+        int coy = oy - (p > 0 ? ls.lift * 3 / 2 : ls.lift);    /* away faster when the pad comes */
         draw_clock(s, ox, coy);
         if (ls.view == V_PICK)
             draw_pick(s, ox, coy);
